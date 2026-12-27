@@ -4,6 +4,11 @@
   "description": "Ultra-thin VS Code integration for chiib (Odin + Luau UI): target picker, Run/Reload, Luau live-push, native DevTools Companion, and luau-lsp wiring.",
   "version": "0.1.0",
   "publisher": "chiib",
+  "license": "Zlib",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/goddrinksjava/chiib.git"
+  },
   "engines": {
     "vscode": "^1.85.0"
   },
@@ -18,6 +23,7 @@
   ],
   "main": "./out/extension.js",
   "scripts": {
+    "precompile": "cp ../../schemas/chiib.schema.json ./chiib.schema.json",
     "compile": "tsc -p ./",
     "watch": "tsc -watch -p ./"
   },
@@ -25,7 +31,7 @@
     "jsonValidation": [
       {
         "fileMatch": "chiib.json",
-        "url": "../../schemas/chiib.schema.json"
+        "url": "./chiib.schema.json"
       }
     ],
     "commands": [

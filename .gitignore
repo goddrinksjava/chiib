@@ -33,3 +33,4 @@ luau/shim/lib/
 editors/vscode/node_modules/
 editors/vscode/out/
 editors/vscode/*.vsix
+editors/vscode/chiib.schema.json
