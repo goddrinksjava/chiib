@@ -34,7 +34,9 @@ jobs:
 
       - name: Build chiib tools
         run: |
-          PREFIX="$PWD/dist/tools" sh scripts/install-tools.sh
+          VER="${GITHUB_REF_NAME#v}"
+          if [ -z "$VER" ] || [ "$VER" = "master" ]; then VER="0.1.0"; fi
+          CHIIB_VERSION="$VER" PREFIX="$PWD/dist/tools" sh scripts/install-tools.sh
           tar -C "$PWD/dist/tools/bin" -czf "$PWD/dist/chiib-tools-linux-x86_64.tar.gz" \
             chiib-hot chiib-ctl chiib-inspect chiib-icons
 

@@ -10,6 +10,11 @@
       "type": "string",
       "description": "Optional JSON Schema URL for editor validation and autocomplete."
     },
+    "chiib_version": {
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+([+-].+)?$",
+      "description": "Optional pinned chiib toolchain version (e.g. \"0.1.0\") used by IDE extensions to select or download matching chiib-ctl / chiib-inspect binaries."
+    },
     "name": {
       "type": "string",
       "description": "Human-readable project name."

@@ -67,6 +67,7 @@ Orchestration:
   open <file>[:<line>]              Open source location in VS Code or Zed
   manifest                          Show resolved chiib.json project manifest
   doctor                            Check Odin, chiib tools, Luau, Android & LSP setup
+  version                           Print chiib-ctl version (--version / -v)
 
 Hot-Reload Host (chiib-hot):
   reload [--so <path>]              Rebuild/swap DLL in live chiib-hot
@@ -231,6 +232,7 @@ cmd_manifest :: proc(o: ^Opts) -> int {
 		return 0
 	}
 	fmt.printf("project:     %s (%s)\n", m.name, pdir)
+	if len(m.chiib_version) > 0 { fmt.printf("chiib_ver:   %s\n", m.chiib_version) }
 	fmt.printf("entry:       %s\n", m.entry)
 	if len(m.luau_entry) > 0 { fmt.printf("luau_entry:  %s\n", m.luau_entry) }
 	if len(m.android.pkg) > 0 { fmt.printf("android.pkg: %s\n", m.android.pkg) }
@@ -474,6 +476,19 @@ cmd_remote_rpc :: proc(o: ^Opts, req: remote.Rpc_Request) -> int {
 	return 1
 }
 
+cmd_version :: proc(o: ^Opts) -> int {
+	if o.as_json {
+		Ver :: struct {
+			name:    string `json:"name"`,
+			version: string `json:"version"`,
+		}
+		print_json(Ver{name = "chiib-ctl", version = dev.CHIIB_VERSION})
+		return 0
+	}
+	fmt.printf("chiib-ctl %s\n", dev.CHIIB_VERSION)
+	return 0
+}
+
 run :: proc() -> int {
 	args := os.args[1:]
 	if len(args) == 0 {
@@ -490,6 +505,8 @@ run :: proc() -> int {
 		case a == "-h" || a == "--help":
 			usage()
 			return 0
+		case a == "-v" || a == "--version":
+			o.cmd = "version"; i += 1
 		case a == "--json":
 			o.as_json = true; i += 1
 		case a == "--hot":
@@ -549,6 +566,7 @@ run :: proc() -> int {
 	}
 
 	switch o.cmd {
+	case "version":   return cmd_version(&o)
 	case "new":       return cmd_new(&o)
 	case "manifest":  return cmd_manifest(&o)
 	case "build-apk": return cmd_build_apk(&o)

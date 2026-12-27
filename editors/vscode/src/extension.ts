@@ -21,19 +21,47 @@ let selectedTarget: ChiibTarget = {
 };
 let runTerminal: vscode.Terminal | undefined;
 let targetStatus: vscode.StatusBarItem;
-let globalBinDir = '';
+let globalVersionsRoot = '';
+let extensionVersion = '0.1.0';
+
+function readProjectVersion(): string | undefined {
+  const manifestPath = path.join(workspaceRoot(), 'chiib.json');
+  if (!fs.existsSync(manifestPath)) return undefined;
+  try {
+    const m = JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as { chiib_version?: string };
+    const v = m.chiib_version?.trim();
+    return v && v.length > 0 ? v : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function versionBinDir(ver: string): string {
+  return globalVersionsRoot ? path.join(globalVersionsRoot, ver, 'bin') : '';
+}
 
 function toolsEnv(): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...process.env };
   const extra: string[] = [];
   const toolsDir = vscode.workspace.getConfiguration('chiib').get<string>('toolsDir', '').trim();
   if (toolsDir.length > 0) extra.push(toolsDir);
-  if (globalBinDir.length > 0) extra.push(globalBinDir);
+  const pinned = readProjectVersion();
+  if (pinned) {
+    const pdir = versionBinDir(pinned);
+    if (pdir) extra.push(pdir);
+  }
   extra.push(path.join(os.homedir(), '.local', 'bin'));
+  const extDir = versionBinDir(extensionVersion);
+  if (extDir) extra.push(extDir);
   env.PATH = [...extra, env.PATH ?? ''].filter(Boolean).join(path.delimiter);
   return env;
 }
 
+// Precedence:
+//   1. Explicit chiib.ctlPath or chiib.toolsDir
+//   2. Project-pinned chiib_version in globalStorageUri/versions/<ver>/bin
+//   3. System PATH / ~/.local/bin
+//   4. Extension-managed fallback in globalStorageUri/versions/<ext-ver>/bin
 function ctlPath(): string {
   const cfg = vscode.workspace.getConfiguration('chiib');
   const configured = cfg.get<string>('ctlPath', 'chiib-ctl').trim();
@@ -41,14 +69,21 @@ function ctlPath(): string {
     return configured;
   }
   const toolsDir = cfg.get<string>('toolsDir', '').trim();
-  const candidates = [
-    toolsDir ? path.join(toolsDir, 'chiib-ctl') : '',
-    path.join(os.homedir(), '.local', 'bin', 'chiib-ctl'),
-    globalBinDir ? path.join(globalBinDir, 'chiib-ctl') : '',
-  ].filter(Boolean);
-  for (const c of candidates) {
+  if (toolsDir.length > 0) {
+    const c = path.join(toolsDir, 'chiib-ctl');
     if (fs.existsSync(c)) return c;
   }
+  const pinned = readProjectVersion();
+  if (pinned) {
+    const c = path.join(versionBinDir(pinned), 'chiib-ctl');
+    if (fs.existsSync(c)) return c;
+  }
+  const localBin = path.join(os.homedir(), '.local', 'bin', 'chiib-ctl');
+  if (fs.existsSync(localBin)) return localBin;
+
+  const managed = path.join(versionBinDir(extensionVersion), 'chiib-ctl');
+  if (fs.existsSync(managed)) return managed;
+
   return 'chiib-ctl';
 }
 
@@ -87,33 +122,68 @@ function execCtl(args: string[]): Promise<{ code: number; stdout: string; stderr
   });
 }
 
+function majorMinor(ver: string): string {
+  const parts = ver.replace(/^v/, '').split('.');
+  return parts.length >= 2 ? `${parts[0]}.${parts[1]}` : ver;
+}
+
+function downloadToolsVersion(ver: string): void {
+  const dir = versionBinDir(ver);
+  if (!dir) return;
+  fs.mkdirSync(dir, { recursive: true });
+  const tag = ver.startsWith('v') ? ver : `v${ver}`;
+  const url = `https://github.com/goddrinksjava/chiib/releases/download/${tag}/chiib-tools-linux-x86_64.tar.gz`;
+  const term = vscode.window.createTerminal({ name: `chiib: Install ${tag}`, cwd: dir });
+  term.show(true);
+  term.sendText(`curl -fsSL ${url} | tar -xz`);
+}
+
 async function checkToolsInstalled(): Promise<void> {
-  const res = await execCtl(['devices', '--json']);
-  if (res.code === 0) return;
+  const pinned = readProjectVersion();
+  const desired = pinned ?? extensionVersion;
+  const res = await execCtl(['--version', '--json']);
+
+  if (res.code === 0) {
+    try {
+      const info = JSON.parse(res.stdout) as { version?: string };
+      if (info.version && majorMinor(info.version) !== majorMinor(desired)) {
+        const msg = pinned
+          ? `chiib.json pins chiib ${pinned}, but active chiib-ctl is ${info.version}.`
+          : `chiib-ctl ${info.version} differs from extension version ${extensionVersion}.`;
+        const choice = await vscode.window.showWarningMessage(
+          msg,
+          `Download v${desired}`,
+          'Configure Path',
+        );
+        if (choice === `Download v${desired}`) {
+          downloadToolsVersion(desired);
+        } else if (choice === 'Configure Path') {
+          void vscode.commands.executeCommand('workbench.action.openSettings', 'chiib.toolsDir');
+        }
+      }
+    } catch {
+      // ignore non-JSON output from older binaries
+    }
+    return;
+  }
 
   const root = workspaceRoot();
   const hasInstallScript = fs.existsSync(path.join(root, 'scripts', 'install-tools.sh'));
+  const dlLabel = `Download v${desired}`;
   const actions = hasInstallScript
-    ? ['Build Locally', 'Open Releases', 'Configure Path']
-    : ['Download Latest', 'Open Releases', 'Configure Path'];
+    ? ['Build Locally', dlLabel, 'Configure Path']
+    : [dlLabel, 'Open Releases', 'Configure Path'];
 
   const choice = await vscode.window.showInformationMessage(
-    'chiib-ctl was not found on PATH. Install chiib developer tools?',
+    `chiib-ctl was not found. Install chiib developer tools (${desired})?`,
     ...actions,
   );
   if (choice === 'Build Locally') {
     const term = vscode.window.createTerminal({ name: 'chiib: Install Tools', cwd: root });
     term.show(true);
     term.sendText('sh scripts/install-tools.sh');
-  } else if (choice === 'Download Latest') {
-    if (globalBinDir) {
-      fs.mkdirSync(globalBinDir, { recursive: true });
-      const term = vscode.window.createTerminal({ name: 'chiib: Install Tools', cwd: globalBinDir });
-      term.show(true);
-      term.sendText(
-        'curl -fsSL https://github.com/goddrinksjava/chiib/releases/latest/download/chiib-tools-linux-x86_64.tar.gz | tar -xz',
-      );
-    }
+  } else if (choice === dlLabel) {
+    downloadToolsVersion(desired);
   } else if (choice === 'Open Releases') {
     void vscode.env.openExternal(vscode.Uri.parse('https://github.com/goddrinksjava/chiib/releases'));
   } else if (choice === 'Configure Path') {
@@ -315,7 +385,9 @@ async function cmdConfigureLuauLsp(): Promise<void> {
 }
 
 export function activate(context: vscode.ExtensionContext): void {
-  globalBinDir = path.join(context.globalStorageUri.fsPath, 'bin');
+  globalVersionsRoot = path.join(context.globalStorageUri.fsPath, 'versions');
+  const pkgVer = (context.extension.packageJSON as { version?: string })?.version;
+  if (pkgVer) extensionVersion = pkgVer;
   const isProject = isChiibWorkspace();
   void vscode.commands.executeCommand('setContext', 'chiib.isProject', isProject);
 

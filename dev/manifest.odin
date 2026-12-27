@@ -6,6 +6,10 @@ import "core:os"
 import "core:path/filepath"
 import "core:strings"
 
+// CHIIB_VERSION is the embedded toolchain version (override at build time with
+// `-define:CHIIB_VERSION=0.2.0`).
+CHIIB_VERSION :: #config(CHIIB_VERSION, "0.1.0")
+
 // DEFAULT_SCHEMA_URL is written into newly scaffolded `chiib.json` manifests
 // so editors (VS Code, Zed, etc.) get schema validation and autocomplete.
 DEFAULT_SCHEMA_URL :: "https://raw.githubusercontent.com/goddrinksjava/chiib/master/schemas/chiib.schema.json"
@@ -26,19 +30,21 @@ Android_Config :: struct {
 
 // Manifest represents a project's `chiib.json` at the workspace/app root.
 Manifest :: struct {
-	schema:     string         `json:"$schema,omitempty"`,
-	name:       string         `json:"name,omitempty"`,
-	entry:      string         `json:"entry,omitempty"`,
-	hot:        Maybe(bool)    `json:"hot,omitempty"`,
-	backend:    string         `json:"backend,omitempty"`,
-	luau_entry: string         `json:"luau_entry,omitempty"`,
-	android:    Android_Config `json:"android,omitempty"`,
+	schema:        string         `json:"$schema,omitempty"`,
+	chiib_version: string         `json:"chiib_version,omitempty"`,
+	name:          string         `json:"name,omitempty"`,
+	entry:         string         `json:"entry,omitempty"`,
+	hot:           Maybe(bool)    `json:"hot,omitempty"`,
+	backend:       string         `json:"backend,omitempty"`,
+	luau_entry:    string         `json:"luau_entry,omitempty"`,
+	android:       Android_Config `json:"android,omitempty"`,
 }
 
 // manifest_destroy frees all heap strings and slices owned by `m`.
 manifest_destroy :: proc(m: ^Manifest, allocator := context.allocator) {
 	if m == nil { return }
 	delete(m.schema, allocator)
+	delete(m.chiib_version, allocator)
 	delete(m.name, allocator)
 	delete(m.entry, allocator)
 	delete(m.backend, allocator)
