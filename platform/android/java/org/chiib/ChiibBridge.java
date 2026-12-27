@@ -1,0 +1,263 @@
+package org.chiib;
+
+import android.app.Activity;
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.content.ComponentName;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
+import android.net.Uri;
+import android.os.BatteryManager;
+import android.os.Build;
+import android.os.VibrationEffect;
+import android.os.Vibrator;
+import android.os.VibratorManager;
+import android.security.keystore.KeyGenParameterSpec;
+import android.security.keystore.KeyProperties;
+import android.util.Base64;
+import java.nio.charset.StandardCharsets;
+import java.security.KeyStore;
+import javax.crypto.Cipher;
+import javax.crypto.KeyGenerator;
+import javax.crypto.SecretKey;
+import javax.crypto.spec.GCMParameterSpec;
+
+// Zero-AndroidX Android bridge for `chiib:plugins`. Called via JNI from native
+// Odin hosts to implement intents, share, haptics, runtime permissions,
+// notifications, device/connectivity queries, and Android KeyStore-backed
+// secure storage (API 34+).
+public final class ChiibBridge {
+    private static final String KEY_ALIAS = "chiib_secure_aes_key";
+    private static final String PREFS_PREFIX = "chiib_secure_";
+    private static final String DEFAULT_NOTIF_CHANNEL = "chiib_default";
+
+    private ChiibBridge() {}
+
+    public static boolean openUrl(Activity act, String url) {
+        if (act == null || url == null || url.isEmpty()) return false;
+        try {
+            Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            act.startActivity(intent);
+            return true;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    public static boolean startActivity(
+            Activity act, String action, String uri, String pkg, String component, String mime) {
+        if (act == null) return false;
+        try {
+            Intent intent = new Intent();
+            if (action != null && !action.isEmpty()) intent.setAction(action);
+            if (uri != null && !uri.isEmpty()) {
+                if (mime != null && !mime.isEmpty()) {
+                    intent.setDataAndType(Uri.parse(uri), mime);
+                } else {
+                    intent.setData(Uri.parse(uri));
+                }
+            } else if (mime != null && !mime.isEmpty()) {
+                intent.setType(mime);
+            }
+            if (pkg != null && !pkg.isEmpty()) {
+                if (component != null && !component.isEmpty()) {
+                    intent.setComponent(new ComponentName(pkg, component));
+                } else {
+                    intent.setPackage(pkg);
+                }
+            }
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            act.startActivity(intent);
+            return true;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    public static boolean shareText(Activity act, String text, String title) {
+        if (act == null || text == null) return false;
+        try {
+            Intent send = new Intent(Intent.ACTION_SEND);
+            send.setType("text/plain");
+            send.putExtra(Intent.EXTRA_TEXT, text);
+            Intent chooser = Intent.createChooser(send, (title != null && !title.isEmpty()) ? title : null);
+            chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            act.startActivity(chooser);
+            return true;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    public static void hapticImpact(Activity act, int kind) {
+        if (act == null) return;
+        VibratorManager vm = (VibratorManager) act.getSystemService(Context.VIBRATOR_MANAGER_SERVICE);
+        if (vm == null) return;
+        Vibrator vib = vm.getDefaultVibrator();
+        if (vib == null || !vib.hasVibrator()) return;
+        int effect = VibrationEffect.EFFECT_TICK;
+        switch (kind) {
+            case 1: effect = VibrationEffect.EFFECT_CLICK; break;       // Medium
+            case 2: effect = VibrationEffect.EFFECT_HEAVY_CLICK; break; // Heavy
+            case 3: effect = VibrationEffect.EFFECT_TICK; break;        // Selection
+            case 4: effect = VibrationEffect.EFFECT_DOUBLE_CLICK; break;// Success
+            default: effect = VibrationEffect.EFFECT_TICK; break;
+        }
+        vib.vibrate(VibrationEffect.createPredefined(effect));
+    }
+
+    public static void hapticVibrate(Activity act, int ms) {
+        if (act == null || ms <= 0) return;
+        VibratorManager vm = (VibratorManager) act.getSystemService(Context.VIBRATOR_MANAGER_SERVICE);
+        if (vm == null) return;
+        Vibrator vib = vm.getDefaultVibrator();
+        if (vib != null && vib.hasVibrator()) {
+            vib.vibrate(VibrationEffect.createOneShot(ms, VibrationEffect.DEFAULT_AMPLITUDE));
+        }
+    }
+
+    // Returns 0 = Granted, 1 = Denied, 2 = Permanently_Denied.
+    public static int checkPermission(Activity act, String androidPerm) {
+        if (act == null || androidPerm == null || androidPerm.isEmpty()) return 1;
+        if (act.checkSelfPermission(androidPerm) == PackageManager.PERMISSION_GRANTED) {
+            return 0;
+        }
+        return 1;
+    }
+
+    public static void requestPermission(Activity act, String androidPerm, int reqCode) {
+        if (act == null || androidPerm == null || androidPerm.isEmpty()) return;
+        act.runOnUiThread(() -> act.requestPermissions(new String[]{androidPerm}, reqCode));
+    }
+
+    public static boolean showNotification(
+            Activity act, int id, String title, String body, String channelId) {
+        if (act == null) return false;
+        NotificationManager nm = (NotificationManager) act.getSystemService(Context.NOTIFICATION_SERVICE);
+        if (nm == null) return false;
+        String chId = (channelId != null && !channelId.isEmpty()) ? channelId : DEFAULT_NOTIF_CHANNEL;
+        if (nm.getNotificationChannel(chId) == null) {
+            NotificationChannel ch = new NotificationChannel(chId, "General", NotificationManager.IMPORTANCE_DEFAULT);
+            nm.createNotificationChannel(ch);
+        }
+        Notification n = new Notification.Builder(act, chId)
+                .setSmallIcon(android.R.drawable.ic_dialog_info)
+                .setContentTitle(title != null ? title : "")
+                .setContentText(body != null ? body : "")
+                .setAutoCancel(true)
+                .build();
+        nm.notify(id, n);
+        return true;
+    }
+
+    public static void cancelNotification(Activity act, int id) {
+        if (act == null) return;
+        NotificationManager nm = (NotificationManager) act.getSystemService(Context.NOTIFICATION_SERVICE);
+        if (nm != null) nm.cancel(id);
+    }
+
+    public static String getDeviceModel() {
+        return Build.MANUFACTURER + " " + Build.MODEL;
+    }
+
+    public static String getOsVersion() {
+        return "Android " + Build.VERSION.RELEASE + " (API " + Build.VERSION.SDK_INT + ")";
+    }
+
+    public static int getBatteryPercent(Activity act) {
+        if (act == null) return -1;
+        Intent st = act.registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+        if (st == null) return -1;
+        int level = st.getIntExtra(BatteryManager.EXTRA_LEVEL, -1);
+        int scale = st.getIntExtra(BatteryManager.EXTRA_SCALE, -1);
+        if (level < 0 || scale <= 0) return -1;
+        return (level * 100) / scale;
+    }
+
+    public static boolean isCharging(Activity act) {
+        if (act == null) return false;
+        Intent st = act.registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+        if (st == null) return false;
+        int status = st.getIntExtra(BatteryManager.EXTRA_STATUS, -1);
+        return status == BatteryManager.BATTERY_STATUS_CHARGING
+                || status == BatteryManager.BATTERY_STATUS_FULL;
+    }
+
+    // Returns: 0=unknown, 1=none, 2=wifi, 3=cellular, 4=ethernet
+    public static int getNetworkType(Activity act) {
+        if (act == null) return 0;
+        ConnectivityManager cm = (ConnectivityManager) act.getSystemService(Context.CONNECTIVITY_SERVICE);
+        if (cm == null) return 0;
+        Network active = cm.getActiveNetwork();
+        if (active == null) return 1;
+        NetworkCapabilities caps = cm.getNetworkCapabilities(active);
+        if (caps == null) return 1;
+        if (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) return 2;
+        if (caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)) return 3;
+        if (caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)) return 4;
+        return 0;
+    }
+
+    private static SecretKey getOrCreateKey() throws Exception {
+        KeyStore ks = KeyStore.getInstance("AndroidKeyStore");
+        ks.load(null);
+        if (ks.containsAlias(KEY_ALIAS)) {
+            return ((KeyStore.SecretKeyEntry) ks.getEntry(KEY_ALIAS, null)).getSecretKey();
+        }
+        KeyGenerator gen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore");
+        gen.init(new KeyGenParameterSpec.Builder(
+                KEY_ALIAS, KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT)
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .build());
+        return gen.generateKey();
+    }
+
+    public static boolean secureSet(Activity act, String ns, String key, String value) {
+        if (act == null || key == null || value == null) return false;
+        try {
+            Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+            cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey());
+            byte[] iv = cipher.getIV();
+            byte[] ct = cipher.doFinal(value.getBytes(StandardCharsets.UTF_8));
+            String packed = Base64.encodeToString(iv, Base64.NO_WRAP) + ":"
+                    + Base64.encodeToString(ct, Base64.NO_WRAP);
+            SharedPreferences sp = act.getSharedPreferences(PREFS_PREFIX + (ns != null ? ns : "default"), Context.MODE_PRIVATE);
+            return sp.edit().putString(key, packed).commit();
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    public static String secureGet(Activity act, String ns, String key) {
+        if (act == null || key == null) return null;
+        try {
+            SharedPreferences sp = act.getSharedPreferences(PREFS_PREFIX + (ns != null ? ns : "default"), Context.MODE_PRIVATE);
+            String packed = sp.getString(key, null);
+            if (packed == null) return null;
+            int sep = packed.indexOf(':');
+            if (sep <= 0) return null;
+            byte[] iv = Base64.decode(packed.substring(0, sep), Base64.NO_WRAP);
+            byte[] ct = Base64.decode(packed.substring(sep + 1), Base64.NO_WRAP);
+            Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+            cipher.init(Cipher.DECRYPT_MODE, getOrCreateKey(), new GCMParameterSpec(128, iv));
+            return new String(cipher.doFinal(ct), StandardCharsets.UTF_8);
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    public static boolean secureDelete(Activity act, String ns, String key) {
+        if (act == null || key == null) return false;
+        SharedPreferences sp = act.getSharedPreferences(PREFS_PREFIX + (ns != null ? ns : "default"), Context.MODE_PRIVATE);
+        return sp.edit().remove(key).commit();
+    }
+}

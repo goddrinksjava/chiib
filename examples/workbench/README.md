@@ -1,0 +1,15 @@
+# workbench
+
+Full desktop IDE/workbench shell with hot-reload support: animated sidebar and bottom drawer with sashes, closable tabs, code editor + find bar, drag-and-drop, system tray / global shortcut / OS color-scheme integration, built-in F12 inspector, and the `chiib:http/inspect` Network tab.
+
+## Run
+
+Standalone:
+```sh
+odin run examples/workbench -collection:chiib=. -define:CHIIB_INSPECT=true -o:none
+```
+
+With live DLL hot reload (`chiib-hot` + `chiib-ctl reload`):
+```sh
+chiib-ctl run examples/workbench --hot
+```

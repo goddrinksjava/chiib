@@ -1,0 +1,55 @@
+package luau_analysis
+
+import "core:strings"
+import "core:testing"
+
+@(test)
+test_valid_chiib_script_typechecks_clean :: proc(t: ^testing.T) {
+	ck: Checker
+	testing.expect(t, checker_init(&ck), "checker_init loads chiib.d.luau")
+	defer checker_deinit(&ck)
+
+	src := `
+--!strict
+local function frame(state: { count: number })
+	ui.column({ width = ui.fill(), height = ui.fill(), pad = 12, gap = 8 }, function()
+		wdg.text("Count: " .. tostring(state.count), { role = "title" })
+		if wdg.button("inc", "Increment") then
+			state.count += 1
+		end
+		wdg.progress("p", 0.5)
+	end)
+end
+return { frame = frame }
+`
+	diags := check(&ck, "valid.luau", src)
+	defer diagnostics_destroy(diags)
+	testing.expect(t, !has_errors(diags), "valid chiib script has zero type errors")
+}
+
+@(test)
+test_catches_hallucinated_option_and_wrong_arg_type :: proc(t: ^testing.T) {
+	ck: Checker
+	testing.expect(t, checker_init(&ck))
+	defer checker_deinit(&ck)
+
+	bad_src := `
+--!strict
+local function frame()
+	ui.column({ width = ui.fill(), padding = 12 }, function()
+		wdg.progress("p", "not-a-number")
+	end)
+end
+return { frame = frame }
+`
+	diags := check(&ck, "bad.luau", bad_src)
+	defer diagnostics_destroy(diags)
+	testing.expect(t, has_errors(diags), "bad script produces static type errors")
+	found_type_err := false
+	for d in diags {
+		if d.severity == .Error && (strings.contains(d.message, "string") || strings.contains(d.message, "padding")) {
+			found_type_err = true
+		}
+	}
+	testing.expect(t, found_type_err, "diagnostic mentions mismatched type or property")
+}

@@ -1,0 +1,145 @@
+{
+  "name": "chiib-vscode",
+  "displayName": "chiib DevTools",
+  "description": "Ultra-thin VS Code integration for chiib (Odin + Luau UI): target picker, Run/Reload, Luau live-push, native DevTools Companion, and luau-lsp wiring.",
+  "version": "0.1.0",
+  "publisher": "chiib",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Other",
+    "Debuggers"
+  ],
+  "activationEvents": [
+    "workspaceContains:chiib.json",
+    "workspaceContains:ui/declare.odin",
+    "onCommand:chiib.newProject"
+  ],
+  "main": "./out/extension.js",
+  "scripts": {
+    "compile": "tsc -p ./",
+    "watch": "tsc -watch -p ./"
+  },
+  "contributes": {
+    "jsonValidation": [
+      {
+        "fileMatch": "chiib.json",
+        "url": "../../schemas/chiib.schema.json"
+      }
+    ],
+    "commands": [
+      {
+        "command": "chiib.newProject",
+        "title": "chiib: New Project",
+        "icon": "$(new-folder)"
+      },
+      {
+        "command": "chiib.run",
+        "title": "chiib: Run App",
+        "icon": "$(play)"
+      },
+      {
+        "command": "chiib.buildApk",
+        "title": "chiib: Build Android APK",
+        "icon": "$(package)"
+      },
+      {
+        "command": "chiib.reload",
+        "title": "chiib: Hot Reload",
+        "icon": "$(debug-restart)"
+      },
+      {
+        "command": "chiib.pushLuau",
+        "title": "chiib: Push Luau File",
+        "icon": "$(cloud-upload)"
+      },
+      {
+        "command": "chiib.selectTarget",
+        "title": "chiib: Select Target Device",
+        "icon": "$(device-mobile)"
+      },
+      {
+        "command": "chiib.openInspector",
+        "title": "chiib: Open DevTools Companion",
+        "icon": "$(inspect)"
+      },
+      {
+        "command": "chiib.doctor",
+        "title": "chiib: Run Doctor"
+      },
+      {
+        "command": "chiib.configureLuauLsp",
+        "title": "chiib: Configure luau-lsp Definitions"
+      }
+    ],
+    "menus": {
+      "editor/title": [
+        {
+          "command": "chiib.run",
+          "when": "chiib.isProject && (resourceExtname == .odin || resourceExtname == .luau)",
+          "group": "navigation@1"
+        },
+        {
+          "command": "chiib.reload",
+          "when": "chiib.isProject && resourceExtname == .odin",
+          "group": "navigation@2"
+        },
+        {
+          "command": "chiib.pushLuau",
+          "when": "chiib.isProject && resourceExtname == .luau",
+          "group": "navigation@2"
+        },
+        {
+          "command": "chiib.openInspector",
+          "when": "chiib.isProject && (resourceExtname == .odin || resourceExtname == .luau)",
+          "group": "navigation@3"
+        }
+      ]
+    },
+    "keybindings": [
+      {
+        "command": "chiib.reload",
+        "key": "ctrl+shift+f5",
+        "mac": "cmd+shift+f5",
+        "when": "chiib.isProject && editorTextFocus && (resourceExtname == .odin || resourceExtname == .luau)"
+      }
+    ],
+    "configuration": {
+      "title": "chiib",
+      "properties": {
+        "chiib.ctlPath": {
+          "type": "string",
+          "default": "chiib-ctl",
+          "description": "Path to the chiib-ctl binary (defaults to searching chiib.toolsDir, PATH, ~/.local/bin, and extension storage)."
+        },
+        "chiib.toolsDir": {
+          "type": "string",
+          "default": "",
+          "description": "Optional directory containing chiib-ctl, chiib-hot, and chiib-inspect (prepended to PATH when set)."
+        },
+        "chiib.appDir": {
+          "type": "string",
+          "default": "",
+          "description": "Optional default app directory to run (auto-detected from active editor when empty)."
+        },
+        "chiib.backend": {
+          "type": "string",
+          "enum": ["auto", "vulkan", "software"],
+          "default": "auto",
+          "description": "Desktop rendering backend passed to chiib-ctl run."
+        },
+        "chiib.autoPushLuauOnSave": {
+          "type": "boolean",
+          "default": false,
+          "description": "Automatically push saved .luau files to the live remote session via chiib-ctl push."
+        }
+      }
+    }
+  },
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "@types/vscode": "^1.85.0",
+    "typescript": "^5.4.0"
+  }
+}

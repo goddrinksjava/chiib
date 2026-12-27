@@ -1,0 +1,87 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://raw.githubusercontent.com/goddrinksjava/chiib/master/schemas/chiib.schema.json",
+  "title": "chiib Project Manifest",
+  "description": "Project configuration for chiib apps (read by chiib-ctl, chiib-inspect, build-android-apk.sh, and IDE extensions).",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "description": "Optional JSON Schema URL for editor validation and autocomplete."
+    },
+    "name": {
+      "type": "string",
+      "description": "Human-readable project name."
+    },
+    "entry": {
+      "type": "string",
+      "default": "src",
+      "description": "Directory containing the Odin app entry package (relative to chiib.json)."
+    },
+    "hot": {
+      "type": "boolean",
+      "description": "When true, `chiib-ctl run` launches the app under `chiib-hot` for DLL hot reload."
+    },
+    "backend": {
+      "type": "string",
+      "enum": ["auto", "vulkan", "software"],
+      "default": "auto",
+      "description": "Preferred desktop rendering backend."
+    },
+    "luau_entry": {
+      "type": "string",
+      "description": "Default Luau entry script pushed by `chiib-ctl push` (relative to chiib.json)."
+    },
+    "android": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Android packaging and deployment settings.",
+      "properties": {
+        "package": {
+          "type": "string",
+          "pattern": "^[a-zA-Z][a-zA-Z0-9_]*(\\.[a-zA-Z][a-zA-Z0-9_]*)+$",
+          "description": "Android application/package ID (e.g. org.example.myapp)."
+        },
+        "manifest": {
+          "type": "string",
+          "default": "android/AndroidManifest.xml",
+          "description": "Path to the project's AndroidManifest.xml (relative to chiib.json)."
+        },
+        "version_code": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 1,
+          "description": "Android integer versionCode passed to aapt2."
+        },
+        "version_name": {
+          "type": "string",
+          "default": "0.1.0",
+          "description": "Android display versionName passed to aapt2."
+        },
+        "min_sdk": {
+          "type": "integer",
+          "minimum": 24,
+          "default": 34,
+          "description": "Minimum Android API level."
+        },
+        "target_sdk": {
+          "type": "integer",
+          "minimum": 24,
+          "default": 34,
+          "description": "Target Android API level."
+        },
+        "abis": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "enum": ["arm64", "arm64-v8a", "x86_64"]
+          },
+          "default": ["arm64", "x86_64"],
+          "description": "List of Android native ABIs to compile and bundle into the APK."
+        }
+      }
+    }
+  }
+}

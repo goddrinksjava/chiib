@@ -1,0 +1,57 @@
+# Curated Lucide icon manifest for chiib:icons (ISC License)
+# Regenerate icons/lucide.odin with:
+#   chiib-icons --in <lucide-icons-dir> --pick-file icons/lucide.txt --out icons/lucide.odin --pkg icons --source "Lucide Icons (ISC License, https://lucide.dev)"
+
+# Core UI & navigation
+arrow-up
+check
+chevron-down
+chevron-right
+chevron-up
+chevrons-down-up
+chevrons-up-down
+copy
+minus
+plus
+rotate-ccw
+search
+settings
+trash-2
+x
+
+# Playback & capture controls
+circle-dot
+fast-forward
+pause
+play
+radio
+rewind
+skip-back
+skip-forward
+
+# Layout & docking
+columns-2
+crosshair
+layout-grid
+panel-bottom
+panel-left
+panel-right
+rows-2
+
+# Inspector tabs & node kinds
+activity
+arrow-up-down
+bar-chart-2
+box
+braces
+component
+film
+flame
+globe
+image
+layers
+list-tree
+mouse-pointer
+scroll-text
+sparkles
+type

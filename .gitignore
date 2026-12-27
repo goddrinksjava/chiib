@@ -1,0 +1,35 @@
+# build / packaging output
+/build/
+/dist/
+*.obj
+
+# editors / OS
+.vscode/
+.idea/
+*.swp
+*~
+.DS_Store
+
+# profiling scratch
+tmp/
+
+# Android cross-built static deps / debug keystore
+.android-deps/
+
+# Vector (SVG + Lottie) ThorVG static shim build output (built by scripts/build-vector-shim.sh)
+images/vector_shim/thorvg/
+images/vector_shim/build/
+images/vector_shim/lib/
+
+# Luau static shim build output (built by scripts/build-luau-shim.sh)
+luau/shim/luau/
+luau/shim/build/
+luau/shim/lib/
+
+# Pinned build-time toolchains (fetched by scripts/fetch-glslc.sh)
+.tools/
+
+# VS Code extension build artifacts
+editors/vscode/node_modules/
+editors/vscode/out/
+editors/vscode/*.vsix

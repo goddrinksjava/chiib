@@ -1,0 +1,229 @@
+package ui
+
+import "core:testing"
+
+approx :: proc(a, b: f32, eps: f32 = 0.01) -> bool {
+	d := a - b
+	if d < 0 { d = -d }
+	return d <= eps
+}
+
+@(test)
+test_grow_measures_intrinsic_and_takes_leftover :: proc(t: ^testing.T) {
+	ctx := new_test_context()
+	defer destroy_context(&ctx)
+
+	// Fit row: a Grow child contributes its intrinsic content width (never
+	// collapses to zero) and keeps its own width when there is no leftover.
+	begin_frame(&ctx, {600, 100}, 1, 0)
+	row_key := key(&ctx, "fitrow")
+	if idx := row(&ctx, {key = row_key, gap = 8}); idx >= 0 {
+		label(&ctx, "Settings", {width = sizing_grow(1), height = sizing_fixed(20)})
+		box(&ctx, {width = sizing_fixed(120), height = sizing_fixed(20)})
+		box(&ctx, {width = sizing_fixed(96), height = sizing_fixed(20)})
+		end(&ctx)
+	}
+	testing.expect(t, end_frame(&ctx) == .None)
+	tree := cur_tree(&ctx)
+	ri := find_node_index(&ctx, row_key)
+	testing.expect(t, approx(f32(tree.sizes[1].x), 64), "Grow measures its content width")
+	testing.expect(t, approx(f32(tree.sizes[ri].x), 296), "Fit row spans title + buttons + gaps")
+	testing.expect(t, approx(f32(tree.rects[2].x), 72), "button starts after the title and gap")
+	testing.expect(t, approx(f32(tree.rects[3].x), 200))
+
+	// Fill row: the Grow child takes its content base plus the leftover.
+	begin_frame(&ctx, {600, 100}, 1, 0)
+	if idx := row(&ctx, {width = sizing_fill(1), height = sizing_fixed(20), gap = 8}); idx >= 0 {
+		label(&ctx, "Settings", {width = sizing_grow(1), height = sizing_fixed(20)})
+		box(&ctx, {width = sizing_fixed(120), height = sizing_fixed(20)})
+		box(&ctx, {width = sizing_fixed(96), height = sizing_fixed(20)})
+		end(&ctx)
+	}
+	testing.expect(t, end_frame(&ctx) == .None)
+	tree = cur_tree(&ctx)
+	testing.expect(t, approx(f32(tree.sizes[1].x), 600 - 120 - 96 - 16), "Grow fills the leftover beyond its content")
+	testing.expect(t, approx(f32(tree.rects[2].x), 376))
+	testing.expect(t, approx(f32(tree.rects[3].x), 504))
+}
+
+@(test)
+test_stretch_fit_column_cross :: proc(t: ^testing.T) {
+	ctx := new_test_context()
+	defer destroy_context(&ctx)
+	begin_frame(&ctx, {800, 600}, 1, 0)
+	col_key := key(&ctx, "col")
+	ka, kb: u64
+	if idx := column(&ctx, {key = col_key, cross = .Stretch}); idx >= 0 {
+		ka = key(&ctx, "a")
+		kb = key(&ctx, "b")
+		label(&ctx, "aaaa", {key = ka, height = sizing_fixed(20)})
+		label(&ctx, "aa", {key = kb, height = sizing_fixed(20)})
+		end(&ctx)
+	}
+	testing.expect(t, end_frame(&ctx) == .None)
+	tree := cur_tree(&ctx)
+	ci := find_node_index(&ctx, col_key)
+	ai := find_node_index(&ctx, ka)
+	bi := find_node_index(&ctx, kb)
+	_ = ci
+	testing.expect(t, approx(f32(tree.sizes[ci].x), 32), "fit column width is widest fit child")
+	testing.expect(t, approx(f32(tree.sizes[ai].x), 32) && approx(f32(tree.sizes[bi].x), 32), "stretched fit children share the inner width")
+}
+
+@(test)
+test_wrap_x_rows_gap_lines_align_content :: proc(t: ^testing.T) {
+	ctx := new_test_context()
+	defer destroy_context(&ctx)
+	begin_frame(&ctx, {800, 600}, 1, 0)
+	wrap_key := key(&ctx, "wrapx")
+	if idx := wrap_row(&ctx, {
+		key = wrap_key, width = sizing_fixed(100), height = sizing_fixed(120),
+		gap = 10, gap_lines = 5, align_content = .Center,
+	}); idx >= 0 {
+		for i in 0..<3 {
+			box(&ctx, {width = sizing_fixed(40), height = sizing_fixed(20)})
+		}
+		end(&ctx)
+	}
+	testing.expect(t, end_frame(&ctx) == .None)
+	tree := cur_tree(&ctx)
+	// two rows: [40, 40] and [40]; height 20+5+20 = 45; centered in 120
+	// leaves 75 above/below -> lead 37.5
+	testing.expect(t, approx(f32(tree.rects[1].y), 37.5), "first row centered")
+	testing.expect(t, approx(f32(tree.rects[2].y), 37.5), "same row shares y")
+	testing.expect(t, approx(f32(tree.rects[3].y), 62.5), "second row below gap_lines")
+	testing.expect(t, approx(f32(tree.rects[1].x), 0) && approx(f32(tree.rects[2].x), 50))
+	testing.expect(t, approx(f32(tree.rects[3].x), 0), "wrapped row starts at the left edge")
+	wi := find_node_index(&ctx, wrap_key)
+	testing.expect(t, approx(f32(tree.content[wi].y), 45), "content height is the wrapped span")
+}
+
+@(test)
+test_wrap_y_columns_gap_lines_stretch :: proc(t: ^testing.T) {
+	ctx := new_test_context()
+	defer destroy_context(&ctx)
+	begin_frame(&ctx, {800, 600}, 1, 0)
+	wrap_key := key(&ctx, "wrapy")
+	if idx := wrap_column(&ctx, {
+		key = wrap_key, width = sizing_fixed(100), height = sizing_fixed(60),
+		gap = 10, gap_lines = 5, align_content = .Stretch,
+	}); idx >= 0 {
+		for i in 0..<3 {
+			box(&ctx, {width = sizing_fixed(20), height = sizing_fixed(25)})
+		}
+		end(&ctx)
+	}
+	testing.expect(t, end_frame(&ctx) == .None)
+	tree := cur_tree(&ctx)
+	// two columns: heights 25+10+25 = 60 then 25; widths 20 each + 5 gap
+	// = 45; Stretch leaves 55/2 = 27.5 per column -> 47.5 wide each
+	testing.expect(t, approx(f32(tree.rects[1].y), 0) && approx(f32(tree.rects[2].y), 35), "first column stacked")
+	testing.expect(t, approx(f32(tree.rects[3].y), 0), "second column starts at the top")
+	testing.expect(t, approx(f32(tree.rects[3].x), 52.5), "stretched columns are 47.5 + gap_lines")
+}
+
+@(test)
+test_shrink_frozen_and_fill_clamp_redistribution :: proc(t: ^testing.T) {
+	ctx := new_test_context()
+	defer destroy_context(&ctx)
+	// shrink: A floor 70 freezes; the remaining deficit re-divides to B
+	begin_frame(&ctx, {200, 100}, 1, 0)
+	if idx := row(&ctx, {width = sizing_fixed(100), height = sizing_fixed(20)}); idx >= 0 {
+		a := sizing_fixed(80)
+		a.min = 70
+		box(&ctx, {width = a, height = sizing_fixed(10), shrink = 1})
+		box(&ctx, {width = sizing_fixed(80), height = sizing_fixed(10), shrink = 1})
+		end(&ctx)
+	}
+	testing.expect(t, end_frame(&ctx) == .None)
+	tree := cur_tree(&ctx)
+	testing.expect(t, approx(f32(tree.sizes[1].x), 70) && approx(f32(tree.sizes[2].x), 30), "floored donor freezes; remainder re-divides")
+
+	// Fill clamp: A hits its max 20; B takes the rest
+	begin_frame(&ctx, {200, 100}, 1, 0)
+	if idx := row(&ctx, {width = sizing_fixed(100), height = sizing_fixed(20)}); idx >= 0 {
+		a := sizing_fill(1)
+		a.max = 20
+		box(&ctx, {width = a, height = sizing_fixed(10)})
+		box(&ctx, {width = sizing_fill(1), height = sizing_fixed(10)})
+		end(&ctx)
+	}
+	testing.expect(t, end_frame(&ctx) == .None)
+	tree = cur_tree(&ctx)
+	testing.expect(t, approx(f32(tree.sizes[1].x), 20) && approx(f32(tree.sizes[2].x), 80), "clamped Fill re-divides among the rest")
+}
+
+@(test)
+test_justify_between_around_evenly :: proc(t: ^testing.T) {
+	ctx := new_test_context()
+	defer destroy_context(&ctx)
+	begin_frame(&ctx, {400, 200}, 1, 0)
+	if idx := column(&ctx, {width = sizing_fixed(110), height = sizing_fixed(60)}); idx >= 0 {
+		for j in ([3]Justify{.Between, .Around, .Evenly}) {
+			row(&ctx, {width = sizing_fixed(110), height = sizing_fixed(20), gap = 0, justify = j})
+			box(&ctx, {width = sizing_fixed(30), height = sizing_fixed(20)})
+			box(&ctx, {width = sizing_fixed(30), height = sizing_fixed(20)})
+			end(&ctx)
+		}
+		end(&ctx)
+	}
+	testing.expect(t, end_frame(&ctx) == .None)
+	tree := cur_tree(&ctx)
+	// root 0; rows at 1, 4, 7; children at +1/+2
+	between1 := tree.rects[2].x
+	between2 := tree.rects[3].x
+	around1 := tree.rects[5].x
+	around2 := tree.rects[6].x
+	evenly1 := tree.rects[8].x
+	evenly2 := tree.rects[9].x
+	testing.expect(t, approx(f32(between1), 0) && approx(f32(between2), 80), "Between spreads the gap")
+	testing.expect(t, approx(f32(around1), 12.5) && approx(f32(around2), 67.5), "Around splits equal edges")
+	testing.expect(t, approx(f32(evenly1), 50.0 / 3.0) && approx(f32(evenly2), 190.0 / 3.0), "Evenly splits n+1 gaps")
+}
+
+
+@(test)
+test_overlap_positions :: proc(t: ^testing.T) {
+	ctx := new_test_context()
+	defer destroy_context(&ctx)
+	begin_frame(&ctx, {400, 100}, 1, 0)
+	if idx := row(&ctx, {width = sizing_fixed(200), height = sizing_fixed(20)}); idx >= 0 {
+		box(&ctx, {width = sizing_fixed(50), height = sizing_fixed(10)})
+		box(&ctx, {width = sizing_fixed(50), height = sizing_fixed(10), overlap = {lead = 10, trail = 5}})
+		box(&ctx, {width = sizing_fixed(50), height = sizing_fixed(10)})
+		end(&ctx)
+	}
+	testing.expect(t, end_frame(&ctx) == .None)
+	tree := cur_tree(&ctx)
+	testing.expect(t, approx(f32(tree.rects[1].x), 0))
+	testing.expect(t, approx(f32(tree.rects[2].x), 40), "lead pulls the child back")
+	testing.expect(t, approx(f32(tree.rects[3].x), 85), "trail gives back space after the child")
+}
+
+@(test)
+test_sticky_top_and_bottom_in_scroll_panel :: proc(t: ^testing.T) {
+	ctx := new_test_context()
+	defer destroy_context(&ctx)
+	st: Scroll_State
+	st.content_h = 500
+	st.want_y = 100
+	st.scroll_y = 100
+	begin_frame(&ctx, {200, 200}, 1, 0)
+	opts := Scroll_Opts{
+		key = key(&ctx, "panel"),
+		width = sizing_fixed(100), height = sizing_fixed(100),
+	}
+	panel := scroll_begin(&ctx, opts, &st)
+	header_key := key(&ctx, "hdr")
+	box(&ctx, {key = header_key, width = sizing_fixed(100), height = sizing_fixed(20), sticky_top = 0, sticky_top_set = true})
+	box(&ctx, {width = sizing_fixed(100), height = sizing_fixed(460)})
+	footer_key := key(&ctx, "ftr")
+	box(&ctx, {key = footer_key, width = sizing_fixed(100), height = sizing_fixed(20), sticky_bottom = 10, sticky_bottom_set = true})
+	scroll_end(&ctx, opts, &st, panel)
+	testing.expect(t, end_frame(&ctx) == .None)
+	tree := cur_tree(&ctx)
+	hi := find_node_index(&ctx, header_key)
+	fi := find_node_index(&ctx, footer_key)
+	testing.expect(t, approx(f32(tree.rects[hi].y), 0), "sticky top pins to the viewport top")
+	testing.expect(t, approx(f32(tree.rects[fi].y), 70), "sticky bottom pins 10 px inside the viewport bottom")
+}

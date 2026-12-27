@@ -1,0 +1,5 @@
+# Line-ending policy: this repo builds on Linux, Windows and in containers;
+# CRLF checkouts break shell scripts (a `#!/bin/sh\r` shebang fails exec with
+# ENOENT) and Make recipes. Normalize all text to LF on checkin AND checkout —
+# binaries (the committed shader blobs, images) are auto-detected and untouched.
+* text=auto eol=lf

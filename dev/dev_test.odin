@@ -1,0 +1,192 @@
+package dev
+
+import "core:fmt"
+import "core:mem"
+import "core:os"
+import "core:strings"
+import "core:sync"
+import "core:testing"
+import "core:thread"
+import "core:time"
+import remote "chiib:inspect/remote"
+
+@(test)
+test_parse_adb_devices_output :: proc(t: ^testing.T) {
+	sample := `List of devices attached
+* daemon started successfully
+R5CR123456A            device usb:1-2 product:panther model:Pixel_7 device:panther transport_id:1
+emulator-5554          device product:sdk_gphone64_x86_64 model:sdk_gphone64_x86_64 device:emu64xa transport_id:2
+ABCDEF9999             unauthorized transport_id:3
+`
+	list := parse_adb_devices_output(sample)
+	defer targets_destroy(&list)
+
+	testing.expect_value(t, len(list), 3)
+	testing.expect_value(t, list[0].id, "R5CR123456A")
+	testing.expect_value(t, list[0].kind, Target_Kind.Android_Device)
+	testing.expect_value(t, list[0].name, "Pixel_7")
+	testing.expect_value(t, list[0].state, "device")
+	testing.expect_value(t, list[0].abi, "arm64")
+
+	testing.expect_value(t, list[1].id, "emulator-5554")
+	testing.expect_value(t, list[1].kind, Target_Kind.Android_Emulator)
+	testing.expect_value(t, list[1].abi, "x86_64")
+
+	testing.expect_value(t, list[2].state, "unauthorized")
+}
+
+@(test)
+test_resolve_session :: proc(t: ^testing.T) {
+	sessions := []Session{
+		{id = "hot:1001", kind = .Hot_Host, pid = 1001, app = "workbench", port = 40001},
+		{id = "inspect:2002:9229", kind = .Remote_Inspect, pid = 2002, app = "mobile_demo", port = 9229},
+	}
+
+	// Empty selector without prefer_kind is ambiguous (2 sessions).
+	_, ambig := resolve_session(sessions, "")
+	testing.expect(t, !ambig)
+
+	// Empty selector WITH prefer_kind resolves uniquely.
+	s1, ok1 := resolve_session(sessions, "", .Hot_Host)
+	testing.expect(t, ok1 && s1.pid == 1001)
+
+	s2, ok2 := resolve_session(sessions, "", .Remote_Inspect)
+	testing.expect(t, ok2 && s2.port == 9229)
+
+	// Exact ID, PID, and app-name substring.
+	s3, ok3 := resolve_session(sessions, "inspect:2002:9229")
+	testing.expect(t, ok3 && s3.pid == 2002)
+
+	s4, ok4 := resolve_session(sessions, "1001")
+	testing.expect(t, ok4 && s4.id == "hot:1001")
+
+	s5, ok5 := resolve_session(sessions, "mobile")
+	testing.expect(t, ok5 && s5.id == "inspect:2002:9229")
+}
+
+@(test)
+test_build_desktop_run_command :: proc(t: ^testing.T) {
+	hot_cmd, ok1, err1 := build_desktop_run_command(
+		{app_dir = "examples/workbench", use_hot = true, backend = "vulkan"},
+		"/repo/chiib", "/usr/bin/chiib-hot", "/usr/bin/odin",
+	)
+	defer free_argv(&hot_cmd)
+	defer delete(err1)
+	testing.expect(t, ok1 && len(hot_cmd) >= 6)
+	testing.expect_value(t, hot_cmd[0], "/usr/bin/chiib-hot")
+	testing.expect_value(t, hot_cmd[1], "examples/workbench")
+
+	odin_cmd, ok2, err2 := build_desktop_run_command(
+		{app_dir = "examples/mobile_demo", use_hot = false, inspect = true, backend = "software"},
+		"/repo/chiib", "/usr/bin/chiib-hot", "/usr/bin/odin",
+	)
+	defer free_argv(&odin_cmd)
+	defer delete(err2)
+	testing.expect(t, ok2 && len(odin_cmd) >= 7)
+	testing.expect_value(t, odin_cmd[0], "/usr/bin/odin")
+	testing.expect_value(t, odin_cmd[1], "run")
+	testing.expect_value(t, odin_cmd[4], "-define:CHIIB_INSPECT=true")
+}
+
+@(test)
+test_discover_and_push_luau_end_to_end :: proc(t: ^testing.T) {
+	srv: remote.Server
+	testing.expect(t, remote.server_start(&srv, {app_name = "dev-test-luau", port = 0}))
+	defer remote.server_stop(&srv)
+
+	Got :: struct {
+		ok:   bool,
+		name: string,
+		src:  string,
+	}
+	got: Got
+	remote.server_set_script_reloader(&srv, proc(name, src: string, user: rawptr, al: mem.Allocator) -> (bool, string) {
+		g := cast(^Got)user
+		g.ok = true
+		g.name = name
+		g.src = src
+		return true, ""
+	}, &got)
+
+	Poller :: struct {
+		srv:  ^remote.Server,
+		stop: bool,
+	}
+	p := Poller{srv = &srv}
+	th := thread.create_and_start_with_poly_data(&p, proc(pl: ^Poller) {
+		for !sync.atomic_load(&pl.stop) {
+			_ = remote.server_poll(pl.srv, nil)
+			time.sleep(1 * time.Millisecond)
+		}
+	})
+	defer {
+		sync.atomic_store(&p.stop, true)
+		thread.destroy(th)
+	}
+
+	sessions := discover_sessions()
+	defer sessions_destroy(&sessions)
+	sess, found := resolve_session(sessions[:], "dev-test-luau", .Remote_Inspect)
+	testing.expect(t, found && sess.port == srv.port)
+
+	ok, err_msg := push_luau_source(sess, "applet.luau", "return { frame = function() end }")
+	defer delete(err_msg)
+	testing.expect(t, ok && got.ok)
+}
+
+@(test)
+test_doctor_and_hot_detect :: proc(t: ^testing.T) {
+	checks := run_doctor()
+	defer doctor_destroy(&checks)
+	testing.expect(t, len(checks) >= 5)
+
+	// When run from repo root, workbench uses chiib:hot and mobile_demo does not.
+	if root, ok := find_chiib_root(); ok {
+		defer delete(root)
+		testing.expect(t, detect_app_uses_hot("examples/workbench"))
+		testing.expect(t, !detect_app_uses_hot("examples/mobile_demo"))
+	}
+}
+
+@(test)
+test_manifest_and_android_xml_and_scaffold :: proc(t: ^testing.T) {
+	tmp := fmt.tprintf("/tmp/chiib-dev-scaffold-%d", os.get_pid())
+	defer _ = os.remove_all(tmp)
+
+	ok, err_msg := scaffold_project({
+		dir         = tmp,
+		name        = "My Cool App",
+		android_pkg = "com.example.cool",
+		chiib_root  = "/opt/chiib",
+		template    = .Hybrid,
+	})
+	defer delete(err_msg)
+	testing.expect(t, ok)
+
+	// Manifest exists, loads cleanly, has abis list & permissions, and no template field.
+	mp, pdir, found := find_manifest(fmt.tprintf("%s/scripts", tmp))
+	defer delete(mp)
+	defer delete(pdir)
+	testing.expect(t, found && pdir == tmp)
+
+	m, mok := load_manifest(mp)
+	defer manifest_destroy(&m)
+	testing.expect(t, mok)
+	testing.expect_value(t, m.schema, DEFAULT_SCHEMA_URL)
+	testing.expect_value(t, m.name, "My Cool App")
+	testing.expect_value(t, m.entry, "src")
+	testing.expect_value(t, m.luau_entry, "scripts/applet.luau")
+	testing.expect_value(t, m.android.pkg, "com.example.cool")
+	testing.expect_value(t, m.android.manifest, "android/AndroidManifest.xml")
+	testing.expect_value(t, len(m.android.abis), 2)
+
+	// Verify scaffolded editable AndroidManifest.xml exists with sane defaults.
+	xml_bytes, xerr := os.read_entire_file_from_path(fmt.tprintf("%s/android/AndroidManifest.xml", tmp), context.allocator)
+	defer delete(xml_bytes)
+	testing.expect(t, xerr == nil)
+	xml := string(xml_bytes)
+	testing.expect(t, strings.contains(xml, `package="com.example.cool"`))
+	testing.expect(t, strings.contains(xml, `android:label="My Cool App"`))
+	testing.expect(t, strings.contains(xml, `<uses-permission android:name="android.permission.INTERNET"/>`))
+	testing.expect(t, strings.contains(xml, `android:name="org.chiib.ChiibActivity"`))
+}
