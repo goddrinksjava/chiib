@@ -94,6 +94,7 @@ Config :: struct {
 	max_memory_bytes:        u64, // 0 -> 16 MiB
 	default_frame_budget_us: u32, // 0 -> 16,000 us
 	plugins:                 ^plug.Registry,
+	bindings:                ^bind.Registry,
 	http_client:             ^http.Client,
 	on_log:                  Log_Proc,
 	log_user:                rawptr,
@@ -107,6 +108,7 @@ Runtime :: struct {
 	allocator:               mem.Allocator,
 	default_frame_budget_us: u32,
 	plugins:                 ^plug.Registry,
+	bindings:                ^bind.Registry,
 	http_client:             ^http.Client,
 	on_log:                  Log_Proc,
 	log_user:                rawptr,
@@ -122,6 +124,7 @@ Runtime :: struct {
 	script_loader_user: rawptr,
 	custom_procs: map[string]Custom_Proc_Entry,
 	timers:       [dynamic]Timer_Entry,
+	loc_intern:   map[string]bool, // stable Lua source/procedure strings for Source_Code_Location
 
 	http_mu:       sync.Mutex,
 	http_done:     [dynamic]Http_Completion,
@@ -333,6 +336,7 @@ init :: proc(rt: ^Runtime, cfg: Config = {}, allocator := context.allocator) -> 
 	rt.host_context = context
 	rt.default_frame_budget_us = cfg.default_frame_budget_us > 0 ? cfg.default_frame_budget_us : 16_000
 	rt.plugins = cfg.plugins
+	rt.bindings = cfg.bindings
 	rt.http_client = cfg.http_client
 	rt.on_log = cfg.on_log
 	rt.log_user = cfg.log_user
@@ -342,6 +346,7 @@ init :: proc(rt: ^Runtime, cfg: Config = {}, allocator := context.allocator) -> 
 	rt.modules = make([dynamic]^Module_Slot, 0, 8, allocator)
 	rt.namespaces = make([dynamic]^Namespace_Slot, 0, 4, allocator)
 	rt.custom_procs = make(map[string]Custom_Proc_Entry, 8, allocator)
+	rt.loc_intern = make(map[string]bool, 8, allocator)
 	rt.timers = make([dynamic]Timer_Entry, 0, 8, allocator)
 	rt.http_done = make([dynamic]Http_Completion, 0, 8, allocator)
 	bind.state_store_init(&rt.states, allocator)
@@ -362,6 +367,7 @@ init :: proc(rt: ^Runtime, cfg: Config = {}, allocator := context.allocator) -> 
 	register_mobile_bindings(rt)
 	register_capability_bindings(rt)
 	register_http_bindings(rt)
+	register_binding_modules(rt)
 	install_schema_library(rt)
 	sandbox(rt.L)
 	return true
@@ -392,6 +398,8 @@ destroy :: proc(rt: ^Runtime) {
 	sync.mutex_unlock(&rt.http_mu)
 	for k in rt.custom_procs { delete(k, rt.allocator) }
 	delete(rt.custom_procs)
+	for k in rt.loc_intern { delete(k, rt.allocator) }
+	delete(rt.loc_intern)
 	bind.state_store_destroy(&rt.states)
 	for _, &vl in rt.vlists { ui.vlist_free(&vl) }
 	delete(rt.vlists)

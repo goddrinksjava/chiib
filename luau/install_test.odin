@@ -2,6 +2,7 @@ package luau
 
 import "core:testing"
 import app "chiib:app"
+import bind "chiib:bindings"
 import ui "chiib:ui"
 
 @(test)
@@ -63,4 +64,43 @@ return {
 	testing.expect_value(t, rerr.kind, Error_Kind.None)
 	testing.expect_value(t, render_frame(&a, &ctx, 16).kind, Error_Kind.None)
 	testing.expect_value(t, st.logs, 2)
+}
+
+@(private = "file")
+install_reg_add :: proc(a: i64, b: i64) -> i64 { return a + b }
+
+@(test)
+test_app_bindings_registry_auto_mounted_in_luau :: proc(t: ^testing.T) {
+	a: app.Context
+	app.init(&a)
+	defer app.shutdown(&a)
+
+	reg := bind.install(&a)
+	testing.expect(t, reg != nil)
+	mod := bind.register_module(reg, "maps", "Maps")
+	bind.add_proc(mod, "add", "Adds.", install_reg_add)
+
+	rt := install(&a, {})
+	testing.expect(t, rt != nil)
+	testing.expect_value(t, runtime(&a), rt)
+
+	src := `
+return {
+	frame = function(_state)
+		assert(maps.add(2, 3) == 5)
+	end,
+}
+`
+	mod_id, err := load_module(rt, "use_maps.luau", src)
+	testing.expect_value(t, err.kind, Error_Kind.None)
+
+	ctx: ui.Context
+	ui.keymap_init(&ctx)
+	defer ui.destroy_context(&ctx)
+	ui.begin_frame(&ctx, {400, 300}, 1, 0)
+	ui.column(&ctx, ui.Options{key = ui.key_from(0, "host"), width = ui.fill(), height = ui.fill()})
+	rerr := render(rt, &ctx, mod_id)
+	ui.end(&ctx)
+	_ = ui.end_frame(&ctx)
+	testing.expect_value(t, rerr.kind, Error_Kind.None)
 }

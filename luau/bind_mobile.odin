@@ -23,22 +23,71 @@ register_fn :: proc(L: ^Lua_State, name: cstring, fn: Lua_CFunction) {
 }
 
 @(private = "file")
+parse_safe_edges :: proc(L: ^Lua_State, idx: c.int) -> mob.Safe_Edges {
+	edges: mob.Safe_Edges
+	if type(L, idx) == LUA_TSTRING {
+		s := lua_to_str(L, idx)
+		for tok in strings.split_iterator(&s, ",") {
+			switch strings.trim_space(tok) {
+			case "left":   edges |= {.Left}
+			case "top":    edges |= {.Top}
+			case "right":  edges |= {.Right}
+			case "bottom": edges |= {.Bottom}
+			case "all":    edges = mob.SAFE_ALL
+			}
+		}
+		return edges
+	}
+	if type(L, idx) == LUA_TTABLE {
+		n := int(objlen(L, idx))
+		for i in 1 ..= n {
+			rawgeti(L, idx, c.int(i))
+			if type(L, -1) == LUA_TSTRING {
+				switch lua_to_str(L, -1) {
+				case "left":   edges |= {.Left}
+				case "top":    edges |= {.Top}
+				case "right":  edges |= {.Right}
+				case "bottom": edges |= {.Bottom}
+				case "all":    edges = mob.SAFE_ALL
+				}
+			}
+			lua_pop(L, 1)
+		}
+	}
+	return edges
+}
+
+@(private = "file")
 l_mob_safe_area :: proc "c" (L: ^Lua_State) -> c.int {
 	context = odin_ctx_for_c(L)
 	_, ctx := require_active_ctx(L)
+	edges := mob.SAFE_ALL
+	key: u64 = 0
+	bg: ui.Packed_Color = 0
 	body_idx: c.int = 1
-	if gettop(L) >= 2 && type(L, 2) == LUA_TFUNCTION { body_idx = 2 }
-	if mob.safe_area_scope(ctx) {
-		if type(L, body_idx) == LUA_TFUNCTION {
+	if gettop(L) >= 1 && type(L, 1) == LUA_TTABLE {
+		if getfield(L, 1, "edges") != LUA_TNIL { edges = parse_safe_edges(L, -1) }
+		lua_pop(L, 1)
+		if getfield(L, 1, "key") == LUA_TSTRING { key = lua_key(L, -1, ctx) }
+		lua_pop(L, 1)
+		if getfield(L, 1, "bg") == LUA_TNUMBER { bg = ui.Packed_Color(u32(tonumber(L, -1))) }
+		lua_pop(L, 1)
+		body_idx = 2
+	}
+	err_msg := ""
+	if mob.safe_area_scope(ctx, edges, key, bg) {
+		if gettop(L) >= body_idx && type(L, body_idx) == LUA_TFUNCTION {
 			pushvalue(L, body_idx)
 			st := pcall(L, 0, 0)
 			if st != LUA_OK {
-				msg := strings.clone(lua_to_str(L, -1), context.temp_allocator)
+				err_msg = strings.clone(lua_to_str(L, -1), context.temp_allocator)
 				lua_pop(L, 1)
-				lua_raise(L, msg)
 			}
 		}
+		// safe_area_scope carries @(deferred_in=safe_area_scope_end), so the
+		// scope closes automatically when this if-block exits.
 	}
+	if err_msg != "" { lua_raise(L, err_msg) }
 	return 0
 }
 
@@ -46,7 +95,7 @@ l_mob_safe_area :: proc "c" (L: ^Lua_State) -> c.int {
 l_mob_top_bar :: proc "c" (L: ^Lua_State) -> c.int {
 	context = odin_ctx_for_c(L)
 	_, ctx := require_active_ctx(L)
-	k := ui.key(ctx, lua_to_str(L, 1))
+	k := lua_key(L, 1, ctx)
 	title := lua_to_str(L, 2)
 	opts: mob.Top_Bar_Opts
 	act_clicked: i32 = -1
@@ -103,7 +152,7 @@ parse_nav_items :: proc(L: ^Lua_State, idx: c.int, ctx: ^ui.Context) -> []mob.Bo
 l_mob_bottom_bar :: proc "c" (L: ^Lua_State) -> c.int {
 	context = odin_ctx_for_c(L)
 	_, ctx := require_active_ctx(L)
-	k := ui.key(ctx, lua_to_str(L, 1))
+	k := lua_key(L, 1, ctx)
 	items := parse_nav_items(L, 2, ctx)
 	active := i32(tonumber(L, 3)) - 1 // 1-indexed in Luau
 	changed := mob.bottom_bar(ctx, k, items, &active)
@@ -116,7 +165,7 @@ l_mob_bottom_bar :: proc "c" (L: ^Lua_State) -> c.int {
 l_mob_nav_rail :: proc "c" (L: ^Lua_State) -> c.int {
 	context = odin_ctx_for_c(L)
 	_, ctx := require_active_ctx(L)
-	k := ui.key(ctx, lua_to_str(L, 1))
+	k := lua_key(L, 1, ctx)
 	items := parse_nav_items(L, 2, ctx)
 	active := i32(tonumber(L, 3)) - 1
 	changed := mob.nav_rail(ctx, k, items, &active)
@@ -129,7 +178,7 @@ l_mob_nav_rail :: proc "c" (L: ^Lua_State) -> c.int {
 l_mob_fab :: proc "c" (L: ^Lua_State) -> c.int {
 	context = odin_ctx_for_c(L)
 	_, ctx := require_active_ctx(L)
-	k := ui.key(ctx, lua_to_str(L, 1))
+	k := lua_key(L, 1, ctx)
 	opts := mob.Fab_Opts{icon = "plus"}
 	if gettop(L) >= 2 && type(L, 2) == LUA_TTABLE { fill_from_luau(L, 2, ctx, &opts) }
 	if len(opts.icon) > 0 {
@@ -144,7 +193,7 @@ l_mob_fab :: proc "c" (L: ^Lua_State) -> c.int {
 l_mob_list_tile :: proc "c" (L: ^Lua_State) -> c.int {
 	context = odin_ctx_for_c(L)
 	_, ctx := require_active_ctx(L)
-	k := ui.key(ctx, lua_to_str(L, 1))
+	k := lua_key(L, 1, ctx)
 	opts: mob.List_Tile_Opts
 	if type(L, 2) == LUA_TTABLE {
 		fill_from_luau(L, 2, ctx, &opts)
@@ -160,7 +209,7 @@ l_mob_list_tile :: proc "c" (L: ^Lua_State) -> c.int {
 l_mob_segmented :: proc "c" (L: ^Lua_State) -> c.int {
 	context = odin_ctx_for_c(L)
 	_, ctx := require_active_ctx(L)
-	k := ui.key(ctx, lua_to_str(L, 1))
+	k := lua_key(L, 1, ctx)
 	if type(L, 2) != LUA_TTABLE { lua_raise(L, "mobile.segmented expects array of labels") }
 	n := int(objlen(L, 2))
 	labels := make([]string, n, ui.frame_allocator(ctx))
@@ -180,7 +229,7 @@ l_mob_segmented :: proc "c" (L: ^Lua_State) -> c.int {
 l_mob_picker :: proc "c" (L: ^Lua_State) -> c.int {
 	context = odin_ctx_for_c(L)
 	rt, ctx := require_active_ctx(L)
-	k := ui.key(ctx, lua_to_str(L, 1))
+	k := lua_key(L, 1, ctx)
 	if type(L, 2) != LUA_TTABLE { lua_raise(L, "mobile.picker expects array of strings") }
 	n := int(objlen(L, 2))
 	opts := make([]string, n, ui.frame_allocator(ctx))
@@ -202,7 +251,7 @@ l_mob_picker :: proc "c" (L: ^Lua_State) -> c.int {
 l_mob_bottom_sheet :: proc "c" (L: ^Lua_State) -> c.int {
 	context = odin_ctx_for_c(L)
 	rt, ctx := require_active_ctx(L)
-	k := ui.key(ctx, lua_to_str(L, 1))
+	k := lua_key(L, 1, ctx)
 	want_open := toboolean(L, 2) != 0
 	if _, ok := rt.mob_sheets[k]; !ok { rt.mob_sheets[k] = {} }
 	st := &rt.mob_sheets[k]
@@ -228,7 +277,7 @@ l_mob_bottom_sheet :: proc "c" (L: ^Lua_State) -> c.int {
 l_mob_action_sheet :: proc "c" (L: ^Lua_State) -> c.int {
 	context = odin_ctx_for_c(L)
 	_, ctx := require_active_ctx(L)
-	k := ui.key(ctx, lua_to_str(L, 1))
+	k := lua_key(L, 1, ctx)
 	open := toboolean(L, 2) != 0
 	title := lua_to_str(L, 3)
 	n := type(L, 4) == LUA_TTABLE ? int(objlen(L, 4)) : 0
@@ -253,7 +302,7 @@ l_mob_action_sheet :: proc "c" (L: ^Lua_State) -> c.int {
 l_mob_alert_dialog :: proc "c" (L: ^Lua_State) -> c.int {
 	context = odin_ctx_for_c(L)
 	_, ctx := require_active_ctx(L)
-	k := ui.key(ctx, lua_to_str(L, 1))
+	k := lua_key(L, 1, ctx)
 	open := toboolean(L, 2) != 0
 	title := lua_to_str(L, 3)
 	msg := lua_to_str(L, 4)
@@ -296,25 +345,42 @@ l_mob_snackbar :: proc "c" (L: ^Lua_State) -> c.int {
 l_mob_theme_scope :: proc "c" (L: ^Lua_State) -> c.int {
 	context = odin_ctx_for_c(L)
 	_, ctx := require_active_ctx(L)
-	mode := lua_to_str(L, 1)
-	accent: ui.Packed_Color = 0
-	fn_idx: c.int = 2
-	if type(L, 2) == LUA_TNUMBER {
-		accent = ui.Packed_Color(u32(tonumber(L, 2)))
-		fn_idx = 3
-	}
-	theme := mode == "light" ? mob.theme_material3_light(accent) : mob.theme_material3_dark(accent)
-	if wdg.theme_scope(ctx, &theme) {
-		if gettop(L) >= fn_idx && type(L, fn_idx) == LUA_TFUNCTION {
-			pushvalue(L, fn_idx)
-			st := pcall(L, 0, 0)
-			if st != LUA_OK {
-				msg := strings.clone(lua_to_str(L, -1), context.temp_allocator)
-				lua_pop(L, 1)
-				lua_raise(L, msg)
-			}
+	body_idx: c.int = 0
+	theme: wdg.Theme
+	is_legacy_mode := type(L, 1) == LUA_TSTRING && (strings.equal_fold(lua_to_str(L, 1), "dark") || strings.equal_fold(lua_to_str(L, 1), "light"))
+	if is_legacy_mode {
+		mode := lua_to_str(L, 1)
+		accent: ui.Packed_Color = 0
+		fn_idx: c.int = 2
+		if type(L, 2) == LUA_TNUMBER {
+			accent = ui.Packed_Color(u32(tonumber(L, 2)))
+			fn_idx = 3
+		}
+		theme = mode == "light" ? mob.theme_material3_light(accent) : mob.theme_material3_dark(accent)
+		if gettop(L) >= fn_idx && type(L, fn_idx) == LUA_TFUNCTION { body_idx = fn_idx }
+	} else {
+		th, ok := parse_theme_spec(L, 1, ctx)
+		if !ok { lua_raise(L, "mobile.theme_scope expects a theme preset name or table") }
+		theme = th
+		if gettop(L) >= 2 && type(L, 2) == LUA_TFUNCTION {
+			body_idx = 2
+		} else if gettop(L) >= 2 && type(L, 2) == LUA_TTABLE {
+			fill_theme_overrides(L, 2, ctx, &theme)
+			if gettop(L) >= 3 && type(L, 3) == LUA_TFUNCTION { body_idx = 3 }
 		}
 	}
+	wdg.theme_push(ctx, &theme)
+	err_msg := ""
+	if body_idx != 0 {
+		pushvalue(L, body_idx)
+		st := pcall(L, 0, 0)
+		if st != LUA_OK {
+			err_msg = strings.clone(lua_to_str(L, -1), context.temp_allocator)
+			lua_pop(L, 1)
+		}
+	}
+	wdg.theme_pop(ctx)
+	if err_msg != "" { lua_raise(L, err_msg) }
 	return 0
 }
 
@@ -351,7 +417,7 @@ l_mob_nav_pop :: proc "c" (L: ^Lua_State) -> c.int {
 l_mob_search_bar :: proc "c" (L: ^Lua_State) -> c.int {
 	context = odin_ctx_for_c(L)
 	rt, ctx := require_active_ctx(L)
-	k := ui.key(ctx, lua_to_str(L, 1))
+	k := lua_key(L, 1, ctx)
 	placeholder := lua_to_str(L, 2)
 	val := gettop(L) >= 3 && type(L, 3) == LUA_TSTRING ? lua_to_str(L, 3) : ""
 	st := bind.text_input_state(&rt.states, k)
@@ -374,7 +440,7 @@ l_mob_search_bar :: proc "c" (L: ^Lua_State) -> c.int {
 l_mob_filter_chip :: proc "c" (L: ^Lua_State) -> c.int {
 	context = odin_ctx_for_c(L)
 	_, ctx := require_active_ctx(L)
-	k := ui.key(ctx, lua_to_str(L, 1))
+	k := lua_key(L, 1, ctx)
 	lbl := lua_to_str(L, 2)
 	sel := toboolean(L, 3) != 0
 	clicked := mob.filter_chip(ctx, k, lbl, sel)
@@ -386,7 +452,7 @@ l_mob_filter_chip :: proc "c" (L: ^Lua_State) -> c.int {
 l_mob_dialog :: proc "c" (L: ^Lua_State) -> c.int {
 	context = odin_ctx_for_c(L)
 	_, ctx := require_active_ctx(L)
-	k := ui.key(ctx, lua_to_str(L, 1))
+	k := lua_key(L, 1, ctx)
 	open := toboolean(L, 2) != 0
 	title := lua_to_str(L, 3)
 	width_dp := gettop(L) >= 5 && type(L, 5) == LUA_TNUMBER ? f32(tonumber(L, 5)) : f32(320)
@@ -409,7 +475,7 @@ l_mob_dialog :: proc "c" (L: ^Lua_State) -> c.int {
 l_mob_swipe_row :: proc "c" (L: ^Lua_State) -> c.int {
 	context = odin_ctx_for_c(L)
 	rt, ctx := require_active_ctx(L)
-	k := ui.key(ctx, lua_to_str(L, 1))
+	k := lua_key(L, 1, ctx)
 	title := lua_to_str(L, 2)
 	action_lbl := lua_to_str(L, 3)
 	sub := gettop(L) >= 4 && type(L, 4) == LUA_TSTRING ? lua_to_str(L, 4) : ""
@@ -425,7 +491,7 @@ l_mob_swipe_row :: proc "c" (L: ^Lua_State) -> c.int {
 l_mob_pull_to_refresh :: proc "c" (L: ^Lua_State) -> c.int {
 	context = odin_ctx_for_c(L)
 	rt, ctx := require_active_ctx(L)
-	k := ui.key(ctx, lua_to_str(L, 1))
+	k := lua_key(L, 1, ctx)
 	refreshing := toboolean(L, 2) != 0
 	if _, ok := rt.mob_refresh[k]; !ok { rt.mob_refresh[k] = {} }
 	st := &rt.mob_refresh[k]

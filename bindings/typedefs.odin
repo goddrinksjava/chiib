@@ -4,6 +4,7 @@ import "base:runtime"
 import "core:fmt"
 import "core:mem"
 import "core:strings"
+import plug "chiib:plugin"
 import ui "chiib:ui"
 
 // Target_Lang selects the output syntax for `emit_struct_type`,
@@ -28,12 +29,20 @@ Proc_Spec :: struct {
 	returns: []Param_Spec,
 }
 
+// Field_Doc pairs an Odin struct field name with a generated doc comment
+// (source generators use this for fields without a `bind:"doc=..."` tag).
+Field_Doc :: struct {
+	field: string,
+	doc:   string,
+}
+
 // Type_Spec pairs an exported type name with its Odin `Type_Info`.
 Type_Spec :: struct {
-	name:    string,
-	doc:     string,
-	ti:      ^runtime.Type_Info,
-	is_enum: bool,
+	name:       string,
+	doc:        string,
+	ti:         ^runtime.Type_Info,
+	is_enum:    bool,
+	field_docs: []Field_Doc, // optional source-derived field docs
 }
 
 // Module_Spec collects types, enums, and procedures exposed by a first-party
@@ -64,32 +73,37 @@ module_spec_destroy :: proc(m: ^Module_Spec) {
 }
 
 // add_type registers a struct `Type_Info` on `m`.
-add_type :: proc(m: ^Module_Spec, name: string, ti: ^runtime.Type_Info, doc := "") {
+add_type_spec :: proc(m: ^Module_Spec, name: string, ti: ^runtime.Type_Info, doc := "") {
 	append(&m.types, Type_Spec{name = name, doc = doc, ti = ti, is_enum = false})
 }
 
 // add_enum registers an enum `Type_Info` on `m`.
-add_enum :: proc(m: ^Module_Spec, name: string, ti: ^runtime.Type_Info, doc := "") {
+add_enum_spec :: proc(m: ^Module_Spec, name: string, ti: ^runtime.Type_Info, doc := "") {
 	append(&m.types, Type_Spec{name = name, doc = doc, ti = ti, is_enum = true})
 }
 
 // add_proc registers a procedure signature on `m`.
-add_proc :: proc(m: ^Module_Spec, p: Proc_Spec) {
+add_proc_spec :: proc(m: ^Module_Spec, p: Proc_Spec) {
 	append(&m.procs, p)
 }
 
 @(private = "file")
 write_doc_comment :: proc(sb: ^strings.Builder, doc: string, indent: string, lang: Target_Lang) {
 	if len(doc) == 0 { return }
-	strings.write_string(sb, indent)
 	switch lang {
 	case .Luau:
-		strings.write_string(sb, "-- ")
-		strings.write_string(sb, doc)
-		strings.write_byte(sb, '\n')
+		rest := doc
+		for line in strings.split_lines_iterator(&rest) {
+			strings.write_string(sb, indent)
+			strings.write_string(sb, "-- ")
+			strings.write_string(sb, line)
+			strings.write_byte(sb, '\n')
+		}
 	case .TypeScript, .C_Header:
+		strings.write_string(sb, indent)
 		strings.write_string(sb, "/** ")
-		strings.write_string(sb, doc)
+		replaced, _ := strings.replace_all(doc, "\n", "\n * ", context.temp_allocator)
+		strings.write_string(sb, replaced)
 		strings.write_string(sb, " */\n")
 	}
 }
@@ -152,6 +166,10 @@ write_type_expr :: proc(sb: ^strings.Builder, ti: ^runtime.Type_Info, lang: Targ
 	if lang == .C_Header {
 		return write_c_type(sb, ti)
 	}
+	if ti == type_info_of(plug.Value) {
+		strings.write_string(sb, "any")
+		return true
+	}
 	if ti == type_info_of(ui.Px) || ti == type_info_of(ui.Packed_Color) {
 		strings.write_string(sb, "number")
 		return true
@@ -163,6 +181,16 @@ write_type_expr :: proc(sb: ^strings.Builder, ti: ^runtime.Type_Info, lang: Targ
 	if ti == type_info_of(ui.Inset) {
 		strings.write_string(sb, "Inset")
 		return true
+	}
+	// Named structs/enums are emitted as module-level type declarations by
+	// registry typedef generation; refer to them by name instead of inlining.
+	if named, ok := ti.variant.(^runtime.Type_Info_Named); ok {
+		base := runtime.type_info_base(ti)
+		#partial switch _ in base.variant {
+		case ^runtime.Type_Info_Struct, ^runtime.Type_Info_Enum:
+			strings.write_string(sb, named.name)
+			return true
+		}
 	}
 	base := runtime.type_info_base(ti)
 	#partial switch v in base.variant {
@@ -185,6 +213,21 @@ write_type_expr :: proc(sb: ^strings.Builder, ti: ^runtime.Type_Info, lang: Targ
 			strings.write_byte(sb, '"')
 		}
 		return len(v.names) > 0
+	case ^runtime.Type_Info_Slice:
+		if lang == .Luau { strings.write_string(sb, "{ ") }
+		if !write_type_expr(sb, v.elem, lang) { return false }
+		strings.write_string(sb, lang == .Luau ? " }" : "[]")
+		return true
+	case ^runtime.Type_Info_Dynamic_Array:
+		if lang == .Luau { strings.write_string(sb, "{ ") }
+		if !write_type_expr(sb, v.elem, lang) { return false }
+		strings.write_string(sb, lang == .Luau ? " }" : "[]")
+		return true
+	case ^runtime.Type_Info_Array:
+		if lang == .Luau { strings.write_string(sb, "{ ") }
+		if !write_type_expr(sb, v.elem, lang) { return false }
+		strings.write_string(sb, lang == .Luau ? " }" : "[]")
+		return true
 	case ^runtime.Type_Info_Union:
 		if len(v.variants) == 1 && !v.no_nil {
 			return write_type_expr(sb, v.variants[0], lang)
@@ -192,6 +235,24 @@ write_type_expr :: proc(sb: ^strings.Builder, ti: ^runtime.Type_Info, lang: Targ
 		return false
 	}
 	return false
+}
+
+// type_name returns the target-language type expression for `ti`, or "any"
+// when the type cannot be represented in that language.
+type_name :: proc(ti: ^runtime.Type_Info, lang: Target_Lang = .Luau) -> string {
+	base := runtime.type_info_base(ti)
+	if u, ok := base.variant.(^runtime.Type_Info_Union); ok {
+		if len(u.variants) == 1 && !u.no_nil {
+			inner := type_name(u.variants[0], lang)
+			return fmt.tprintf("%s?", inner)
+		}
+	}
+	sb: strings.Builder
+	strings.builder_init(&sb, context.temp_allocator)
+	if write_type_expr(&sb, ti, lang) {
+		return strings.to_string(sb)
+	}
+	return "any"
 }
 
 // emit_enum_type writes a Luau/TypeScript string-union type or a C `typedef enum`
@@ -241,7 +302,7 @@ emit_enum_type :: proc(sb: ^strings.Builder, type_name: string, ti: ^runtime.Typ
 // emit_struct_type writes a Luau `export type`, TypeScript `export interface`,
 // or blittable C `typedef struct` declaration for Odin struct type `ti` into
 // `sb`, honoring `bind:"skip"`, `bind:"name=..."`, and `bind:"doc=..."` tags.
-emit_struct_type :: proc(sb: ^strings.Builder, type_name: string, ti: ^runtime.Type_Info, lang: Target_Lang, doc := "") {
+emit_struct_type :: proc(sb: ^strings.Builder, type_name: string, ti: ^runtime.Type_Info, lang: Target_Lang, doc := "", field_docs: []Field_Doc = nil) {
 	base := runtime.type_info_base(ti)
 	s, ok := base.variant.(^runtime.Type_Info_Struct)
 	if !ok { return }
@@ -266,12 +327,18 @@ emit_struct_type :: proc(sb: ^strings.Builder, type_name: string, ti: ^runtime.T
 	strings.builder_init(&field_sb, context.temp_allocator)
 	for i in 0 ..< int(s.field_count) {
 		bt := parse_bind_tag(s.tags[i])
-		if bt.skip { continue }
+		if !field_bind_visible(s.names[i], bt) { continue }
 		fname := len(bt.name) > 0 ? bt.name : s.names[i]
 		if len(fname) == 0 || fname == "_" { continue }
 		strings.builder_reset(&field_sb)
 		if !write_type_expr(&field_sb, s.types[i], lang) { continue }
-		write_doc_comment(sb, bt.doc, "\t", lang)
+		field_doc := bt.doc
+		if len(field_doc) == 0 {
+			for fd in field_docs {
+				if fd.field == s.names[i] { field_doc = fd.doc; break }
+			}
+		}
+		write_doc_comment(sb, field_doc, "\t", lang)
 		strings.write_byte(sb, '\t')
 		switch lang {
 		case .Luau:
@@ -321,7 +388,7 @@ emit_module_defs :: proc(sb: ^strings.Builder, m: ^Module_Spec, lang: Target_Lan
 		if ts.is_enum {
 			emit_enum_type(sb, ts.name, ts.ti, lang, ts.doc)
 		} else {
-			emit_struct_type(sb, ts.name, ts.ti, lang, ts.doc)
+			emit_struct_type(sb, ts.name, ts.ti, lang, ts.doc, ts.field_docs)
 		}
 		strings.write_byte(sb, '\n')
 	}

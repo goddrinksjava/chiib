@@ -73,13 +73,16 @@ reflect_cache_destroy :: proc(c: ^Reflect_Cache) {
 
 // Bind_Tag holds parsed `bind:"..."` struct field tag directives.
 Bind_Tag :: struct {
-	skip: bool,
-	name: string,
-	doc:  string,
+	skip:     bool,
+	expose:   bool, // expose an underscore-prefixed field
+	readonly: bool, // readable/emitted in defs, never accepted as input
+	name:     string,
+	doc:      string,
 }
 
-// parse_bind_tag extracts `skip`, `name=...`, and `doc=...` directives from an
-// Odin struct field tag string (e.g. `` `bind:"name=pad,doc=Inner padding"` ``).
+// parse_bind_tag extracts `skip`, `expose`, `readonly`, `name=...`, and
+// `doc=...` directives from an Odin struct field tag string (e.g.
+// `` `bind:"name=pad,doc=Inner padding"` ``).
 parse_bind_tag :: proc(raw_tag: string) -> (out: Bind_Tag) {
 	prefix := `bind:"`
 	idx := strings.index(raw_tag, prefix)
@@ -92,6 +95,10 @@ parse_bind_tag :: proc(raw_tag: string) -> (out: Bind_Tag) {
 		p := strings.trim_space(part)
 		if p == "skip" {
 			out.skip = true
+		} else if p == "expose" {
+			out.expose = true
+		} else if p == "readonly" || p == "read-only" {
+			out.readonly = true
 		} else if strings.has_prefix(p, "name=") {
 			out.name = strings.trim_space(p[5:])
 		} else if strings.has_prefix(p, "doc=") {
@@ -99,6 +106,16 @@ parse_bind_tag :: proc(raw_tag: string) -> (out: Bind_Tag) {
 		}
 	}
 	return out
+}
+
+// field_bind_visible reports whether a struct field participates in generic
+// bindings/reflection/typedefs. Fields named with a leading `_` are private
+// implementation detail and are excluded unless explicitly tagged `expose`.
+@(private)
+field_bind_visible :: proc(field_name: string, bt: Bind_Tag) -> bool {
+	if bt.skip { return false }
+	if len(field_name) > 0 && field_name[0] == '_' && !bt.expose { return false }
+	return true
 }
 
 @(private = "file")
@@ -120,8 +137,9 @@ get_struct_desc :: proc(c: ^Reflect_Cache, ti: ^runtime.Type_Info) -> (^Struct_D
 	fields := make(map[string]Field_Desc, int(s.field_count), c.allocator)
 	for i in 0 ..< int(s.field_count) {
 		bt := parse_bind_tag(s.tags[i])
-		if bt.skip { continue }
-		fname := len(bt.name) > 0 ? bt.name : s.names[i]
+		raw_name := s.names[i]
+		if !field_bind_visible(raw_name, bt) || bt.readonly { continue }
+		fname := len(bt.name) > 0 ? bt.name : raw_name
 		if len(fname) == 0 || fname == "_" { continue }
 		fields[fname] = Field_Desc{offset = s.offsets[i], ti = s.types[i]}
 	}
@@ -232,7 +250,7 @@ write_int :: proc(dst: rawptr, size: int, is_signed: bool, v: f64) {
 	}
 }
 
-@(private = "file")
+@(private = "package")
 match_enum_name :: proc(e: ^runtime.Type_Info_Enum, raw: string) -> (runtime.Type_Info_Enum_Value, bool) {
 	for name, i in e.names {
 		if strings.equal_fold(name, raw) { return e.values[i], true }
@@ -252,7 +270,7 @@ Struct_Visit :: struct {
 	unknown_user: rawptr,
 }
 
-@(private = "file")
+@(private = "package")
 fill_value_raw :: proc(
 	cache: ^Reflect_Cache,
 	r: ^Table_Reader,

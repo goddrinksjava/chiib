@@ -72,6 +72,15 @@ foreign chiib_luau {
 	memory_bytes      :: proc(L: ^Lua_State) -> c.size_t ---
 	oom_tripped       :: proc(L: ^Lua_State) -> c.int ---
 	reset_flags       :: proc(L: ^Lua_State) ---
+	@(link_name = "chiib_luau_caller_location")
+	c_caller_location :: proc(
+		L: ^Lua_State,
+		out_source: [^]u8,
+		source_cap: c.size_t,
+		out_line: ^c.int,
+		out_name: [^]u8,
+		name_cap: c.size_t,
+	) -> c.int ---
 	set_deadline_us   :: proc(L: ^Lua_State, budget_us: u32) ---
 	clear_deadline    :: proc(L: ^Lua_State) ---
 	timed_out         :: proc(L: ^Lua_State) -> c.int ---

@@ -13,6 +13,14 @@
 // - `Module_Spec` + `emit_module_defs`: generates `.d.luau`, `.d.ts`, and
 //   `.h` definitions directly from Odin `type_info` for both first-party and
 //   third-party packages.
+// - `Registry` + `Module` + `add_proc`/`add_proc_typed_opts`/`add_proc_module`:
+//   VM-neutral binding modules consumed by every language adapter (Luau now,
+//   future JS/TS) and by the app-scoped `bindings.install` service.
+// - `add_scope_proc`: callback-scoped open/close pairs (`@(deferred_in=...)`
+//   in the source generator), with automatic body invocation and cleanup.
+// - `chiib:bindings/gen` (`chiib bindings generate`): AST-based source
+//   generator for public package APIs honoring `// bind: skip|name=|doc=`
+//   directives and leaving non-1:1 surfaces to explicit `Proc_Spec` overrides.
 //
 // Struct field annotations use standard Odin struct tags:
 //   - `` `bind:"skip"` ``       omit the field from bindings and typedefs

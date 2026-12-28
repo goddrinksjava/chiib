@@ -59,6 +59,7 @@ Sandbox :: struct {
 	globals:         bit_set[Global],
 	custom_procs:    []string, // allowlisted chiib.call names; "*" allows all
 	allow_all_procs: bool,
+	modules:         []string, // registry module names exposed in Custom mode; "*" allows all
 	require:         Require_Rules,
 	policy:          plug.Policy,
 }
@@ -151,6 +152,8 @@ clone_sandbox :: proc(src: Sandbox, al: mem.Allocator) -> Sandbox {
 	dst.policy = clone_policy(src.policy, al)
 	dst.custom_procs = make([]string, len(src.custom_procs), al)
 	for s, i in src.custom_procs { dst.custom_procs[i] = strings.clone(s, al) }
+	dst.modules = make([]string, len(src.modules), al)
+	for s, i in src.modules { dst.modules[i] = strings.clone(s, al) }
 	dst.require.same_namespace = src.require.same_namespace
 	dst.require.allow_namespaces = make([]string, len(src.require.allow_namespaces), al)
 	for s, i in src.require.allow_namespaces { dst.require.allow_namespaces[i] = strings.clone(s, al) }
@@ -164,6 +167,8 @@ free_sandbox :: proc(s: ^Sandbox, al: mem.Allocator) {
 	if s == nil { return }
 	for v in s.custom_procs { delete(v, al) }
 	delete(s.custom_procs)
+	for v in s.modules { delete(v, al) }
+	delete(s.modules)
 	for v in s.require.allow_namespaces { delete(v, al) }
 	delete(s.require.allow_namespaces)
 	for v in s.require.allow_modules { delete(v, al) }
@@ -338,7 +343,17 @@ is_gated_global :: proc(k: string) -> bool {
 }
 
 @(private = "file")
-push_filtered_globals :: proc(L: ^Lua_State, sandbox: Sandbox) {
+is_binding_module_global :: proc(rt: ^Runtime, name: string) -> bool {
+	if rt == nil || rt.bindings == nil { return false }
+	for mod in rt.bindings.modules {
+		if mod.name == name { return true }
+	}
+	return false
+}
+
+@(private = "file")
+push_filtered_globals :: proc(rt: ^Runtime, sandbox: Sandbox) {
+	L := rt.L
 	createtable(L, 0, 24)
 	base_idx := lua_absindex(L, -1)
 
@@ -350,7 +365,7 @@ push_filtered_globals :: proc(L: ^Lua_State, sandbox: Sandbox) {
 	for next(L, g_idx) != 0 {
 		if type(L, -2) == LUA_TSTRING {
 			k := lua_to_str(L, -2)
-			if !is_gated_global(k) {
+			if !is_gated_global(k) && !is_binding_module_global(rt, k) {
 				lua_push_str(L, k)
 				pushvalue(L, -2) // value is at -2 while key string is on top
 				settable(L, base_idx)
@@ -367,6 +382,24 @@ push_filtered_globals :: proc(L: ^Lua_State, sandbox: Sandbox) {
 	if .Task in sandbox.globals { getglobal(L, "task"); if type(L, -1) != LUA_TNIL { setfield(L, base_idx, "task") } else { lua_pop(L, 1) } }
 	if .Plugin in sandbox.globals { getglobal(L, "plugin"); if type(L, -1) != LUA_TNIL { setfield(L, base_idx, "plugin") } else { lua_pop(L, 1) } }
 	if .Http in sandbox.globals { getglobal(L, "http"); if type(L, -1) != LUA_TNIL { setfield(L, base_idx, "http") } else { lua_pop(L, 1) } }
+
+	// Third-party registry modules: exposed only when explicitly allowed by
+	// the sandbox (or "*"). App-mode modules see the whole _G via __index.
+	if rt != nil && rt.bindings != nil {
+		for mod in rt.bindings.modules {
+			allowed := false
+			for name in sandbox.modules {
+				if name == "*" || name == mod.name { allowed = true; break }
+			}
+			if !allowed { continue }
+			cname := strings.clone_to_cstring(mod.name, context.temp_allocator)
+			if getglobal(L, cname) == LUA_TTABLE {
+				setfield(L, base_idx, cname)
+			} else {
+				lua_pop(L, 1)
+			}
+		}
+	}
 
 	// Filtered chiib table: schema/log always, call only when permitted.
 	getglobal(L, "chiib")
@@ -395,7 +428,7 @@ push_module_env :: proc(rt: ^Runtime, ns: ^Namespace_Slot, path: string) {
 	createtable(L, 0, 1) // metatable
 	custom := ns != nil && ns.sandbox.mode == .Custom
 	if custom {
-		push_filtered_globals(L, ns.sandbox)
+		push_filtered_globals(rt, ns.sandbox)
 		setfield(L, -2, "__index")
 	} else {
 		getglobal(L, "_G")

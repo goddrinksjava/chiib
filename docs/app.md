@@ -124,6 +124,7 @@ custom embedding.
 |---|---|---|
 | `chiib:logging` | `logging.install(a)` | Provides `Log_Ring`; `logging.push` / `logging.clear_ring` use the service. The inspector's Logs tab and remote snapshots share it. |
 | `chiib:plugin` | `plugin.install(a)` | Provides `Registry`. |
+| `chiib:bindings` | `bindings.install(a)` | Provides the VM-neutral `Registry` for third-party binding modules and generated definitions; `luau.install` consumes it automatically. |
 | `chiib:capabilities` | `capabilities.install(a, cfg)` | Provides `Host`; registers all capability channels on the plugin registry. Requires `plugin.install` first. |
 | `chiib:storage` | `storage.install(a, cfg)` | Provides `Store`; binds the `"storage"` plugin channel when a plugin registry exists. Requires `plugin.install` first. |
 | `chiib:inspect` | `inspect.install(a, opts)` | Provides `Controller`; mirrors state roots, shares the logging ring, and composes overlay/hotkey/frame hooks. Call inside `when ui.CHIIB_INSPECT`. |

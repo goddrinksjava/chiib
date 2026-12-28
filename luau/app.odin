@@ -8,6 +8,7 @@ import "core:log"
 import "core:mem"
 import "core:strings"
 import app "chiib:app"
+import bind "chiib:bindings"
 import http "chiib:http"
 import plug "chiib:plugin"
 import ui "chiib:ui"
@@ -20,6 +21,7 @@ Install_Options :: struct {
 	max_memory_bytes:        u64,
 	default_frame_budget_us: u32,
 	plugins:                 ^plug.Registry, // default: app plugin.Registry service
+	bindings:                ^bind.Registry, // default: app bindings.Registry service
 	http_client:             ^http.Client,
 	resolve_image:           Image_Resolve_Proc,
 	image_user:              rawptr,
@@ -80,6 +82,8 @@ install :: proc(a: ^app.Context, opts: Install_Options = {}) -> ^Runtime {
 	alloc := opts.allocator.procedure != nil ? opts.allocator : a.allocator
 	plugins := opts.plugins
 	if plugins == nil { plugins = app.service_get(a, plug.Registry) }
+	bindings := opts.bindings
+	if bindings == nil { bindings = app.service_get(a, bind.Registry) }
 
 	rt := new(Runtime, alloc)
 	data := new(Install_Data, alloc)
@@ -89,6 +93,7 @@ install :: proc(a: ^app.Context, opts: Install_Options = {}) -> ^Runtime {
 		max_memory_bytes        = opts.max_memory_bytes,
 		default_frame_budget_us = opts.default_frame_budget_us,
 		plugins                 = plugins,
+		bindings                = bindings,
 		http_client             = opts.http_client,
 		on_log                  = log_trampoline,
 		log_user                = data,

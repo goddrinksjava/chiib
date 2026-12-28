@@ -14,6 +14,7 @@ import "core:path/filepath"
 import "core:strconv"
 import "core:strings"
 import "core:time"
+import bindings_gen "chiib:bindings/gen"
 import dev "chiib:dev"
 import remote "chiib:inspect/remote"
 
@@ -62,6 +63,8 @@ Project:
   manifest                          Show resolved chiib.json project manifest
   sync-types [<dir>]                Write/update .chiib/chiib.d.luau for luau-lsp
   sync-scripts [<dir>]              Regenerate src/scripts_bundle.odin from scripts/**/*.luau
+  bindings generate [<dir>] [--name N] [--out P]
+                                    Generate bindings_gen.odin from a package's public Odin API
   config [--android-sdk P] [--android-ndk P] [--java-home P]
                                     View or set machine-local SDK/NDK/JDK overrides
   doctor                            Check Odin, chiib tools, Luau, Android & LSP setup
@@ -1007,6 +1010,28 @@ cmd_config :: proc(o: ^Opts) -> int {
 	return 0
 }
 
+cmd_bindings :: proc(o: ^Opts) -> int {
+	if len(o.pos) == 0 || o.pos[0] != "generate" {
+		return fail(o, "usage: chiib bindings generate [<dir>] [--name N] [--out P]", 2)
+	}
+	dir := len(o.pos) > 1 ? o.pos[1] : "."
+	out, ok, err := bindings_gen.generate(dir, {
+		module_name = o.app_name,
+		out_path    = o.out_path,
+	})
+	if !ok { return fail(o, fmt.tprintf("bindings generate: %s", err)) }
+	if o.as_json {
+		Out :: struct {
+			ok:   bool   `json:"ok"`,
+			path: string `json:"path"`,
+		}
+		print_json(Out{ok = true, path = out})
+	} else {
+		fmt.printf("Wrote %s\n", out)
+	}
+	return 0
+}
+
 cmd_version :: proc(o: ^Opts) -> int {
 	if o.as_json {
 		Ver :: struct {
@@ -1118,6 +1143,7 @@ run :: proc() -> int {
 	case "manifest":   return cmd_manifest(&o)
 	case "sync-types": return cmd_sync_types(&o)
 	case "sync-scripts": return cmd_sync_scripts(&o)
+	case "bindings":   return cmd_bindings(&o)
 	case "config":     return cmd_config(&o)
 	case "build-apk":  return cmd_build_apk(&o)
 	case "devices":    return cmd_devices(&o)

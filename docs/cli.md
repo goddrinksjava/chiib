@@ -227,3 +227,14 @@ Defaults: `--pkg icons`, `--enum Icon`, `--flatness 0.12`. Output is a zero-allo
 - [hot-reload.md](hot-reload.md) — `chiib-hot` DLL swap and failure contract
 - [luau.md](luau.md) — Luau scripting, schema reload, and explicit push behavior
 - [Extension README](../editors/vscode/README.md) — VS Code commands and settings
+
+
+## Binding generation
+
+`chiib bindings generate [<dir>] [--name <module>] [--out <file>]` scans an
+Odin package and writes `bindings_gen.odin` registering its public API with
+`chiib:bindings`. `@(private*)`, `@(init)`, `@(fini)`, `@(test)`, generic, and
+foreign declarations are skipped; `// bind: skip`, `// bind: name=`, and
+`// bind: doc=` directives override individual declarations. Non-1:1 Luau/TS
+surfaces remain explicit via a hand-written `register_bindings` hook,
+`Proc_Overrides`, or a raw `Handler` + `Proc_Spec`.

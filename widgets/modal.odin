@@ -18,6 +18,7 @@ package widgets
 // An open-edge (was_open false->true) remembers the invoker focus.
 // Escape is taken at the popup tier before contents.
 
+import "base:runtime"
 import ui "chiib:ui"
 
 // Modal_State is app-owned: pass the same state while the modal lives.
@@ -160,8 +161,8 @@ modal_end :: proc(ctx: ^ui.Context, key: u64) -> Modal_Outcome {
 //   if modal_scope(ctx, KEY, &st, &outcome) { ...contents... }
 //   if outcome == .Dismissed { modal_close(ctx, KEY, &st) }
 @(deferred_in_out=modal_scope_end)
-modal_scope :: proc(ctx: ^ui.Context, key: u64, st: ^Modal_State, out: ^Modal_Outcome = nil, style: Modal_Style = {}) -> bool {
-	if !modal_begin(ctx, key, st, style) { return false }
+modal_scope :: proc(ctx: ^ui.Context, key: u64, st: ^Modal_State, out: ^Modal_Outcome = nil, style: Modal_Style = {}, loc := #caller_location) -> bool {
+	if !modal_begin(ctx, key, st, style, loc) { return false }
 	return true
 }
 
@@ -171,6 +172,7 @@ modal_scope_end :: proc(
 	_: ^Modal_State,
 	out: ^Modal_Outcome,
 	_: Modal_Style,
+	_: runtime.Source_Code_Location,
 	open: bool,
 ) {
 	if open {

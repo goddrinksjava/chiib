@@ -6,6 +6,8 @@ import bind "chiib:bindings"
 import ic "chiib:icons"
 import ui "chiib:ui"
 import wdg "chiib:widgets"
+import t "chiib:text"
+import mob "chiib:widgets/mobile"
 
 @(private = "file")
 register_fn :: proc(L: ^Lua_State, name: cstring, fn: Lua_CFunction) {
@@ -17,22 +19,21 @@ register_fn :: proc(L: ^Lua_State, name: cstring, fn: Lua_CFunction) {
 l_button :: proc "c" (L: ^Lua_State) -> c.int {
 	context = odin_ctx_for_c(L)
 	_, ctx := require_active_ctx(L)
-	k := ui.key(ctx, lua_to_str(L, 1))
+	k := lua_key(L, 1, ctx)
 	label := lua_to_str(L, 2)
-	variant := wdg.Button_Variant.Secondary
-	style: wdg.Button_Style
+	variant := wdg.Button_Variant.Default
 	if gettop(L) >= 3 && type(L, 3) == LUA_TSTRING {
 		switch lua_to_str(L, 3) {
+		case "default":   variant = .Default
 		case "primary":   variant = .Primary
 		case "secondary": variant = .Secondary
 		case "ghost":     variant = .Ghost
 		case "danger":    variant = .Danger
 		}
-		if gettop(L) >= 4 && type(L, 4) == LUA_TTABLE { fill_from_luau(L, 4, ctx, &style) }
-	} else if gettop(L) >= 3 && type(L, 3) == LUA_TTABLE {
-		fill_from_luau(L, 3, ctx, &style)
 	}
-	clicked := wdg.button(ctx, k, label, variant, style)
+	style: wdg.Button_Style
+	if gettop(L) >= 4 && type(L, 4) == LUA_TTABLE { fill_from_luau(L, 4, ctx, &style) }
+	clicked := wdg.button(ctx, k, label, variant, style, loc = lua_loc(L))
 	pushboolean(L, clicked ? 1 : 0)
 	return 1
 }
@@ -41,12 +42,12 @@ l_button :: proc "c" (L: ^Lua_State) -> c.int {
 l_checkbox :: proc "c" (L: ^Lua_State) -> c.int {
 	context = odin_ctx_for_c(L)
 	_, ctx := require_active_ctx(L)
-	k := ui.key(ctx, lua_to_str(L, 1))
+	k := lua_key(L, 1, ctx)
 	label := lua_to_str(L, 2)
 	val := toboolean(L, 3) != 0
 	style: wdg.Checkbox_Style
 	if gettop(L) >= 4 && type(L, 4) == LUA_TTABLE { fill_from_luau(L, 4, ctx, &style) }
-	changed := wdg.checkbox(ctx, k, label, &val, style)
+	changed := wdg.checkbox(ctx, k, label, &val, style, loc = lua_loc(L))
 	pushboolean(L, val ? 1 : 0)
 	pushboolean(L, changed ? 1 : 0)
 	return 2
@@ -56,7 +57,7 @@ l_checkbox :: proc "c" (L: ^Lua_State) -> c.int {
 l_toggle :: proc "c" (L: ^Lua_State) -> c.int {
 	context = odin_ctx_for_c(L)
 	_, ctx := require_active_ctx(L)
-	k := ui.key(ctx, lua_to_str(L, 1))
+	k := lua_key(L, 1, ctx)
 	label := ""
 	val_idx: c.int = 2
 	if gettop(L) >= 3 && type(L, 2) == LUA_TSTRING {
@@ -66,7 +67,7 @@ l_toggle :: proc "c" (L: ^Lua_State) -> c.int {
 	val := toboolean(L, val_idx) != 0
 	style: wdg.Toggle_Style
 	if gettop(L) > val_idx && type(L, val_idx + 1) == LUA_TTABLE { fill_from_luau(L, val_idx + 1, ctx, &style) }
-	changed := wdg.toggle(ctx, k, label, &val, style)
+	changed := wdg.toggle(ctx, k, label, &val, style, loc = lua_loc(L))
 	pushboolean(L, val ? 1 : 0)
 	pushboolean(L, changed ? 1 : 0)
 	return 2
@@ -76,12 +77,12 @@ l_toggle :: proc "c" (L: ^Lua_State) -> c.int {
 l_radio :: proc "c" (L: ^Lua_State) -> c.int {
 	context = odin_ctx_for_c(L)
 	_, ctx := require_active_ctx(L)
-	k := ui.key(ctx, lua_to_str(L, 1))
+	k := lua_key(L, 1, ctx)
 	label := lua_to_str(L, 2)
 	selected := toboolean(L, 3) != 0
 	style: wdg.Radio_Style
 	if gettop(L) >= 4 && type(L, 4) == LUA_TTABLE { fill_from_luau(L, 4, ctx, &style) }
-	clicked := wdg.radio(ctx, k, label, selected, style)
+	clicked := wdg.radio(ctx, k, label, selected, style, loc = lua_loc(L))
 	pushboolean(L, clicked ? 1 : 0)
 	return 1
 }
@@ -90,12 +91,12 @@ l_radio :: proc "c" (L: ^Lua_State) -> c.int {
 l_chip :: proc "c" (L: ^Lua_State) -> c.int {
 	context = odin_ctx_for_c(L)
 	_, ctx := require_active_ctx(L)
-	k := ui.key(ctx, lua_to_str(L, 1))
+	k := lua_key(L, 1, ctx)
 	label := lua_to_str(L, 2)
 	active := toboolean(L, 3) != 0
 	style: wdg.Chip_Style
 	if gettop(L) >= 4 && type(L, 4) == LUA_TTABLE { fill_from_luau(L, 4, ctx, &style) }
-	clicked := wdg.chip(ctx, k, label, active, style)
+	clicked := wdg.chip(ctx, k, label, active, style, loc = lua_loc(L))
 	pushboolean(L, clicked ? 1 : 0)
 	return 1
 }
@@ -104,7 +105,7 @@ l_chip :: proc "c" (L: ^Lua_State) -> c.int {
 l_slider :: proc "c" (L: ^Lua_State) -> c.int {
 	context = odin_ctx_for_c(L)
 	_, ctx := require_active_ctx(L)
-	k := ui.key(ctx, lua_to_str(L, 1))
+	k := lua_key(L, 1, ctx)
 	val := f32(tonumber(L, 2))
 	lo := f32(tonumber(L, 3))
 	hi := f32(tonumber(L, 4))
@@ -112,7 +113,9 @@ l_slider :: proc "c" (L: ^Lua_State) -> c.int {
 	if gettop(L) >= 5 && type(L, 5) == LUA_TTABLE {
 		fill_from_luau(L, 5, ctx, &opts)
 	}
-	changed := wdg.slider(ctx, k, &val, opts)
+	style: wdg.Slider_Style
+	if gettop(L) >= 6 && type(L, 6) == LUA_TTABLE { fill_from_luau(L, 6, ctx, &style) }
+	changed := wdg.slider(ctx, k, &val, opts, style, loc = lua_loc(L))
 	pushnumber(L, f64(val))
 	pushboolean(L, changed ? 1 : 0)
 	return 2
@@ -122,7 +125,7 @@ l_slider :: proc "c" (L: ^Lua_State) -> c.int {
 l_number_input :: proc "c" (L: ^Lua_State) -> c.int {
 	context = odin_ctx_for_c(L)
 	rt, ctx := require_active_ctx(L)
-	k := ui.key(ctx, lua_to_str(L, 1))
+	k := lua_key(L, 1, ctx)
 	val := tonumber(L, 2)
 	opts: wdg.Number_Input_Opts
 	if gettop(L) >= 3 && type(L, 3) == LUA_TTABLE { fill_from_luau(L, 3, ctx, &opts) }
@@ -137,7 +140,7 @@ l_number_input :: proc "c" (L: ^Lua_State) -> c.int {
 l_text_input :: proc "c" (L: ^Lua_State) -> c.int {
 	context = odin_ctx_for_c(L)
 	rt, ctx := require_active_ctx(L)
-	k := ui.key(ctx, lua_to_str(L, 1))
+	k := lua_key(L, 1, ctx)
 	val := lua_to_str(L, 2)
 	topts: wdg.Text_Input_Opts
 	if gettop(L) >= 3 {
@@ -155,7 +158,7 @@ l_text_input :: proc "c" (L: ^Lua_State) -> c.int {
 		st.head = i32(len(st.text))
 		st.anchor = st.head
 	}
-	out := wdg.text_input(ctx, k, {width = ui.fill()}, topts, st)
+	out := wdg.text_input(ctx, k, {width = ui.fill()}, topts, st, loc = lua_loc(L))
 	lua_push_str(L, string(st.text[:]))
 	pushboolean(L, out.changed ? 1 : 0)
 	pushboolean(L, out.committed ? 1 : 0)
@@ -194,7 +197,7 @@ l_text :: proc "c" (L: ^Lua_State) -> c.int {
 		}
 		lua_pop(L, 1)
 	}
-	wdg.text(ctx, txt, role, opts)
+	wdg.text(ctx, txt, role, opts, loc = lua_loc(L))
 	return 0
 }
 
@@ -204,16 +207,21 @@ l_badge :: proc "c" (L: ^Lua_State) -> c.int {
 	_, ctx := require_active_ctx(L)
 	txt := lua_to_str(L, 1)
 	tone := wdg.Badge_Tone.Neutral
-	if gettop(L) >= 2 && type(L, 2) == LUA_TSTRING {
-		switch lua_to_str(L, 2) {
-		case "accent": tone = .Accent
-		case "ok":     tone = .Ok
-		case "warn":   tone = .Warn
-		case "error":  tone = .Error
-		case "info":   tone = .Info
+	style: wdg.Badge_Style
+	for i in 2 ..= gettop(L) {
+		if type(L, i) == LUA_TSTRING {
+			switch lua_to_str(L, i) {
+			case "accent": tone = .Accent
+			case "ok":     tone = .Ok
+			case "warn":   tone = .Warn
+			case "error":  tone = .Error
+			case "info":   tone = .Info
+			}
+		} else if type(L, i) == LUA_TTABLE {
+			fill_from_luau(L, i, ctx, &style)
 		}
 	}
-	wdg.badge(ctx, txt, tone)
+	wdg.badge(ctx, txt, tone, style, loc = lua_loc(L))
 	return 0
 }
 
@@ -221,7 +229,9 @@ l_badge :: proc "c" (L: ^Lua_State) -> c.int {
 l_kbd :: proc "c" (L: ^Lua_State) -> c.int {
 	context = odin_ctx_for_c(L)
 	_, ctx := require_active_ctx(L)
-	wdg.kbd(ctx, lua_to_str(L, 1))
+	style: wdg.Kbd_Style
+	if gettop(L) >= 2 && type(L, 2) == LUA_TTABLE { fill_from_luau(L, 2, ctx, &style) }
+	wdg.kbd(ctx, lua_to_str(L, 1), style)
 	return 0
 }
 
@@ -229,12 +239,12 @@ l_kbd :: proc "c" (L: ^Lua_State) -> c.int {
 l_kv_row :: proc "c" (L: ^Lua_State) -> c.int {
 	context = odin_ctx_for_c(L)
 	_, ctx := require_active_ctx(L)
-	k := ui.key(ctx, lua_to_str(L, 1))
+	k := lua_key(L, 1, ctx)
 	label := lua_to_str(L, 2)
 	val := lua_to_str(L, 3)
 	opts := wdg.KV_Row_Opts{divider = true, mono_key = true, mono_value = true, selectable = true}
 	if gettop(L) >= 4 && type(L, 4) == LUA_TTABLE { fill_from_luau(L, 4, ctx, &opts) }
-	wdg.kv_row(ctx, k, label, val, opts)
+	wdg.kv_row(ctx, k, label, val, opts, loc = lua_loc(L))
 	return 0
 }
 
@@ -242,8 +252,12 @@ l_kv_row :: proc "c" (L: ^Lua_State) -> c.int {
 l_divider :: proc "c" (L: ^Lua_State) -> c.int {
 	context = odin_ctx_for_c(L)
 	_, ctx := require_active_ctx(L)
-	vertical := gettop(L) >= 1 && toboolean(L, 1) != 0
-	wdg.divider(ctx, vertical)
+	vertical := gettop(L) >= 1 && type(L, 1) == LUA_TBOOLEAN && toboolean(L, 1) != 0
+	style: wdg.Divider_Style
+	for i in 1 ..= gettop(L) {
+		if type(L, i) == LUA_TTABLE { fill_from_luau(L, i, ctx, &style) }
+	}
+	wdg.divider(ctx, vertical, style, loc = lua_loc(L))
 	return 0
 }
 
@@ -253,13 +267,20 @@ l_progress :: proc "c" (L: ^Lua_State) -> c.int {
 	_, ctx := require_active_ctx(L)
 	k: u64 = 0
 	frac: f32 = 0
+	style: wdg.Progress_Style
+	start: c.int = 1
 	if gettop(L) >= 2 && type(L, 1) == LUA_TSTRING {
-		k = ui.key(ctx, lua_to_str(L, 1))
+		k = lua_key(L, 1, ctx)
 		frac = f32(tonumber(L, 2))
+		start = 3
 	} else {
 		frac = f32(tonumber(L, 1))
+		start = 2
 	}
-	wdg.progress(ctx, k, frac)
+	for i in start ..= gettop(L) {
+		if type(L, i) == LUA_TTABLE { fill_from_luau(L, i, ctx, &style) }
+	}
+	wdg.progress(ctx, k, frac, style, loc = lua_loc(L))
 	return 0
 }
 
@@ -267,7 +288,7 @@ l_progress :: proc "c" (L: ^Lua_State) -> c.int {
 l_list_row :: proc "c" (L: ^Lua_State) -> c.int {
 	context = odin_ctx_for_c(L)
 	_, ctx := require_active_ctx(L)
-	k := ui.key(ctx, lua_to_str(L, 1))
+	k := lua_key(L, 1, ctx)
 	opts: wdg.List_Row_Opts
 	if type(L, 2) == LUA_TTABLE {
 		fill_from_luau(L, 2, ctx, &opts)
@@ -278,7 +299,7 @@ l_list_row :: proc "c" (L: ^Lua_State) -> c.int {
 			opts.subtitle = strings.clone(lua_to_str(L, 4), ui.frame_allocator(ctx))
 		}
 	}
-	sig := wdg.list_row(ctx, k, opts)
+	sig := wdg.list_row(ctx, k, opts, loc = lua_loc(L))
 	pushboolean(L, sig.left_clicked ? 1 : 0)
 	return 1
 }
@@ -287,7 +308,7 @@ l_list_row :: proc "c" (L: ^Lua_State) -> c.int {
 l_segmented :: proc "c" (L: ^Lua_State) -> c.int {
 	context = odin_ctx_for_c(L)
 	_, ctx := require_active_ctx(L)
-	k := ui.key(ctx, lua_to_str(L, 1))
+	k := lua_key(L, 1, ctx)
 	if type(L, 2) != LUA_TTABLE { lua_raise(L, "wdg.segmented expects an array of labels") }
 	n := int(objlen(L, 2))
 	items := make([]wdg.Segmented_Item, n, ui.frame_allocator(ctx))
@@ -301,7 +322,9 @@ l_segmented :: proc "c" (L: ^Lua_State) -> c.int {
 		lua_pop(L, 1)
 	}
 	sel := i32(tonumber(L, 3)) - 1 // 1-indexed in Luau
-	changed := wdg.segmented_control(ctx, k, items, &sel)
+	style: wdg.Segmented_Control_Style
+	if gettop(L) >= 4 && type(L, 4) == LUA_TTABLE { fill_from_luau(L, 4, ctx, &style) }
+	changed := wdg.segmented_control(ctx, k, items, &sel, style, loc = lua_loc(L))
 	pushinteger(L, i64(sel + 1))
 	pushboolean(L, changed ? 1 : 0)
 	return 2
@@ -311,7 +334,7 @@ l_segmented :: proc "c" (L: ^Lua_State) -> c.int {
 l_tabs :: proc "c" (L: ^Lua_State) -> c.int {
 	context = odin_ctx_for_c(L)
 	_, ctx := require_active_ctx(L)
-	k := ui.key(ctx, lua_to_str(L, 1))
+	k := lua_key(L, 1, ctx)
 	if type(L, 2) != LUA_TTABLE { lua_raise(L, "wdg.tabs expects an array of tab labels/items") }
 	n := int(objlen(L, 2))
 	items := make([]wdg.Tab_Item, n, ui.frame_allocator(ctx))
@@ -332,7 +355,9 @@ l_tabs :: proc "c" (L: ^Lua_State) -> c.int {
 		case "underline": variant = .Underline
 		}
 	}
-	changed := wdg.tabs(ctx, k, items, &active, variant)
+	style: wdg.Tabs_Style
+	if gettop(L) >= 5 && type(L, 5) == LUA_TTABLE { fill_from_luau(L, 5, ctx, &style) }
+	changed := wdg.tabs(ctx, k, items, &active, variant, style, loc = lua_loc(L))
 	pushinteger(L, i64(active + 1))
 	pushboolean(L, changed ? 1 : 0)
 	return 2
@@ -342,7 +367,7 @@ l_tabs :: proc "c" (L: ^Lua_State) -> c.int {
 l_combo :: proc "c" (L: ^Lua_State) -> c.int {
 	context = odin_ctx_for_c(L)
 	rt, ctx := require_active_ctx(L)
-	k := ui.key(ctx, lua_to_str(L, 1))
+	k := lua_key(L, 1, ctx)
 	if type(L, 2) != LUA_TTABLE { lua_raise(L, "wdg.combo expects an array of option labels") }
 	n := int(objlen(L, 2))
 	options := make([]wdg.Combo_Option, n, ui.frame_allocator(ctx))
@@ -365,7 +390,9 @@ l_combo :: proc "c" (L: ^Lua_State) -> c.int {
 		clear(&st.shown)
 		append(&st.shown, ..transmute([]u8)options[selected].label)
 	}
-	info := wdg.combo(ctx, k, opts, options, {}, st)
+	style: wdg.Combo_Style
+	if gettop(L) >= 5 && type(L, 5) == LUA_TTABLE { fill_from_luau(L, 5, ctx, &style) }
+	info := wdg.combo(ctx, k, opts, options, style, st)
 	pushinteger(L, i64(st.chosen_index + 1))
 	pushboolean(L, info.changed ? 1 : 0)
 	return 2
@@ -375,7 +402,7 @@ l_combo :: proc "c" (L: ^Lua_State) -> c.int {
 l_sparkline :: proc "c" (L: ^Lua_State) -> c.int {
 	context = odin_ctx_for_c(L)
 	_, ctx := require_active_ctx(L)
-	k := ui.key(ctx, lua_to_str(L, 1))
+	k := lua_key(L, 1, ctx)
 	if type(L, 2) != LUA_TTABLE { lua_raise(L, "wdg.sparkline expects an array of numbers") }
 	n := int(objlen(L, 2))
 	vals := make([]f32, n, ui.frame_allocator(ctx))
@@ -386,7 +413,7 @@ l_sparkline :: proc "c" (L: ^Lua_State) -> c.int {
 	}
 	opts := wdg.Sparkline_Opts{fill_alpha = 0.28, stroke_w = 1.6, smooth = true, auto_range = true}
 	if gettop(L) >= 3 && type(L, 3) == LUA_TTABLE { fill_from_luau(L, 3, ctx, &opts) }
-	wdg.sparkline(ctx, k, vals, opts)
+	wdg.sparkline(ctx, k, vals, opts, loc = lua_loc(L))
 	return 0
 }
 
@@ -394,25 +421,28 @@ l_sparkline :: proc "c" (L: ^Lua_State) -> c.int {
 l_card :: proc "c" (L: ^Lua_State) -> c.int {
 	context = odin_ctx_for_c(L)
 	_, ctx := require_active_ctx(L)
-	nargs := gettop(L)
 	k: u64 = 0
+	style: wdg.Card_Style
 	body_idx: c.int = 0
-	if nargs >= 1 && type(L, 1) == LUA_TFUNCTION {
-		body_idx = 1
-	} else {
-		if nargs >= 1 && type(L, 1) == LUA_TSTRING { k = ui.key(ctx, lua_to_str(L, 1)) }
-		if nargs >= 2 && type(L, 2) == LUA_TFUNCTION { body_idx = 2 }
-	}
-	if wdg.card_scope(ctx, k) {
-		if body_idx != 0 {
-			pushvalue(L, body_idx)
-			st := pcall(L, 0, 0)
-			if st != LUA_OK {
-				msg := strings.clone(lua_to_str(L, -1), context.temp_allocator)
-				lua_pop(L, 1)
-				lua_raise(L, msg)
-			}
+	for i in 1 ..= gettop(L) {
+		switch type(L, i) {
+		case LUA_TFUNCTION: if body_idx == 0 { body_idx = i }
+		case LUA_TSTRING:   if k == 0 { k = lua_key(L, i, ctx) }
+		case LUA_TTABLE:    fill_from_luau(L, i, ctx, &style)
 		}
+	}
+	wdg.card_begin(ctx, k, style, loc = lua_loc(L))
+	if body_idx != 0 {
+		pushvalue(L, body_idx)
+		st := pcall(L, 0, 0)
+		wdg.card_end(ctx)
+		if st != LUA_OK {
+			msg := strings.clone(lua_to_str(L, -1), context.temp_allocator)
+			lua_pop(L, 1)
+			lua_raise(L, msg)
+		}
+	} else {
+		wdg.card_end(ctx)
 	}
 	return 0
 }
@@ -421,25 +451,28 @@ l_card :: proc "c" (L: ^Lua_State) -> c.int {
 l_toolbar :: proc "c" (L: ^Lua_State) -> c.int {
 	context = odin_ctx_for_c(L)
 	_, ctx := require_active_ctx(L)
-	nargs := gettop(L)
 	k: u64 = 0
+	style: wdg.Bar_Style
 	body_idx: c.int = 0
-	if nargs >= 1 && type(L, 1) == LUA_TFUNCTION {
-		body_idx = 1
-	} else {
-		if nargs >= 1 && type(L, 1) == LUA_TSTRING { k = ui.key(ctx, lua_to_str(L, 1)) }
-		if nargs >= 2 && type(L, 2) == LUA_TFUNCTION { body_idx = 2 }
-	}
-	if wdg.toolbar_scope(ctx, k) {
-		if body_idx != 0 {
-			pushvalue(L, body_idx)
-			st := pcall(L, 0, 0)
-			if st != LUA_OK {
-				msg := strings.clone(lua_to_str(L, -1), context.temp_allocator)
-				lua_pop(L, 1)
-				lua_raise(L, msg)
-			}
+	for i in 1 ..= gettop(L) {
+		switch type(L, i) {
+		case LUA_TFUNCTION: if body_idx == 0 { body_idx = i }
+		case LUA_TSTRING:   if k == 0 { k = lua_key(L, i, ctx) }
+		case LUA_TTABLE:    fill_from_luau(L, i, ctx, &style)
 		}
+	}
+	wdg.toolbar_begin(ctx, k, style)
+	if body_idx != 0 {
+		pushvalue(L, body_idx)
+		st := pcall(L, 0, 0)
+		wdg.toolbar_end(ctx, style)
+		if st != LUA_OK {
+			msg := strings.clone(lua_to_str(L, -1), context.temp_allocator)
+			lua_pop(L, 1)
+			lua_raise(L, msg)
+		}
+	} else {
+		wdg.toolbar_end(ctx, style)
 	}
 	return 0
 }
@@ -448,12 +481,18 @@ l_toolbar :: proc "c" (L: ^Lua_State) -> c.int {
 l_collapsible :: proc "c" (L: ^Lua_State) -> c.int {
 	context = odin_ctx_for_c(L)
 	_, ctx := require_active_ctx(L)
-	k := ui.key(ctx, lua_to_str(L, 1))
+	k := lua_key(L, 1, ctx)
 	title := lua_to_str(L, 2)
 	open := toboolean(L, 3) != 0
-	if wdg.collapsible_begin(ctx, k, title, &open) {
-		if gettop(L) >= 4 && type(L, 4) == LUA_TFUNCTION {
-			pushvalue(L, 4)
+	style: wdg.Collapsible_Style
+	body_idx: c.int = 0
+	for i in 4 ..= gettop(L) {
+		if type(L, i) == LUA_TFUNCTION && body_idx == 0 { body_idx = i }
+		else if type(L, i) == LUA_TTABLE { fill_from_luau(L, i, ctx, &style) }
+	}
+	if wdg.collapsible_begin(ctx, k, title, &open, style, loc = lua_loc(L)) {
+		if body_idx != 0 {
+			pushvalue(L, body_idx)
 			st := pcall(L, 0, 0)
 			wdg.collapsible_end(ctx)
 			if st != LUA_OK {
@@ -473,14 +512,20 @@ l_collapsible :: proc "c" (L: ^Lua_State) -> c.int {
 l_modal :: proc "c" (L: ^Lua_State) -> c.int {
 	context = odin_ctx_for_c(L)
 	rt, ctx := require_active_ctx(L)
-	k := ui.key(ctx, lua_to_str(L, 1))
+	k := lua_key(L, 1, ctx)
 	want_open := toboolean(L, 2) != 0
 	st := bind.modal_state(&rt.states, k)
 	st.open = want_open
 	outcome := wdg.Modal_Outcome.Open
-	if wdg.modal_scope(ctx, k, st, &outcome) {
-		if gettop(L) >= 3 && type(L, 3) == LUA_TFUNCTION {
-			pushvalue(L, 3)
+	style: wdg.Modal_Style
+	body_idx: c.int = 0
+	for i in 3 ..= gettop(L) {
+		if type(L, i) == LUA_TFUNCTION && body_idx == 0 { body_idx = i }
+		else if type(L, i) == LUA_TTABLE { fill_from_luau(L, i, ctx, &style) }
+	}
+	if wdg.modal_scope(ctx, k, st, &outcome, style, loc = lua_loc(L)) {
+		if body_idx != 0 {
+			pushvalue(L, body_idx)
 			status := pcall(L, 0, 0)
 			if status != LUA_OK {
 				msg := strings.clone(lua_to_str(L, -1), context.temp_allocator)
@@ -520,17 +565,24 @@ l_toasts :: proc "c" (L: ^Lua_State) -> c.int {
 	rt, ctx := require_active_ctx(L)
 	k := ui.key(ctx, gettop(L) >= 1 && type(L, 1) == LUA_TSTRING ? lua_to_str(L, 1) : "toasts")
 	host_key := len(ctx.frame_stack) > 0 ? ctx.frame_stack[0].parent_key : u64(0)
-	_ = wdg.toasts(ctx, k, &rt.states.toasts, host_key)
-	return 0
+	style: wdg.Toast_Style
+	if gettop(L) >= 2 && type(L, 2) == LUA_TTABLE { fill_from_luau(L, 2, ctx, &style) }
+	action_id := wdg.toasts(ctx, k, &rt.states.toasts, host_key, style)
+	pushinteger(L, i64(action_id))
+	return 1
 }
 
 @(private = "file")
 l_spinner :: proc "c" (L: ^Lua_State) -> c.int {
 	context = odin_ctx_for_c(L)
 	_, ctx := require_active_ctx(L)
-	k := ui.key(ctx, lua_to_str(L, 1))
+	k := lua_key(L, 1, ctx)
 	sz := gettop(L) >= 2 && type(L, 2) == LUA_TNUMBER ? ui.dp(ctx, f32(tonumber(L, 2))) : ui.dp(ctx, 24)
-	wdg.spinner(ctx, k, sz)
+	style: wdg.Progress_Style
+	for i in 2 ..= gettop(L) {
+		if type(L, i) == LUA_TTABLE { fill_from_luau(L, i, ctx, &style) }
+	}
+	wdg.spinner(ctx, k, sz, style, loc = lua_loc(L))
 	return 0
 }
 
@@ -559,9 +611,9 @@ l_icon :: proc "c" (L: ^Lua_State) -> c.int {
 		ui.custom_draw_val(ctx, ui.Options{width = ui.fixed(sz), height = ui.fixed(sz)}, luau_icon_draw_cb, Luau_Icon_Draw{
 			icon  = icon_id,
 			color = col,
-		})
+		}, lua_loc(L))
 	} else {
-		ui.label(ctx, name, ui.Options{font_size = ui.dp(ctx, sz_dp), text_color = col})
+		ui.label(ctx, name, ui.Options{font_size = ui.dp(ctx, sz_dp), text_color = col}, lua_loc(L))
 	}
 	return 0
 }
@@ -570,16 +622,340 @@ l_icon :: proc "c" (L: ^Lua_State) -> c.int {
 l_icon_button :: proc "c" (L: ^Lua_State) -> c.int {
 	context = odin_ctx_for_c(L)
 	_, ctx := require_active_ctx(L)
-	k := ui.key(ctx, lua_to_str(L, 1))
+	k := lua_key(L, 1, ctx)
 	name := lua_to_str(L, 2)
-	active := gettop(L) >= 3 && toboolean(L, 3) != 0
+	opts: wdg.Icon_Button_Opts
+	for i in 3 ..= gettop(L) {
+		if type(L, i) == LUA_TBOOLEAN { opts.active = toboolean(L, i) != 0 }
+		else if type(L, i) == LUA_TTABLE { fill_from_luau(L, i, ctx, &opts) }
+	}
 	if icon_id, ok := ic.by_name(name); ok {
-		out := wdg.icon_button(ctx, k, ic.draw_user, rawptr(uintptr(icon_id)), name, wdg.Icon_Button_Opts{active = active})
+		out := wdg.icon_button(ctx, k, ic.draw_user, rawptr(uintptr(icon_id)), name, opts, loc = lua_loc(L))
 		pushboolean(L, out.clicked ? 1 : 0)
 		return 1
 	}
-	clicked := wdg.icon_button(ctx, k, name, name)
+	clicked := wdg.icon_button(ctx, k, name, name, loc = lua_loc(L))
 	pushboolean(L, clicked ? 1 : 0)
+	return 1
+}
+
+@(private = "file")
+Widget_Scope_Close :: enum u8 { Style, Theme, Editor }
+
+@(private = "file")
+close_widget_scope :: proc(ctx: ^ui.Context, kind: Widget_Scope_Close) {
+	switch kind {
+	case .Style:  wdg.style_pop(ctx)
+	case .Theme:  wdg.theme_pop(ctx)
+	case .Editor: wdg.editor_style_pop(ctx)
+	}
+}
+
+@(private = "file")
+finish_widget_scope :: proc(L: ^Lua_State, ctx: ^ui.Context, body_idx: c.int, kind: Widget_Scope_Close) -> c.int {
+	if body_idx != 0 && type(L, body_idx) == LUA_TFUNCTION {
+		pushvalue(L, body_idx)
+		st := pcall(L, 0, 0)
+		close_widget_scope(ctx, kind)
+		if st != LUA_OK {
+			msg := strings.clone(lua_to_str(L, -1), context.temp_allocator)
+			lua_pop(L, 1)
+			lua_raise(L, msg)
+		}
+	} else {
+		close_widget_scope(ctx, kind)
+	}
+	return 0
+}
+
+@(private = "file")
+l_style_scope :: proc "c" (L: ^Lua_State) -> c.int {
+	context = odin_ctx_for_c(L)
+	_, ctx := require_active_ctx(L)
+	ov: wdg.Style_Overrides
+	body_idx: c.int = 2
+	if gettop(L) >= 1 && type(L, 1) == LUA_TTABLE {
+		fill_from_luau(L, 1, ctx, &ov)
+	} else if gettop(L) >= 1 && type(L, 1) == LUA_TFUNCTION {
+		body_idx = 1
+	}
+	wdg.style_push(ctx, ov)
+	return finish_widget_scope(L, ctx, body_idx, .Style)
+}
+
+@(private = "file")
+l_text_font_scope :: proc "c" (L: ^Lua_State) -> c.int {
+	context = odin_ctx_for_c(L)
+	_, ctx := require_active_ctx(L)
+	ov: wdg.Style_Overrides
+	if type(L, 1) == LUA_TSTRING {
+		switch lua_to_str(L, 1) {
+		case "mono": ov.font = wdg.current_theme(ctx).fonts.mono
+		case "body": ov.font = wdg.current_theme(ctx).fonts.body
+		}
+	} else if type(L, 1) == LUA_TNUMBER {
+		ov.font = t.Font_Id(u32(tonumber(L, 1)))
+	}
+	wdg.style_push(ctx, ov)
+	return finish_widget_scope(L, ctx, 2, .Style)
+}
+
+@(private = "file")
+l_text_size_scope :: proc "c" (L: ^Lua_State) -> c.int {
+	context = odin_ctx_for_c(L)
+	_, ctx := require_active_ctx(L)
+	wdg.style_push(ctx, wdg.Style_Overrides{font_size = ui.dp(ctx, f32(tonumber(L, 1)))})
+	return finish_widget_scope(L, ctx, 2, .Style)
+}
+
+@(private = "file")
+l_text_color_scope :: proc "c" (L: ^Lua_State) -> c.int {
+	context = odin_ctx_for_c(L)
+	_, ctx := require_active_ctx(L)
+	wdg.style_push(ctx, wdg.Style_Overrides{text_color = ui.Packed_Color(u32(tonumber(L, 1)))})
+	return finish_widget_scope(L, ctx, 2, .Style)
+}
+
+@(private = "file")
+l_text_weight_scope :: proc "c" (L: ^Lua_State) -> c.int {
+	context = odin_ctx_for_c(L)
+	_, ctx := require_active_ctx(L)
+	wdg.style_push(ctx, wdg.Style_Overrides{weight = u16(clamp(int(tonumber(L, 1)), 0, 65535))})
+	return finish_widget_scope(L, ctx, 2, .Style)
+}
+
+@(private = "file")
+l_text_slant_scope :: proc "c" (L: ^Lua_State) -> c.int {
+	context = odin_ctx_for_c(L)
+	_, ctx := require_active_ctx(L)
+	ov: wdg.Style_Overrides
+	if type(L, 1) == LUA_TSTRING {
+		switch lua_to_str(L, 1) {
+		case "upright": ov.slant = t.Font_Slant.Upright
+		case "italic":  ov.slant = t.Font_Slant.Italic
+		case "oblique": ov.slant = t.Font_Slant.Oblique
+		}
+	}
+	wdg.style_push(ctx, ov)
+	return finish_widget_scope(L, ctx, 2, .Style)
+}
+
+@(private = "file")
+l_line_height_scope :: proc "c" (L: ^Lua_State) -> c.int {
+	context = odin_ctx_for_c(L)
+	_, ctx := require_active_ctx(L)
+	wdg.style_push(ctx, wdg.Style_Overrides{line_height = ui.dp(ctx, f32(tonumber(L, 1)))})
+	return finish_widget_scope(L, ctx, 2, .Style)
+}
+
+@(private = "file")
+l_letter_spacing_scope :: proc "c" (L: ^Lua_State) -> c.int {
+	context = odin_ctx_for_c(L)
+	_, ctx := require_active_ctx(L)
+	wdg.style_push(ctx, wdg.Style_Overrides{letter_spacing = f32(tonumber(L, 1))})
+	return finish_widget_scope(L, ctx, 2, .Style)
+}
+
+@(private = "file")
+l_hinting_scope :: proc "c" (L: ^Lua_State) -> c.int {
+	context = odin_ctx_for_c(L)
+	_, ctx := require_active_ctx(L)
+	ov: wdg.Style_Overrides
+	if type(L, 1) == LUA_TSTRING {
+		switch lua_to_str(L, 1) {
+		case "default": ov.hinting = ui.Hinting_Mode.Default
+		case "off":     ov.hinting = ui.Hinting_Mode.Off
+		case "on":      ov.hinting = ui.Hinting_Mode.On
+		}
+	}
+	wdg.style_push(ctx, ov)
+	return finish_widget_scope(L, ctx, 2, .Style)
+}
+
+@(private = "file")
+l_selection_color_scope :: proc "c" (L: ^Lua_State) -> c.int {
+	context = odin_ctx_for_c(L)
+	_, ctx := require_active_ctx(L)
+	wdg.style_push(ctx, wdg.Style_Overrides{selection_color = ui.Packed_Color(u32(tonumber(L, 1)))})
+	return finish_widget_scope(L, ctx, 2, .Style)
+}
+
+@(private = "file")
+l_selection_text_color_scope :: proc "c" (L: ^Lua_State) -> c.int {
+	context = odin_ctx_for_c(L)
+	_, ctx := require_active_ctx(L)
+	wdg.style_push(ctx, wdg.Style_Overrides{selection_text_color = ui.Packed_Color(u32(tonumber(L, 1)))})
+	return finish_widget_scope(L, ctx, 2, .Style)
+}
+
+@(private = "file")
+l_background_scope :: proc "c" (L: ^Lua_State) -> c.int {
+	context = odin_ctx_for_c(L)
+	_, ctx := require_active_ctx(L)
+	wdg.style_push(ctx, wdg.Style_Overrides{background = ui.Packed_Color(u32(tonumber(L, 1)))})
+	return finish_widget_scope(L, ctx, 2, .Style)
+}
+
+@(private = "file")
+l_border_scope :: proc "c" (L: ^Lua_State) -> c.int {
+	context = odin_ctx_for_c(L)
+	_, ctx := require_active_ctx(L)
+	wdg.style_push(ctx, wdg.Style_Overrides{border = ui.Packed_Color(u32(tonumber(L, 1)))})
+	return finish_widget_scope(L, ctx, 2, .Style)
+}
+
+@(private = "file")
+l_border_width_scope :: proc "c" (L: ^Lua_State) -> c.int {
+	context = odin_ctx_for_c(L)
+	_, ctx := require_active_ctx(L)
+	wdg.style_push(ctx, wdg.Style_Overrides{border_w = ui.dp(ctx, f32(tonumber(L, 1)))})
+	return finish_widget_scope(L, ctx, 2, .Style)
+}
+
+@(private = "file")
+l_radius_scope :: proc "c" (L: ^Lua_State) -> c.int {
+	context = odin_ctx_for_c(L)
+	_, ctx := require_active_ctx(L)
+	wdg.style_push(ctx, wdg.Style_Overrides{radius = ui.dp(ctx, f32(tonumber(L, 1)))})
+	return finish_widget_scope(L, ctx, 2, .Style)
+}
+
+@(private = "file")
+l_caret_color_scope :: proc "c" (L: ^Lua_State) -> c.int {
+	context = odin_ctx_for_c(L)
+	_, ctx := require_active_ctx(L)
+	wdg.style_push(ctx, wdg.Style_Overrides{caret_color = ui.Packed_Color(u32(tonumber(L, 1)))})
+	return finish_widget_scope(L, ctx, 2, .Style)
+}
+
+@(private = "file")
+l_editor_style_scope :: proc "c" (L: ^Lua_State) -> c.int {
+	context = odin_ctx_for_c(L)
+	_, ctx := require_active_ctx(L)
+	style: wdg.Editor_Style
+	if gettop(L) >= 1 && type(L, 1) == LUA_TTABLE { fill_from_luau(L, 1, ctx, &style) }
+	wdg.editor_style_push(ctx, style)
+	return finish_widget_scope(L, ctx, 2, .Editor)
+}
+
+@(private = "package")
+theme_from_name :: proc(name: string) -> (th: wdg.Theme, ok: bool) {
+	lname := strings.to_lower(name, context.temp_allocator)
+	switch lname {
+	case "dark", "catppuccin_mocha", "catppuccin-mocha", "mocha":
+		return wdg.theme_dark(), true
+	case "light", "catppuccin_latte", "catppuccin-latte", "latte":
+		return wdg.theme_light(), true
+	case "one_dark", "one-dark", "onedark":
+		return wdg.theme_one_dark(), true
+	case "one_light", "one-light", "onelight":
+		return wdg.theme_one_light(), true
+	case "gruvbox_dark", "gruvbox-dark", "gruvbox":
+		return wdg.theme_gruvbox_dark(), true
+	case "gruvbox_light", "gruvbox-light":
+		return wdg.theme_gruvbox_light(), true
+	case "ayu_dark", "ayu-dark", "ayu":
+		return wdg.theme_ayu_dark(), true
+	case "material3_dark", "material3-dark", "m3_dark", "m3-dark":
+		return mob.theme_material3_dark(), true
+	case "material3_light", "material3-light", "m3_light", "m3-light":
+		return mob.theme_material3_light(), true
+	}
+	return {}, false
+}
+
+@(private = "package")
+fill_theme_overrides :: proc(L: ^Lua_State, idx: c.int, ctx: ^ui.Context, theme: ^wdg.Theme) {
+	if type(L, idx) != LUA_TTABLE { return }
+	abs := lua_absindex(L, idx)
+	// Reflection fills colors/syntax/text/shapes/spacing/titlebar/overlay.
+	fill_from_luau(L, abs, ctx, theme)
+	if getfield(L, abs, "accent") == LUA_TNUMBER {
+		theme.colors.accent = ui.Packed_Color(u32(tonumber(L, -1)))
+	}
+	lua_pop(L, 1)
+	// Fixed array `colors.chart_palette` is not reflection-fillable.
+	if getfield(L, abs, "colors") == LUA_TTABLE {
+		if getfield(L, -1, "chart_palette") == LUA_TTABLE {
+			for i in 0 ..< 8 {
+				rawgeti(L, -1, c.int(i + 1))
+				if type(L, -1) == LUA_TNUMBER {
+					theme.colors.chart_palette[i] = ui.Packed_Color(u32(tonumber(L, -1)))
+				}
+				lua_pop(L, 1)
+			}
+		}
+		lua_pop(L, 1)
+	}
+	lua_pop(L, 1)
+	// Bit-set `titlebar.buttons` is not reflection-fillable.
+	if getfield(L, abs, "titlebar") == LUA_TTABLE {
+		if getfield(L, -1, "buttons") == LUA_TTABLE {
+			set: bit_set[wdg.Titlebar_Button]
+			n := int(objlen(L, -1))
+			for i in 1 ..= n {
+				rawgeti(L, -1, c.int(i))
+				if type(L, -1) == LUA_TSTRING {
+					switch lua_to_str(L, -1) {
+					case "minimize": set |= {.Minimize}
+					case "maximize": set |= {.Maximize}
+					case "close":    set |= {.Close}
+					}
+				}
+				lua_pop(L, 1)
+			}
+			theme.titlebar.buttons = set
+		}
+		lua_pop(L, 1)
+	}
+	lua_pop(L, 1)
+}
+
+@(private = "package")
+parse_theme_spec :: proc(L: ^Lua_State, idx: c.int, ctx: ^ui.Context) -> (theme: wdg.Theme, ok: bool) {
+	if type(L, idx) == LUA_TSTRING {
+		if th, found := theme_from_name(lua_to_str(L, idx)); found { return th, true }
+		lua_raise(L, "unknown theme preset")
+	}
+	if type(L, idx) == LUA_TTABLE {
+		abs := lua_absindex(L, idx)
+		preset := "dark"
+		if getfield(L, abs, "preset") == LUA_TSTRING {
+			preset = lua_to_str(L, -1)
+		} else if getfield(L, abs, "name") == LUA_TSTRING {
+			preset = lua_to_str(L, -1)
+		}
+		lua_pop(L, 1)
+		th, found := theme_from_name(preset)
+		if !found { lua_raise(L, "unknown theme preset") }
+		fill_theme_overrides(L, abs, ctx, &th)
+		return th, true
+	}
+	return {}, false
+}
+
+@(private = "file")
+l_theme_scope :: proc "c" (L: ^Lua_State) -> c.int {
+	context = odin_ctx_for_c(L)
+	_, ctx := require_active_ctx(L)
+	theme, ok := parse_theme_spec(L, 1, ctx)
+	if !ok { lua_raise(L, "wdg.theme_scope expects a theme preset name or table") }
+	body_idx: c.int = 0
+	if gettop(L) >= 2 && type(L, 2) == LUA_TFUNCTION {
+		body_idx = 2
+	} else if gettop(L) >= 2 && type(L, 2) == LUA_TTABLE {
+		fill_theme_overrides(L, 2, ctx, &theme)
+		if gettop(L) >= 3 && type(L, 3) == LUA_TFUNCTION { body_idx = 3 }
+	}
+	wdg.theme_push(ctx, &theme)
+	return finish_widget_scope(L, ctx, body_idx, .Theme)
+}
+
+@(private = "file")
+l_current_theme :: proc "c" (L: ^Lua_State) -> c.int {
+	context = odin_ctx_for_c(L)
+	_, ctx := require_active_ctx(L)
+	push_plugin_value(L, bind.to_value(wdg.current_theme(ctx), context.temp_allocator, ctx))
 	return 1
 }
 
@@ -615,5 +991,25 @@ register_widget_bindings :: proc(rt: ^Runtime) {
 	register_fn(L, "modal", l_modal)
 	register_fn(L, "toast_push", l_toast_push)
 	register_fn(L, "toasts", l_toasts)
+	register_fn(L, "style_scope", l_style_scope)
+	register_fn(L, "text_font_scope", l_text_font_scope)
+	register_fn(L, "text_size_scope", l_text_size_scope)
+	register_fn(L, "text_color_scope", l_text_color_scope)
+	register_fn(L, "text_weight_scope", l_text_weight_scope)
+	register_fn(L, "text_slant_scope", l_text_slant_scope)
+	register_fn(L, "line_height_scope", l_line_height_scope)
+	register_fn(L, "letter_spacing_scope", l_letter_spacing_scope)
+	register_fn(L, "hinting_scope", l_hinting_scope)
+	register_fn(L, "selection_color_scope", l_selection_color_scope)
+	register_fn(L, "selection_text_color_scope", l_selection_text_color_scope)
+	register_fn(L, "background_scope", l_background_scope)
+	register_fn(L, "border_scope", l_border_scope)
+	register_fn(L, "border_width_scope", l_border_width_scope)
+	register_fn(L, "radius_scope", l_radius_scope)
+	register_fn(L, "caret_color_scope", l_caret_color_scope)
+	register_fn(L, "editor_style_scope", l_editor_style_scope)
+	register_fn(L, "theme_scope", l_theme_scope)
+	register_fn(L, "current_theme", l_current_theme)
+	register_extra_widget_bindings(L)
 	setglobal(L, "wdg")
 }

@@ -176,6 +176,124 @@ app shutdown. Helpers: `luau.primary_module`, `luau.render_primary`,
 `inspect/remote.Server` for `script.reload` and `debug.*`; call it inside
 `when ui.CHIIB_INSPECT`. Callback options receive `^app.Context`.
 
+### Scopes, styles, and themes in Luau
+
+Every UI container scope is available as a callback scope (`ui.column`, `ui.row`,
+`ui.overlay`, `ui.absolute`, `ui.wrap_row`, `ui.wrap_column`, `ui.inline`) plus
+explicit `open_*`/`ui.close` forms. Scope helpers include `key_scope`,
+`alpha_scope`, `disabled_scope`, `inert_scope`, `selection_group_scope`, and
+`selection_area_scope`. `ui.Options` accepts the full Odin option set through
+reflection (`align_content`, `sticky_top`, `shadow`, `radii4`, `wheel`, `sem`,
+`text_align`, `spans`, etc.).
+
+Widget style scopes mirror `chiib:widgets`:
+
+```lua
+wdg.theme_scope("one_dark", function()
+    wdg.style_scope({ font_size = 16, text_color = ui.hex(0xFFFFFF) }, function()
+        wdg.text_color_scope(ui.hex(0xAABBCC), function()
+            wdg.text("themed")
+        end)
+    end)
+end)
+
+local theme = wdg.current_theme() -- active token table (colors, shapes, spacing, ...)
+```
+
+`wdg.theme_scope` accepts the built-in presets (`dark`, `light`,
+`catppuccin_mocha`, `catppuccin_latte`, `one_dark`, `one_light`, `gruvbox_dark`,
+`gruvbox_light`, `ayu_dark`, `material3_dark`, `material3_light`) or a theme
+table with an optional `preset`, `accent`, and nested token overrides.
+`mobile.theme_scope` keeps its `"dark"`/`"light"` Material 3 shorthand and also
+accepts the same presets/tables. Individual scopes exist for every
+`Style_Overrides` property, plus `wdg.editor_style_scope`.
+
+### Generic bindings for third-party Odin packages
+
+`chiib:bindings` is the VM-neutral binding layer shared by Luau and future
+dynamic-language runtimes (JS/TS, etc.). A package registers its module once and
+every installed VM exposes it automatically:
+
+```odin
+mod := bind.register_module(reg, "maps", "Map widgets")
+bind.add_proc(mod, "view", "Renders a map.", map_view) // typed wrapper
+```
+
+Typed `add_proc` derives the script signature from the Odin procedure and
+converts arguments/results automatically:
+
+- supported values: `bool`, integers/floats, `string`, enums (by lowercase name),
+  `ui.Px` (logical dp), `ui.Packed_Color`, `ui.Sizing`, `ui.Inset`, structs
+  (reflection-filled), slices, `Maybe(T)`, and `plug.Value`;
+- widget keys are `u64` numbers in generated signatures; `ui.key("name")` and
+  `ui.key_from(base, "name")` hash names into keys (string keys remain accepted
+  as a legacy convenience by hand-written bindings);
+- an optional leading `^bindings.Call` or `^ui.Context` parameter receives the
+  execution context and is omitted from script arguments;
+- an optional trailing `runtime.Source_Code_Location` parameter receives
+  `Call.loc` (the Luau script file/line at the call site) and is omitted from
+  script arguments — hand-written `ui`/`wdg` bindings pass the same captured
+  location into Odin's `loc` parameters so debug nodes and inspector source
+  jumps point at `.luau` sources rather than `luau/bind_*.odin`;
+- an optional trailing `rawptr` parameter is hidden and receives `nil`;
+- an optional trailing `bindings.Error` reports a handled failure (raised in
+  Luau; omitted from signatures/results);
+- `bind.add_value` exposes constants, `bind.add_type`/`bind.add_enum` register
+  explicit types, and `bind.add_proc_module` registers a raw `Handler` with a
+  hand-written `Proc_Spec` for non-1:1 APIs (overloads, callbacks, etc.).
+- `bind.add_proc_typed_opts` applies `Proc_Overrides` (`doc`, `params`,
+  `returns`, `skip`) to a typed registration.
+- `bind.add_scope_proc(mod, name, doc, open_fn, close_fn)` registers a callback
+  scope pair: the VM calls `open_fn`, runs the Lua callback body, then always
+  calls `close_fn` with the same arguments (`Deferred_In_Out` also appends the
+  opener results). Generated definitions expose one callable with a trailing
+  `() -> ()` body parameter.
+
+`Call` carries `ctx`, `state` (`State_Store`), `cache`, `allocator`, `registry`,
+`module`, `proc_entry`, `user`, and `args`. Third-party stateful widgets get
+persistent per-key storage with `bind.user_state(call.state, call.module.id, key, T)`.
+
+`bindings.install(a)` registers the app-scoped `Registry`; `luau.install` picks
+it up automatically. For explicit embedding pass `bindings = reg` to
+`luau.install`. In `.Custom` sandboxes, registry modules are exposed only when
+listed in `Sandbox.modules` (`"*"` allows all); `.App` sees every module. Module
+tables are readonly.
+
+Generated definitions come from the same metadata:
+`bindings.registry_emit_defs(&sb, reg, .Luau)` / `.TypeScript` / `.C_Header`
+emits `.d.luau`, `.d.ts`, or `.h` declarations including struct fields honoring
+`bind:"skip|name=|doc=|readonly|expose"` tags. Fields whose Odin name starts
+with `_` are hidden unless tagged `bind:"expose"`; `readonly` fields are
+readable/emitted but never accepted as input.
+
+#### Conventions for automatic registration
+
+`chiib bindings generate [<dir>] [--name <module>] [--out <file>]` scans an Odin
+package AST and writes `bindings_gen.odin` with
+`register_bindings_generated(m: ^bind.Module)` (and a `register_bindings(reg)`
+wrapper when the package has no hand-written hook). It includes only public
+declarations (skips `@(private*)`, `@(init)`, `@(fini)`, `@(test)`, generic
+procedures, and foreign procedures). Procedures annotated
+`@(deferred_in=close_fn)` / `@(deferred_in_out=close_fn)` become callback-scope
+bindings (`add_scope_proc`, stripping a trailing `_scope` from the script name,
+and their closer procs are not exposed separately). It honors declaration doc
+directives:
+
+```odin
+// bind: skip            -- exclude even if public
+// bind: name=alias      -- expose under another script name
+// bind: doc=Override    -- override generated doc text
+do_thing :: proc(x: i32) -> i32 { ... }
+```
+
+Automatic generation is intentionally partial: Luau-only tuple/generic types,
+varargs APIs, and `^T` in/out pointer parameters still opt out with
+`// bind: skip` and are registered explicitly in a hand-written
+`register_bindings` hook, or via `add_proc_module`/`Proc_Overrides` with the
+desired signature. Struct field docs can be provided with `bind:"doc=..."`;
+source doc comments on procs/types/fields are carried into generated
+definitions.
+
 ### Runtime namespaces and sandboxing
 
 `chiib:luau` also exposes a generic namespace API for runtime-mounted modules

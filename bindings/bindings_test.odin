@@ -1,3 +1,5 @@
+#+feature dynamic-literals
+
 package bindings
 
 import "core:c"
@@ -211,4 +213,234 @@ test_cabi_plugin_bridge :: proc(t: ^testing.T) {
 	rc := chiib_plugin_call_json(reg, ch, m, a, &buf[0], len(buf), &out_len)
 	testing.expect_value(t, rc, u8(0))
 	testing.expect_value(t, string(buf[:out_len]), `"hello-cabi"`)
+}
+
+@(private = "file")
+Reg_Tone :: enum u8 { Cool, Warm }
+@(private = "file")
+Reg_Opts :: struct {
+	zoom:     f32  `bind:"name=zoom_level,doc=Camera zoom level"`,
+	tone:     Reg_Tone `bind:"doc=Tone"`,
+	internal: rawptr `bind:"skip"`,
+}
+@(private = "file")
+reg_map_view :: proc(call: ^Call, key: string, opts: Reg_Opts) -> (bool, string, Error) {
+	_ = call
+	if key == "bad" { return false, "", Error{message = "bad key"} }
+	return opts.zoom > 1, key, {}
+}
+@(private = "file")
+reg_map_count :: proc() -> i64 { return 42 }
+@(private = "file")
+reg_map_maybe :: proc(n: Maybe(i32)) -> i32 {
+	if v, ok := n.?; ok { return v }
+	return -1
+}
+
+@(test)
+test_registry_typed_proc_mount_and_defs :: proc(t: ^testing.T) {
+	reg: Registry
+	registry_init(&reg)
+	defer registry_destroy(&reg)
+
+	mod := register_module(&reg, "maps", "Third-party map bindings")
+	testing.expect(t, mod != nil)
+	p := add_proc(mod, "view", "Renders a map.", reg_map_view)
+	testing.expect(t, p != nil)
+	add_proc(mod, "count", "Returns a count.", reg_map_count)
+	add_proc(mod, "maybe", "Tests Maybe params.", reg_map_maybe)
+	add_value(mod, "default_zoom", i64(2), "Default zoom")
+
+	// Generated definitions include auto-registered enum/struct and all procs.
+	sb: strings.Builder
+	strings.builder_init(&sb)
+	defer strings.builder_destroy(&sb)
+	registry_emit_defs(&sb, &reg, .Luau)
+	defs := strings.to_string(sb)
+	testing.expect(t, strings.contains(defs, `export type Reg_Tone = "cool" | "warm"`), "auto enum")
+	testing.expect(t, strings.contains(defs, "zoom_level: (number)?,"), "renamed field")
+	testing.expect(t, strings.contains(defs, "view: (key: string, opts: Reg_Opts) -> (boolean, string),"), "luau proc")
+	testing.expect(t, !strings.contains(defs, "Error"), "Error return omitted")
+
+	strings.builder_reset(&sb)
+	registry_emit_defs(&sb, &reg, .TypeScript)
+	ts := strings.to_string(sb)
+	testing.expect(t, strings.contains(ts, "export declare namespace maps {"), "ts namespace")
+	testing.expect(t, strings.contains(ts, "function view(key: string, opts: Reg_Opts): [boolean, string];"), "ts proc")
+
+	// Invoke handlers through the VM-neutral Call surface.
+	ss: State_Store
+	state_store_init(&ss)
+	defer state_store_destroy(&ss)
+	call := Call{
+		state     = &ss,
+		cache     = &reg.reflect,
+		allocator = context.temp_allocator,
+		registry  = &reg,
+		module    = mod,
+		user      = nil,
+	}
+	opts := map[string]plug.Value{
+		"zoom_level" = f64(2),
+		"tone"       = "warm",
+	}
+	defer delete(opts)
+	args := []plug.Value{"hello", opts}
+	res, err := p.handler(&call, args, p.call_user)
+	testing.expect_value(t, err.message, "")
+	testing.expect_value(t, len(res), 2)
+	testing.expect_value(t, res[0].(bool), true)
+	testing.expect_value(t, res[1].(string), "hello")
+
+	_, err2 := p.handler(&call, []plug.Value{"bad"}, p.call_user)
+	testing.expect(t, err2.message == "bad key", "error return propagated")
+
+	cp := find_binding_proc(mod, "count")
+	cres, cerr := cp.handler(&call, nil, cp.call_user)
+	testing.expect_value(t, cerr.message, "")
+	testing.expect_value(t, cres[0].(i64), i64(42))
+
+	mp := find_binding_proc(mod, "maybe")
+	mres, _ := mp.handler(&call, []plug.Value{i64(7)}, mp.call_user)
+	testing.expect_value(t, mres[0].(i64), i64(7))
+	mres2, _ := mp.handler(&call, nil, mp.call_user)
+	testing.expect_value(t, mres2[0].(i64), i64(-1))
+}
+
+@(test)
+test_value_roundtrip_and_fill_from_value :: proc(t: ^testing.T) {
+	Value_Opts :: struct {
+		zoom:  f32 `bind:"name=zoom_level"`,
+		color: ui.Packed_Color,
+		skip:  rawptr `bind:"skip"`,
+	}
+	o: Value_Opts
+	cache: Reflect_Cache
+	reflect_cache_init(&cache)
+	defer reflect_cache_destroy(&cache)
+	ctx: ui.Context
+	ui.keymap_init(&ctx)
+	defer ui.destroy_context(&ctx)
+	v := map[string]plug.Value{
+		"zoom_level" = f64(3),
+		"color"      = i64(0xAABBCCDD),
+	}
+	defer delete(v)
+	fill_from_value(&cache, v, &ctx, &o)
+	testing.expect_value(t, o.zoom, 3)
+	testing.expect_value(t, u32(o.color), u32(0xAABBCCDD))
+
+	out := to_value(o, context.temp_allocator, &ctx)
+	m := out.(map[string]plug.Value)
+	testing.expect_value(t, m["zoom_level"].(f64), f64(3))
+
+	ss: State_Store
+	state_store_init(&ss)
+	defer state_store_destroy(&ss)
+	Slot :: struct { n: int }
+	a := user_state(&ss, 1, 9, Slot)
+	a.n = 5
+	b := user_state(&ss, 1, 9, Slot)
+	testing.expect(t, a == b && b.n == 5)
+}
+
+@(test)
+test_bind_field_visibility_readonly_expose_and_proc_overrides :: proc(t: ^testing.T) {
+	Fields_Opts :: struct {
+		visible:  i32,
+		_hidden:  i32,
+		ro:       i32 `bind:"readonly"`,
+		_exposed: i32 `bind:"expose"`,
+	}
+	cache: Reflect_Cache
+	reflect_cache_init(&cache)
+	defer reflect_cache_destroy(&cache)
+	ctx: ui.Context
+	ui.keymap_init(&ctx)
+	defer ui.destroy_context(&ctx)
+	o: Fields_Opts
+	v := map[string]plug.Value{
+		"visible"  = i64(1),
+		"_hidden"  = i64(2),
+		"ro"       = i64(3),
+		"_exposed" = i64(4),
+	}
+	defer delete(v)
+	fill_from_value(&cache, v, &ctx, &o)
+	testing.expect_value(t, o.visible, i32(1))
+	testing.expect_value(t, o._hidden, i32(0))
+	testing.expect_value(t, o.ro, i32(0))
+	testing.expect_value(t, o._exposed, i32(4))
+
+	encoded, ok := to_value(o, context.temp_allocator, &ctx).(map[string]plug.Value)
+	testing.expect(t, ok)
+	_, hidden_present := encoded["_hidden"]
+	testing.expect(t, !hidden_present, "_hidden excluded from output")
+	_, exposed_present := encoded["_exposed"]
+	testing.expect(t, exposed_present, "expose field included")
+	_, ro_present := encoded["ro"]
+	testing.expect(t, ro_present, "readonly field included in output")
+
+	reg: Registry
+	registry_init(&reg)
+	defer registry_destroy(&reg)
+	mod := register_module(&reg, "fieldtest")
+	add_type(mod, "Fields_Opts", type_info_of(Fields_Opts), "Fields")
+	sb: strings.Builder
+	strings.builder_init(&sb)
+	defer strings.builder_destroy(&sb)
+	registry_emit_defs(&sb, &reg, .Luau)
+	defs := strings.to_string(sb)
+	testing.expect(t, !strings.contains(defs, "_hidden"), "_hidden omitted from defs")
+	testing.expect(t, strings.contains(defs, "ro: (number)?,"), "readonly emitted in defs")
+	testing.expect(t, strings.contains(defs, "_exposed: (number)?,"), "expose emitted in defs")
+
+	// Typed registration overrides: doc/params/returns and skip.
+	p := add_proc_typed_opts(mod, "add", "auto doc", reg_map_count, {
+		doc = "override doc",
+		params = {{"x", "number"}},
+		returns = {{"sum", "number"}},
+	})
+	testing.expect(t, p != nil)
+	testing.expect_value(t, p.spec.doc, "override doc")
+	testing.expect_value(t, len(p.spec.params), 1)
+	testing.expect_value(t, p.spec.params[0].type_str, "number")
+	testing.expect_value(t, len(p.spec.returns), 1)
+	testing.expect(t, add_proc_typed_opts(mod, "skipped", "", reg_map_count, {skip = true}) == nil)
+	testing.expect(t, find_binding_proc(mod, "skipped") == nil)
+	_ = reg_map_maybe
+}
+
+@(private = "file")
+reg_user_probe :: proc(key: string, user: rawptr) -> string {
+	if user == nil { return strings.concatenate({key, ":nil"}, context.temp_allocator) }
+	return strings.concatenate({key, ":user"}, context.temp_allocator)
+}
+
+@(test)
+test_typed_proc_hides_trailing_rawptr_param :: proc(t: ^testing.T) {
+	reg: Registry
+	registry_init(&reg)
+	defer registry_destroy(&reg)
+	mod := register_module(&reg, "probe")
+	p := add_proc(mod, "check", "Checks hidden rawptr.", reg_user_probe)
+	testing.expect(t, p != nil)
+	testing.expect_value(t, len(p.spec.params), 1)
+	testing.expect_value(t, p.spec.params[0].name, "key")
+	testing.expect(t, strings.contains(p.spec.params[0].type_str, "string"))
+
+	// Invoke through the VM-neutral handler; trailing rawptr receives nil.
+	ss: State_Store
+	state_store_init(&ss)
+	defer state_store_destroy(&ss)
+	call := Call{
+		state     = &ss,
+		cache     = &reg.reflect,
+		allocator = context.temp_allocator,
+		registry  = &reg,
+		module    = mod,
+	}
+	res, err := p.handler(&call, []plug.Value{"x"}, p.call_user)
+	testing.expect_value(t, err.message, "")
+	testing.expect_value(t, res[0].(string), "x:nil")
 }

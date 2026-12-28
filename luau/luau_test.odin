@@ -1,10 +1,12 @@
 package luau
 
+import "base:runtime"
 import "core:mem"
 import "core:strings"
 import "core:testing"
 import "core:thread"
 import "core:time"
+import bind "chiib:bindings"
 import http "chiib:http"
 import remote "chiib:inspect/remote"
 import plug "chiib:plugin"
@@ -956,4 +958,413 @@ return {
 	testing.expect_value(t, reload_module(&rt, mod_id, empty, true).kind, Error_Kind.None)
 	run_frame(&rt, &ctx, mod_id)
 	testing.expect_value(t, logged, "nil")
+}
+
+
+@(private = "file")
+Reg_Map_Opts :: struct {
+	zoom: f32 `bind:"name=zoom_level"`,
+	tag:  string,
+}
+
+@(private = "file")
+reg_luau_map_view :: proc(call: ^bind.Call, key: string, opts: Reg_Map_Opts) -> (string, i64, bind.Error) {
+	if key == "bad" { return "", 0, bind.Error{message = "bad map key"} }
+	// options struct decoded from a Lua table; context and state reachable
+	_ = call
+	return strings.concatenate({key, ":", opts.tag}, context.temp_allocator), i64(opts.zoom), {}
+}
+
+@(private = "file")
+reg_luau_add :: proc(a: i64, b: i64) -> i64 { return a + b }
+
+@(test)
+test_third_party_bindings_registry_auto_mount_and_sandbox :: proc(t: ^testing.T) {
+	reg: bind.Registry
+	bind.registry_init(&reg)
+	defer bind.registry_destroy(&reg)
+	mod := bind.register_module(&reg, "maps", "Third-party maps")
+	bind.add_proc(mod, "view", "Renders a map.", reg_luau_map_view)
+	bind.add_proc(mod, "add", "Adds numbers.", reg_luau_add)
+	bind.add_value(mod, "version", i64(3), "Module version")
+
+	rt: Runtime
+	testing.expect(t, init(&rt, {bindings = &reg}))
+	defer destroy(&rt)
+
+	logged := ""
+	rt.on_log = proc(mod_name, msg: string, user: rawptr) {
+		out := (^string)(user)
+		delete(out^)
+		out^ = strings.clone(msg)
+	}
+	rt.log_user = &logged
+	defer delete(logged)
+
+	src := `
+return {
+	frame = function(st)
+		local label, zoom = maps.view("main", { zoom_level = 4, tag = "city" })
+		chiib.log(string.format("%s|%d|%d|%d", label, zoom, maps.add(2, 5), maps.version))
+	end,
+}
+`
+	mod_id, err := load_module(&rt, "use_maps.luau", src)
+	testing.expect_value(t, err.kind, Error_Kind.None)
+
+	ctx: ui.Context
+	ui.keymap_init(&ctx)
+	defer ui.destroy_context(&ctx)
+	ui.begin_frame(&ctx, {400, 300}, 1, 0)
+	ui.column(&ctx, ui.Options{key = ui.key_from(0, "host"), width = ui.fill(), height = ui.fill()})
+	rerr := render(&rt, &ctx, mod_id)
+	ui.end(&ctx)
+	_ = ui.end_frame(&ctx)
+	testing.expect_value(t, rerr.kind, Error_Kind.None)
+	testing.expect(t, strings.contains(logged, "main:city|4|7|3"), "typed registry proc result")
+
+	// Custom sandbox requires explicit module allowlisting.
+	ns_denied, derr := mount_namespace(&rt, {
+		name = "mods/denied",
+		entry = "view.luau",
+		scripts = {{name = "view.luau", source = `return { frame = function(_st) chiib.log(tostring(maps == nil)) end }`}},
+		sandbox = Sandbox{mode = .Custom, globals = {.Ui, .Widgets}, require = {same_namespace = true}},
+	})
+	testing.expect_value(t, derr.kind, Error_Kind.None)
+	delete(logged)
+	logged = ""
+	ui.begin_frame(&ctx, {400, 300}, 1, 8)
+	ui.column(&ctx, ui.Options{key = ui.key_from(0, "host"), width = ui.fill(), height = ui.fill()})
+	denied_render := render_namespace(&rt, &ctx, ns_denied)
+	ui.end(&ctx)
+	_ = ui.end_frame(&ctx)
+	testing.expect_value(t, denied_render.kind, Error_Kind.None)
+	testing.expect_value(t, logged, "true")
+
+	ns_ok, oerr := mount_namespace(&rt, {
+		name = "mods/ok",
+		entry = "view.luau",
+		scripts = {{name = "view.luau", source = `return { frame = function(_st) assert(maps.add(2, 3) == 5) end }`}},
+		sandbox = Sandbox{mode = .Custom, globals = {.Ui, .Widgets}, modules = {"maps"}, require = {same_namespace = true}},
+	})
+	testing.expect_value(t, oerr.kind, Error_Kind.None)
+	ui.begin_frame(&ctx, {400, 300}, 1, 12)
+	ui.column(&ctx, ui.Options{key = ui.key_from(0, "host"), width = ui.fill(), height = ui.fill()})
+	ok_render := render_namespace(&rt, &ctx, ns_ok)
+	ui.end(&ctx)
+	_ = ui.end_frame(&ctx)
+	testing.expect_value(t, ok_render.kind, Error_Kind.None)
+
+	// Typed Error return raises a script error.
+	bad_src := `
+return {
+	frame = function(_st)
+		maps.view("bad", { zoom_level = 1, tag = "x" })
+	end,
+}
+`
+	bad_id, berr := load_module(&rt, "bad_maps.luau", bad_src)
+	testing.expect_value(t, berr.kind, Error_Kind.None)
+	ui.begin_frame(&ctx, {400, 300}, 1, 16)
+	ui.column(&ctx, ui.Options{key = ui.key_from(0, "host"), width = ui.fill(), height = ui.fill()})
+	bad_render := render(&rt, &ctx, bad_id)
+	ui.end(&ctx)
+	_ = ui.end_frame(&ctx)
+	testing.expect(t, bad_render.kind == .Runtime && strings.contains(bad_render.message, "bad map key"), "typed Error propagates")
+}
+
+
+@(test)
+test_luau_scopes_themes_options_and_extra_widgets :: proc(t: ^testing.T) {
+	rt: Runtime
+	testing.expect(t, init(&rt))
+	defer destroy(&rt)
+
+	logged := ""
+	rt.on_log = proc(mod_name, msg: string, user: rawptr) {
+		out := (^string)(user)
+		delete(out^)
+		out^ = strings.clone(msg)
+	}
+	rt.log_user = &logged
+	defer delete(logged)
+
+	src := `
+return {
+	init = function() return { open = true, tab = 1, page = 1 } end,
+	frame = function(st)
+		ui.column({
+			key = ui.key("root"), width = ui.fill(), height = ui.fill(),
+			gap = 8, gap_lines = 4, pad = 8, shadow = ui.rgba(0,0,0,80),
+			radii4 = { 6, 6, 6, 6 }, wheel = "vertical",
+		}, function()
+			ui.overlay({ key = "ov", width = ui.fill(), height = ui.fit() }, function()
+				ui.absolute({ key = "abs", width = ui.fit(), height = ui.fit() }, function()
+					ui.wrap_row({ gap = 4 }, function()
+						ui.wrap_column({ gap = 4 }, function()
+							ui.inline({ gap = 4 }, function()
+								ui.label("scoped", { text_align = "center", max_lines = 2, ellipsize = true })
+							end)
+						end)
+					end)
+				end)
+			end)
+			ui.inert_scope(true, "pointer", function()
+				ui.disabled_scope(true, function()
+					ui.alpha_scope(0.5, function()
+						wdg.text("scoped widgets")
+					end)
+				end)
+			end)
+			ui.selection_area_scope({ key = "selarea", width = ui.fill(), height = ui.fit() }, function()
+				ui.label("selectable text", { no_select = false })
+			end)
+
+			wdg.style_scope({ font_size = 18, text_color = ui.hex(0xFFFFFF), radius = 8 }, function()
+				wdg.text_color_scope(ui.hex(0xAABBCC), function()
+					wdg.background_scope(ui.hex(0x112233), function()
+						wdg.border_scope(ui.hex(0x445566), function()
+							wdg.border_width_scope(2, function()
+								wdg.radius_scope(10, function()
+									wdg.text("style scopes")
+								end)
+							end)
+						end)
+					end)
+				end)
+			end)
+
+			wdg.theme_scope("one_dark", function()
+				local th = wdg.current_theme()
+				assert(type(th) == "table" and type(th.colors) == "table")
+				assert(th.colors.background ~= nil)
+			end)
+			wdg.theme_scope({ preset = "catppuccin_mocha", accent = ui.hex(0xFF0000) }, function()
+				local th = wdg.current_theme()
+				assert(th.colors.accent == ui.hex(0xFF0000))
+			end)
+
+			wdg.card("card1", {}, function()
+				wdg.status_bar("sb", function()
+					wdg.text("status")
+				end)
+				wdg.toolbar("tb", function()
+					wdg.text("toolbar")
+				end)
+				if wdg.button(ui.key("btn"), "Click") then st.tab += 1 end
+			end)
+
+			wdg.badge("ok", "ok", {})
+			wdg.kbd("Ctrl+S", {})
+			wdg.divider(false, {})
+			wdg.progress("prog", 0.4, {})
+			wdg.spinner("spin", 18, {})
+			wdg.slider("sl", 0.5, 0, 1, {}, {})
+			wdg.segmented("seg", { "A", "B" }, 1, {})
+			wdg.tabs("tabs", { "One", "Two" }, 1, "segmented", {})
+			wdg.combo("combo", { "x", "y" }, 1, {}, {})
+			wdg.collapsible("col", "Title", true, function()
+				wdg.text("body")
+			end, {})
+			wdg.modal("mod", false, function() wdg.text("m") end, {})
+			wdg.toasts("toasts", {})
+			wdg.toast_push("title", "body", "info", 1000)
+			wdg.toast_dismiss(1)
+			wdg.banner("ban", "hello", "warn", true, {})
+			wdg.breadcrumb("bc", { "root", "leaf" }, {})
+			wdg.settings_row_label("Setting", "Sub")
+			wdg.bottom_nav("bn", { "Home", "Settings" }, 1, 0, {})
+			wdg.tooltip("tip", "btn", "Tip text", { side = "above", align = "end" })
+
+			local sel, sel_changed = wdg.multi_select("ms", { "alpha", "beta" }, { "alpha" }, {})
+			assert(type(sel) == "table" and #sel == 1)
+
+			wdg.split_pane("split", "horizontal", { min_a = 100, min_b = 100, ratio = 0.5 }, function()
+				wdg.text("left")
+			end, function()
+				wdg.text("right")
+			end)
+
+			local sel_id, tog_id, hov_id = wdg.tree("tree", {
+				{ id = 1, depth = 0, label = "Root", has_children = true, expanded = true },
+				{ id = 2, depth = 1, label = "Leaf", selected = true },
+			}, {})
+			assert(sel_id ~= nil)
+
+			local sort_col, sort_desc, act = wdg.table("tbl", {
+				{ title = "Name", weight = 1, sortable = true, resizable = true },
+				{ title = "Value", weight = 1 },
+			}, 3, function(row, col)
+				wdg.text("r" .. tostring(row) .. "c" .. tostring(col))
+			end, {})
+			assert(sort_col ~= nil)
+
+			wdg.bar_chart("bar", { "A", "B" }, { { label = "S1", values = { 2, 3 } } }, { title = "Bars" })
+			wdg.line_plot("line", { { label = "S1", ys = { 1, 2, 3 }, smooth = true } }, { title = "Lines" })
+			wdg.radar_chart("radar", { "a", "b", "c" }, { { label = "S", values = { 0.5, 0.7, 0.4 } } }, { title = "Radar" })
+			wdg.donut_chart("donut", { { label = "a", value = 3 }, { label = "b", value = 5 } }, { title = "Donut" })
+			wdg.ring_gauge("gauge", { { fraction = 0.7 } }, "70%", "done", {})
+
+			ui.clipboard_set("clip")
+			local got, gok = ui.clipboard_get()
+			assert(gok and got == "clip")
+			local a = ui.anim("anim1", 1.0)
+			assert(type(a) == "number")
+			ui.wake_after(10)
+			ui.wake_next_frame()
+			chiib.log("ok")
+		end)
+		end
+	}
+`
+	mod_id, err := load_module(&rt, "scopes_test.luau", src)
+	testing.expectf(t, err.kind == Error_Kind.None, "compile error: %s", err.message)
+
+	ctx: ui.Context
+	ui.keymap_init(&ctx)
+	defer ui.destroy_context(&ctx)
+	ui.begin_frame(&ctx, {480, 640}, 1, 0)
+	run_errors := 0
+	for i in 0 ..< 4 {
+		ui.begin_frame(&ctx, {480, 640}, 1, i64(i * 16))
+		ui.column(&ctx, ui.Options{key = ui.key_from(0, "host"), width = ui.fill(), height = ui.fill()})
+		rerr := render(&rt, &ctx, mod_id)
+		ui.end(&ctx)
+		_ = ui.end_frame(&ctx)
+		if rerr.kind != .None {
+			run_errors += 1
+			testing.expectf(t, false, "frame %d error %v: %s", i, rerr.kind, rerr.message)
+			break
+		}
+	}
+	testing.expect_value(t, run_errors, 0)
+	testing.expect_value(t, logged, "ok")
+}
+
+
+@(private = "file")
+reg_loc_probe_proc :: proc(key: string, loc: runtime.Source_Code_Location) -> (string, i64) {
+	return strings.concatenate({key, ":", loc.file_path}, context.temp_allocator), i64(loc.line)
+}
+
+@(test)
+test_luau_caller_location_for_bindings_and_typed_procs :: proc(t: ^testing.T) {
+	reg: bind.Registry
+	bind.registry_init(&reg)
+	defer bind.registry_destroy(&reg)
+	mod := bind.register_module(&reg, "locs")
+	bind.add_proc(mod, "probe", "Returns caller location.", reg_loc_probe_proc)
+
+	rt: Runtime
+	testing.expect(t, init(&rt, {bindings = &reg}))
+	defer destroy(&rt)
+
+	logged := ""
+	rt.on_log = proc(mod_name, msg: string, user: rawptr) {
+		out := (^string)(user)
+		delete(out^)
+		out^ = strings.clone(msg)
+	}
+	rt.log_user = &logged
+	defer delete(logged)
+
+	src := `return {
+	frame = function(_st)
+		ui.box({ key = "locbox", width = ui.fit(), height = ui.fit() })
+		local f, ln = locs.probe("p")
+		chiib.log(f .. "|" .. tostring(ln))
+	end,
+}
+`
+	mod_id, err := load_module(&rt, "loc_test.luau", src)
+	testing.expect_value(t, err.kind, Error_Kind.None)
+
+	ctx: ui.Context
+	ui.keymap_init(&ctx)
+	defer ui.destroy_context(&ctx)
+	ctx.inspect_enabled = true
+	ui.begin_frame(&ctx, {400, 300}, 1, 0)
+	ui.column(&ctx, ui.Options{key = ui.key_from(0, "host"), width = ui.fill(), height = ui.fill()})
+	rerr := render(&rt, &ctx, mod_id)
+	ui.end(&ctx)
+	_ = ui.end_frame(&ctx)
+	testing.expect_value(t, rerr.kind, Error_Kind.None)
+	// The probe call is on line 5 of the script source above.
+	testing.expect_value(t, logged, "p:loc_test.luau|4")
+
+	when ui.CHIIB_INSPECT {
+		key := ui.key_from(ui.key_from(0, "host"), "locbox")
+		slot, ok, _ := ui.keymap_lookup(&ctx, key)
+		testing.expect(t, ok)
+		if ok {
+			tr := &ctx.trees[ctx.cur]
+			info, found := ui.debug_node_find(tr, ctx.keymap[slot].cur_idx)
+			testing.expect(t, found, "locbox debug node found")
+			testing.expect_value(t, info.loc.file_path, "loc_test.luau")
+			testing.expect_value(t, info.loc.line, i32(3))
+		}
+	}
+}
+
+@(private = "file")
+g_scope_depth: int
+
+@(private = "file")
+reg_scope_open :: proc(call: ^bind.Call, x: i64) -> bool {
+	_ = call
+	_ = x
+	g_scope_depth += 1
+	return true
+}
+
+@(private = "file")
+reg_scope_close :: proc(call: ^bind.Call, x: i64) {
+	_ = call
+	_ = x
+	g_scope_depth -= 1
+}
+
+@(private = "file")
+reg_scope_depth :: proc() -> i64 {
+	return i64(g_scope_depth)
+}
+
+@(test)
+test_third_party_scope_proc_callback_convention :: proc(t: ^testing.T) {
+	g_scope_depth = 0
+	reg: bind.Registry
+	bind.registry_init(&reg)
+	defer bind.registry_destroy(&reg)
+	mod := bind.register_module(&reg, "scoped")
+	bind.add_scope_proc(mod, "with_depth", "Runs a callback inside a scope.", reg_scope_open, reg_scope_close)
+	bind.add_proc(mod, "depth", "Returns current scope depth.", reg_scope_depth)
+
+	rt: Runtime
+	testing.expect(t, init(&rt, {bindings = &reg}))
+	defer destroy(&rt)
+
+	src := `
+return {
+	frame = function(_st)
+		assert(scoped.depth() == 0)
+		scoped.with_depth(7, function()
+			assert(scoped.depth() == 1)
+		end)
+		assert(scoped.depth() == 0)
+	end,
+}
+`
+	mod_id, err := load_module(&rt, "scope_test.luau", src)
+	testing.expect_value(t, err.kind, Error_Kind.None)
+
+	ctx: ui.Context
+	ui.keymap_init(&ctx)
+	defer ui.destroy_context(&ctx)
+	ui.begin_frame(&ctx, {400, 300}, 1, 0)
+	ui.column(&ctx, ui.Options{key = ui.key_from(0, "host"), width = ui.fill(), height = ui.fill()})
+	rerr := render(&rt, &ctx, mod_id)
+	ui.end(&ctx)
+	_ = ui.end_frame(&ctx)
+	testing.expectf(t, rerr.kind == Error_Kind.None, "scope render error: %s", rerr.message)
+	testing.expect_value(t, g_scope_depth, 0)
 }

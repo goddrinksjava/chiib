@@ -263,6 +263,37 @@ void chiib_luau_reset_flags(lua_State* L) {
 	}
 }
 
+int chiib_luau_caller_location(lua_State* L, char* out_source, size_t source_cap, int* out_line, char* out_name, size_t name_cap) {
+	if (out_line != nullptr) *out_line = 0;
+	if (out_source != nullptr && source_cap > 0) out_source[0] = '\0';
+	if (out_name != nullptr && name_cap > 0) out_name[0] = '\0';
+	if (L == nullptr) return 0;
+	auto copy_buf = [](char* dst, size_t cap, const char* src) {
+		if (dst == nullptr || cap == 0) return;
+		if (src == nullptr) src = "";
+		size_t n = std::strlen(src);
+		if (n >= cap) n = cap - 1;
+		if (n > 0) std::memcpy(dst, src, n);
+		dst[n] = '\0';
+	};
+	lua_Debug ar;
+	// Level 0 is the current C binding; scan outwards for the first Lua frame
+	// with a source line (robust across coroutines and nested C helpers).
+	for (int level = 1; level <= 32; ++level) {
+		std::memset(&ar, 0, sizeof(ar));
+		if (lua_getinfo(L, level, "sln", &ar) == 0) break;
+		if (ar.what == nullptr || std::strcmp(ar.what, "Lua") != 0) continue;
+		if (ar.currentline <= 0) continue;
+		const char* src = ar.source ? ar.source : "";
+		if (src[0] == '@' || src[0] == '=') src++;
+		copy_buf(out_source, source_cap, src);
+		copy_buf(out_name, name_cap, ar.name ? ar.name : "");
+		if (out_line != nullptr) *out_line = ar.currentline;
+		return 1;
+	}
+	return 0;
+}
+
 void chiib_luau_set_deadline_us(lua_State* L, uint32_t budget_us) {
 	auto* host = static_cast<Chiib_Luau_Host*>(lua_callbacks(L)->userdata);
 	if (host == nullptr) return;

@@ -406,14 +406,17 @@ custom_draw_val :: proc(ctx: ^Context, o: Options, draw: Draw_Proc, val: $T, loc
 	return custom_draw(ctx, o, draw, ptr, loc)
 }
 
+// row declares a horizontal flow container; close it with end().
 row :: proc(ctx: ^Context, o: Options = {}, loc := #caller_location) -> i32 {
 	return open_container(ctx, o, .Flow_X, loc)
 }
 
+// column declares a vertical flow container; close it with end().
 column :: proc(ctx: ^Context, o: Options = {}, loc := #caller_location) -> i32 {
 	return open_container(ctx, o, .Flow_Y, loc)
 }
 
+// wrap_row declares a wrapping horizontal flow container; close it with end().
 wrap_row :: proc(ctx: ^Context, o: Options = {}, loc := #caller_location) -> i32 {
 	return open_container(ctx, o, .Wrap_X, loc)
 }
@@ -425,6 +428,7 @@ absolute :: proc(ctx: ^Context, o: Options = {}, loc := #caller_location) -> i32
 	return open_container(ctx, o, .Absolute, loc)
 }
 
+// wrap_column declares a wrapping vertical flow container; close it with end().
 wrap_column :: proc(ctx: ^Context, o: Options = {}, loc := #caller_location) -> i32 {
 	return open_container(ctx, o, .Wrap_Y, loc)
 }

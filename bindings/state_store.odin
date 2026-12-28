@@ -18,6 +18,25 @@ State_Store :: struct {
 	trees:         map[u64]wdg.Tree_State,
 	tooltips:      map[u64]wdg.Tooltip_State,
 	toasts:        wdg.Toast_Queue,
+	menus:         map[u64]wdg.Menu_Anim,
+	splits:        map[u64]wdg.Split_State,
+	multi_selects: map[u64]wdg.Multi_Select_State,
+	tables:        map[u64]wdg.Table_State,
+
+	// Generic per-(module, key) state owned by third-party bindings.
+	user_states: map[State_Ref]User_State,
+}
+
+// State_Ref identifies one third-party widget state slot.
+State_Ref :: struct {
+	module: u64,
+	key:    u64,
+}
+
+// User_State owns one allocated user state slot freed by `destroy`.
+User_State :: struct {
+	ptr:     rawptr,
+	destroy: proc(ptr: rawptr, allocator: mem.Allocator),
 }
 
 // state_store_init initializes `s` with `allocator`.
@@ -31,6 +50,11 @@ state_store_init :: proc(s: ^State_Store, allocator := context.allocator) {
 	s.number_inputs = make(map[u64]wdg.Number_Input_State, 4, allocator)
 	s.trees = make(map[u64]wdg.Tree_State, 4, allocator)
 	s.tooltips = make(map[u64]wdg.Tooltip_State, 4, allocator)
+	s.menus = make(map[u64]wdg.Menu_Anim, 4, allocator)
+	s.splits = make(map[u64]wdg.Split_State, 4, allocator)
+	s.multi_selects = make(map[u64]wdg.Multi_Select_State, 4, allocator)
+	s.tables = make(map[u64]wdg.Table_State, 4, allocator)
+	s.user_states = make(map[State_Ref]User_State, 8, allocator)
 }
 
 // state_store_destroy frees every owned widget state and cached descriptor in `s`.
@@ -47,8 +71,44 @@ state_store_destroy :: proc(s: ^State_Store) {
 	delete(s.number_inputs)
 	for _, &st in s.trees { wdg.tree_state_destroy(&st) }
 	delete(s.trees)
+	for _, &st in s.tooltips { wdg.tooltip_destroy(&st) }
 	delete(s.tooltips)
+	for _, &st in s.multi_selects { wdg.multi_select_state_destroy(&st) }
+	delete(s.multi_selects)
+	for _, &st in s.tables { wdg.table_state_destroy(&st) }
+	delete(s.tables)
+	delete(s.menus)
+	delete(s.splits)
 	wdg.toast_queue_destroy(&s.toasts)
+	for _, us in s.user_states {
+		if us.destroy != nil && us.ptr != nil { us.destroy(us.ptr, s.allocator) }
+	}
+	delete(s.user_states)
+}
+
+// user_state returns the persistent state of type `T` for `module`/`key`,
+// allocating it on first use. `destroy` (optional) runs on state_store_destroy.
+user_state :: proc(
+	s: ^State_Store,
+	module: u64,
+	key: u64,
+	$T: typeid,
+	destroy: proc(ptr: rawptr, allocator: mem.Allocator) = nil,
+) -> ^T {
+	ref := State_Ref{module = module, key = key}
+	if slot, ok := s.user_states[ref]; ok {
+		return cast(^T)slot.ptr
+	}
+	ptr := new(T, s.allocator)
+	ptr^ = {}
+	d := destroy
+	if d == nil {
+		d = proc(ptr: rawptr, allocator: mem.Allocator) {
+			free(ptr, allocator)
+		}
+	}
+	s.user_states[ref] = User_State{ptr = rawptr(ptr), destroy = d}
+	return ptr
 }
 
 // text_input_state returns the persistent state for `key`, creating it if absent.
@@ -91,4 +151,32 @@ tree_state :: proc(s: ^State_Store, key: u64) -> ^wdg.Tree_State {
 tooltip_state :: proc(s: ^State_Store, key: u64) -> ^wdg.Tooltip_State {
 	if _, ok := s.tooltips[key]; !ok { s.tooltips[key] = {} }
 	return &s.tooltips[key]
+}
+
+
+// menu_state returns the persistent menu animation state for `key`.
+menu_state :: proc(s: ^State_Store, key: u64) -> ^wdg.Menu_Anim {
+	if _, ok := s.menus[key]; !ok { s.menus[key] = {} }
+	return &s.menus[key]
+}
+
+// split_state returns the persistent split-pane state for `key`.
+split_state :: proc(s: ^State_Store, key: u64) -> ^wdg.Split_State {
+	if _, ok := s.splits[key]; !ok { s.splits[key] = {} }
+	return &s.splits[key]
+}
+
+// multi_select_state returns the persistent multi-select state for `key`.
+multi_select_state :: proc(s: ^State_Store, key: u64) -> ^wdg.Multi_Select_State {
+	if _, ok := s.multi_selects[key]; !ok { s.multi_selects[key] = {} }
+	return &s.multi_selects[key]
+}
+
+// table_state returns the initialized persistent table state for `key`.
+table_state :: proc(s: ^State_Store, key: u64) -> ^wdg.Table_State {
+	if _, ok := s.tables[key]; !ok {
+		s.tables[key] = {}
+		wdg.table_state_init(&s.tables[key])
+	}
+	return &s.tables[key]
 }

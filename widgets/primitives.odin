@@ -90,7 +90,7 @@ badge_style_default :: proc(ctx: ^ui.Context, tone: Badge_Tone = .Neutral) -> Ba
 }
 
 // badge renders a compact status or count pill.
-badge :: proc(ctx: ^ui.Context, text: string, tone: Badge_Tone = .Neutral, style: Badge_Style = {}) {
+badge :: proc(ctx: ^ui.Context, text: string, tone: Badge_Tone = .Neutral, style: Badge_Style = {}, loc := #caller_location) {
 	if len(text) == 0 { return }
 	sty := merge_style(style, badge_style_default(ctx, tone))
 	ui.row(ctx, ui.Options{
@@ -103,7 +103,7 @@ badge :: proc(ctx: ^ui.Context, text: string, tone: Badge_Tone = .Neutral, style
 		pad = sty.pad,
 		cross = .Center,
 		hit = .Ignore,
-	})
+	}, loc)
 	ui.label(ctx, text, ui.Options{
 		font = sty.font,
 		font_size = sty.font_size,
@@ -111,7 +111,7 @@ badge :: proc(ctx: ^ui.Context, text: string, tone: Badge_Tone = .Neutral, style
 		wrap = .None,
 		no_select = true,
 		hit = .Ignore,
-	})
+	}, loc)
 	ui.end(ctx)
 }
 
@@ -203,7 +203,7 @@ divider_style_default :: proc(ctx: ^ui.Context) -> Divider_Style {
 }
 
 // divider renders a 1 px themed hairline separator along the cross axis.
-divider :: proc(ctx: ^ui.Context, vertical := false, style: Divider_Style = {}) {
+divider :: proc(ctx: ^ui.Context, vertical := false, style: Divider_Style = {}, loc := #caller_location) {
 	sty := merge_style(style, divider_style_default(ctx))
 	if vertical {
 		ui.box(ctx, ui.Options{
@@ -211,13 +211,13 @@ divider :: proc(ctx: ^ui.Context, vertical := false, style: Divider_Style = {}) 
 			height = ui.sizing_fill(1),
 			bg = sty.color,
 			hit = .Ignore,
-		})
+		}, loc)
 	} else {
 		ui.box(ctx, ui.Options{
 			width = ui.sizing_fill(1),
 			height = ui.sizing_fixed(sty.thickness),
 			bg = sty.color,
 			hit = .Ignore,
-		})
+		}, loc)
 	}
 }
