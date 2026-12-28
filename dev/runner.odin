@@ -42,6 +42,12 @@ find_chiib_root :: proc(start_dir: string = "", allocator := context.allocator) 
 		cur = wd
 	}
 	for _ in 0 ..< 16 {
+		// 1. Project-vendored chiib (`vendor/chiib`).
+		vendored := fmt.tprintf("%s/vendor/chiib/ui/declare.odin", cur)
+		if os.exists(vendored) {
+			return fmt.aprintf("%s/vendor/chiib", cur, allocator = allocator), true
+		}
+		// 2. Direct chiib repo root.
 		marker := fmt.tprintf("%s/ui/declare.odin", cur)
 		if os.exists(marker) {
 			return strings.clone(cur, allocator), true
@@ -66,12 +72,190 @@ find_tool_binary :: proc(name: string, allocator := context.allocator) -> (strin
 	if home, ok := os.lookup_env("HOME", context.temp_allocator); ok && len(home) > 0 {
 		cand := fmt.tprintf("%s/.local/bin/%s", home, name)
 		if os.exists(cand) { return strings.clone(cand, allocator), true }
+		// Auto-discover Android SDK tools (`adb`, `emulator`) even if not on PATH.
+		if name == "adb" || name == "emulator" {
+			if sdk, sok := find_android_sdk(context.temp_allocator); sok {
+				sub := "platform-tools/adb" if name == "adb" else "emulator/emulator"
+				p := fmt.tprintf("%s/%s", sdk, sub)
+				if os.exists(p) { return strings.clone(p, allocator), true }
+			}
+		}
 	}
 	if root, ok := find_chiib_root("", context.temp_allocator); ok {
 		cand := fmt.tprintf("%s/build/%s", root, name)
 		if os.exists(cand) { return strings.clone(cand, allocator), true }
 	}
 	return "", false
+}
+
+// find_android_sdk locates the Android SDK from machine-local `chiib-ctl config`,
+// `$ANDROID_HOME`, `$ANDROID_SDK_ROOT`, or the standard Android Studio default
+// (`~/Android/Sdk`, `~/Library/Android/sdk`).
+find_android_sdk :: proc(allocator := context.allocator) -> (string, bool) {
+	cfg := load_user_config(context.temp_allocator)
+	if len(cfg.android_sdk) > 0 && os.exists(cfg.android_sdk) {
+		return strings.clone(cfg.android_sdk, allocator), true
+	}
+	for env_name in ([?]string{"ANDROID_HOME", "ANDROID_SDK_ROOT"}) {
+		if v, ok := os.lookup_env(env_name, context.temp_allocator); ok && len(v) > 0 && os.exists(v) {
+			return strings.clone(v, allocator), true
+		}
+	}
+	if home, ok := os.lookup_env("HOME", context.temp_allocator); ok && len(home) > 0 {
+		for rel in ([?]string{"Android/Sdk", "Library/Android/sdk"}) {
+			cand := fmt.tprintf("%s/%s", home, rel)
+			if os.exists(cand) { return strings.clone(cand, allocator), true }
+		}
+	}
+	return "", false
+}
+
+// find_android_ndk locates the Android NDK from machine-local `chiib-ctl config`,
+// `$ANDROID_NDK_HOME`, `$ANDROID_NDK_ROOT`, `$ODIN_ANDROID_NDK`, or the latest
+// version directory under `<SDK>/ndk/` (or `<SDK>/ndk-bundle`).
+find_android_ndk :: proc(allocator := context.allocator) -> (string, bool) {
+	cfg := load_user_config(context.temp_allocator)
+	if len(cfg.android_ndk) > 0 && os.exists(cfg.android_ndk) {
+		return strings.clone(cfg.android_ndk, allocator), true
+	}
+	for env_name in ([?]string{"ANDROID_NDK_HOME", "ANDROID_NDK_ROOT", "ODIN_ANDROID_NDK"}) {
+		if v, ok := os.lookup_env(env_name, context.temp_allocator); ok && len(v) > 0 && os.exists(v) {
+			return strings.clone(v, allocator), true
+		}
+	}
+	if sdk, ok := find_android_sdk(context.temp_allocator); ok {
+		ndk_dir := fmt.tprintf("%s/ndk", sdk)
+		if f, err := os.open(ndk_dir); err == nil {
+			defer os.close(f)
+			if entries, rerr := os.read_dir(f, -1, context.temp_allocator); rerr == nil && len(entries) > 0 {
+				best := ""
+				for e in entries {
+					if e.type == .Directory && e.name > best { best = e.name }
+				}
+				if len(best) > 0 {
+					return fmt.aprintf("%s/%s", ndk_dir, best, allocator = allocator), true
+				}
+			}
+		}
+		bundle := fmt.tprintf("%s/ndk-bundle", sdk)
+		if os.exists(bundle) { return strings.clone(bundle, allocator), true }
+	}
+	return "", false
+}
+
+// detect_app_uses_luau reports whether any `.odin` file in `app_dir` imports `chiib:luau`.
+detect_app_uses_luau :: proc(app_dir: string) -> bool {
+	f, oerr := os.open(app_dir)
+	if oerr != nil { return false }
+	defer os.close(f)
+	entries, rerr := os.read_dir(f, -1, context.temp_allocator)
+	if rerr != nil { return false }
+	for e in entries {
+		if !strings.has_suffix(e.name, ".odin") { continue }
+		full := fmt.tprintf("%s/%s", app_dir, e.name)
+		data, derr := os.read_entire_file_from_path(full, context.temp_allocator)
+		if derr != nil { continue }
+		if strings.contains(string(data), `"chiib:luau"`) { return true }
+	}
+	return false
+}
+
+// ensure_desktop_shims automatically builds any missing desktop static shims
+// (`libchiib_vector.a`, and `libchiib_luau.a` when `uses_luau` is true) inside
+// `chiib_root` so freshly vendored `vendor/chiib` submodules work on first run.
+ensure_desktop_shims :: proc(chiib_root: string, uses_luau: bool, allocator := context.allocator) -> (ok: bool, err_msg: string) {
+	if len(chiib_root) == 0 { return true, "" }
+	when ODIN_OS == .Linux && ODIN_ARCH == .amd64 {
+		vec_lib := fmt.tprintf("%s/images/vector_shim/lib/linux_amd64/libchiib_vector.a", chiib_root)
+		if !os.exists(vec_lib) {
+			fmt.println("chiib: building missing desktop vector shim (one-time)...")
+			st, out, err_b, perr := os.process_exec(os.Process_Desc{
+				command = {"sh", fmt.tprintf("%s/scripts/build-vector-shim.sh", chiib_root)},
+			}, context.temp_allocator)
+			if perr != nil || st.exit_code != 0 {
+				msg := len(err_b) > 0 ? string(err_b) : string(out)
+				return false, fmt.aprintf("vector shim build failed: %s", strings.trim_space(msg), allocator = allocator)
+			}
+		}
+		if uses_luau {
+			luau_lib := fmt.tprintf("%s/luau/shim/lib/linux_amd64/libchiib_luau.a", chiib_root)
+			if !os.exists(luau_lib) {
+				fmt.println("chiib: building missing desktop Luau shim (one-time)...")
+				st, out, err_b, perr := os.process_exec(os.Process_Desc{
+					command = {"sh", fmt.tprintf("%s/scripts/build-luau-shim.sh", chiib_root)},
+				}, context.temp_allocator)
+				if perr != nil || st.exit_code != 0 {
+					msg := len(err_b) > 0 ? string(err_b) : string(out)
+					return false, fmt.aprintf("Luau shim build failed: %s", strings.trim_space(msg), allocator = allocator)
+				}
+			}
+		}
+	}
+	return true, ""
+}
+
+// android_script_env builds a child environment inheriting the current process
+// environment and propagating resolved `ANDROID_HOME` / `ANDROID_NDK_HOME`
+// (including overrides from `chiib-ctl config`).
+@(private = "file")
+android_script_env :: proc(allocator := context.temp_allocator) -> []string {
+	sdk, has_sdk := find_android_sdk(allocator)
+	ndk, has_ndk := find_android_ndk(allocator)
+	if !has_sdk && !has_ndk { return nil }
+	base, err := os.environ(allocator)
+	if err != nil { return nil }
+	out := make([dynamic]string, 0, len(base) + 2, allocator)
+	for kv in base {
+		if has_sdk && strings.has_prefix(kv, "ANDROID_HOME=") { continue }
+		if has_ndk && strings.has_prefix(kv, "ANDROID_NDK_HOME=") { continue }
+		append(&out, kv)
+	}
+	if has_sdk { append(&out, fmt.aprintf("ANDROID_HOME=%s", sdk, allocator = allocator)) }
+	if has_ndk { append(&out, fmt.aprintf("ANDROID_NDK_HOME=%s", ndk, allocator = allocator)) }
+	return out[:]
+}
+
+// ensure_android_shims automatically builds missing Android static deps
+// (`.android-deps/` FreeType+HarfBuzz and `libchiib_luau.a` when `uses_luau`).
+ensure_android_shims :: proc(chiib_root: string, abis: []string, uses_luau: bool, allocator := context.allocator) -> (ok: bool, err_msg: string) {
+	if len(chiib_root) == 0 { return true, "" }
+	check_abis := len(abis) > 0 ? abis : []string{"arm64"}
+	need_ft := false
+	need_luau := false
+	for a in check_abis {
+		norm := a == "arm64-v8a" ? "arm64" : a
+		if !os.exists(fmt.tprintf("%s/.android-deps/%s/libfreetype.a", chiib_root, norm)) {
+			need_ft = true
+		}
+		if uses_luau && !os.exists(fmt.tprintf("%s/luau/shim/lib/android_%s/libchiib_luau.a", chiib_root, norm)) {
+			need_luau = true
+		}
+	}
+	env := android_script_env(context.temp_allocator)
+	if need_ft {
+		fmt.println("chiib: building missing Android FreeType/HarfBuzz deps (one-time)...")
+		st, out, err_b, perr := os.process_exec(os.Process_Desc{
+			command = {"sh", fmt.tprintf("%s/scripts/build-android-deps.sh", chiib_root)},
+			env     = env,
+		}, context.temp_allocator)
+		if perr != nil || st.exit_code != 0 {
+			msg := len(err_b) > 0 ? string(err_b) : string(out)
+			return false, fmt.aprintf("Android deps build failed: %s", strings.trim_space(msg), allocator = allocator)
+		}
+	}
+	if need_luau {
+		fmt.println("chiib: building missing Android Luau shim (one-time)...")
+		abi_arg := len(check_abis) == 1 ? check_abis[0] : "all"
+		st, out, err_b, perr := os.process_exec(os.Process_Desc{
+			command = {"sh", fmt.tprintf("%s/scripts/build-luau-shim.sh", chiib_root), "--android", abi_arg},
+			env     = env,
+		}, context.temp_allocator)
+		if perr != nil || st.exit_code != 0 {
+			msg := len(err_b) > 0 ? string(err_b) : string(out)
+			return false, fmt.aprintf("Android Luau shim build failed: %s", strings.trim_space(msg), allocator = allocator)
+		}
+	}
+	return true, ""
 }
 
 // detect_app_uses_hot reports whether any `.odin` file in `app_dir` imports
@@ -175,6 +359,11 @@ start_desktop_app :: proc(
 	allocator := context.allocator,
 ) -> (proc_out: Managed_Process, err_msg: string) {
 	root, _ := find_chiib_root(cfg.app_dir, context.temp_allocator)
+	if len(root) > 0 {
+		if sok, serr := ensure_desktop_shims(root, detect_app_uses_luau(cfg.app_dir), allocator); !sok {
+			return {}, serr
+		}
+	}
 	hot_bin, _ := find_tool_binary("chiib-hot", context.temp_allocator)
 	odin_bin, _ := find_tool_binary("odin", context.temp_allocator)
 
@@ -210,7 +399,10 @@ build_android_apk :: proc(
 ) -> (apk_path: string, ok: bool, err_msg: string) {
 	root, rok := find_chiib_root(cfg.app_dir, context.temp_allocator)
 	if !rok {
-		return "", false, strings.clone("could not locate chiib root (set CHIIB_ROOT)", allocator)
+		return "", false, strings.clone("could not locate chiib root (vendor/chiib or CHIIB_ROOT)", allocator)
+	}
+	if sok, serr := ensure_android_shims(root, cfg.abis, detect_app_uses_luau(cfg.app_dir), allocator); !sok {
+		return "", false, serr
 	}
 	script := fmt.tprintf("%s/scripts/build-android-apk.sh", root)
 	apk := len(out_apk) > 0 ? strings.clone(out_apk, allocator) : fmt.aprintf("%s/build/%s.apk", root, filepath.base(cfg.app_dir), allocator = allocator)
@@ -222,7 +414,10 @@ build_android_apk :: proc(
 		append(&argv, "--abi", joined)
 	}
 
-	st, out, err_b, perr := os.process_exec(os.Process_Desc{command = argv[:]}, context.temp_allocator)
+	st, out, err_b, perr := os.process_exec(os.Process_Desc{
+		command = argv[:],
+		env     = android_script_env(context.temp_allocator),
+	}, context.temp_allocator)
 	if perr != nil || st.exit_code != 0 {
 		delete(apk, allocator)
 		msg := len(err_b) > 0 ? string(err_b) : string(out)

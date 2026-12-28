@@ -34,4 +34,5 @@ editors/vscode/node_modules/
 editors/vscode/out/
 editors/vscode/*.vsix
 editors/vscode/chiib.schema.json
+editors/vscode/chiib.d.luau
 editors/vscode/LICENSE

@@ -39,11 +39,14 @@ Opts :: struct {
 	template:    string,
 	app_name:    string,
 	android_pkg: string,
+	android_sdk: Maybe(string),
+	android_ndk: Maybe(string),
 	module_name: string,
 	tag:         string,
 	editor:      string,
 	limit:       int,
 	use_hot:     Maybe(bool),
+	no_vendor:   bool,
 	inspect_def: bool,
 	watch:       bool,
 	app_arg:     string,
@@ -71,6 +74,9 @@ Orchestration:
   forward --target <adb_serial>     Forward Android remote inspector port (tcp:9229)
   open <file>[:<line>]              Open source location in VS Code or Zed
   manifest                          Show resolved chiib.json project manifest
+  sync-types [<dir>]                Write/update .chiib/chiib.d.luau for luau-lsp
+  config [--android-sdk P] [--android-ndk P]
+                                    View or set machine-local SDK/NDK overrides
   doctor                            Check Odin, chiib tools, Luau, Android & LSP setup
   version                           Print chiib-ctl version (--version / -v)
 
@@ -238,17 +244,35 @@ cmd_new :: proc(o: ^Opts) -> int {
 	}
 
 	ok, err_msg := dev.scaffold_project({
-		dir         = o.pos[0],
-		name        = o.app_name,
-		android_pkg = o.android_pkg,
-		lang        = lang,
-		platform    = plat,
+		dir          = o.pos[0],
+		name         = o.app_name,
+		android_pkg  = o.android_pkg,
+		vendor_chiib = !o.no_vendor,
+		lang         = lang,
+		platform     = plat,
 	}, context.temp_allocator)
 	if !ok {
 		fmt.eprintf("chiib-ctl new: %s\n", err_msg)
 		return 1
 	}
 	fmt.printf("Created chiib project at %s (%v / %v)\n", o.pos[0], lang, plat)
+	return 0
+}
+
+cmd_sync_types :: proc(o: ^Opts) -> int {
+	dir := len(o.pos) > 0 ? o.pos[0] : ""
+	if len(dir) == 0 {
+		if _, pdir, ok := dev.find_manifest("", context.temp_allocator); ok {
+			dir = pdir
+		} else if wd, err := os.get_working_directory(context.temp_allocator); err == nil {
+			dir = wd
+		}
+	}
+	if !dev.write_luau_defs(dir) {
+		fmt.eprintf("chiib-ctl sync-types: failed to write %s/.chiib/chiib.d.luau\n", dir)
+		return 1
+	}
+	fmt.printf("Wrote %s/.chiib/chiib.d.luau\n", dir)
 	return 0
 }
 
@@ -534,9 +558,9 @@ cmd_debug :: proc(o: ^Opts) -> int {
 	}
 	target := len(o.target) > 0 ? o.target : "desktop"
 	if target != "desktop" {
-		ndk, ok_ndk := os.lookup_env("ODIN_ANDROID_NDK", context.temp_allocator)
+		ndk, ok_ndk := dev.find_android_ndk(context.temp_allocator)
 		if !ok_ndk || len(ndk) == 0 {
-			fmt.eprintln("chiib-ctl debug: set ODIN_ANDROID_NDK to push lldb-server to Android")
+			fmt.eprintln("chiib-ctl debug: Android NDK not found (install NDK in Android Studio SDK Manager)")
 			return 1
 		}
 		abi_dir := o.abi == "x86_64" ? "x86_64" : "aarch64"
@@ -588,6 +612,49 @@ cmd_debug :: proc(o: ^Opts) -> int {
 	return 0
 }
 
+cmd_config :: proc(o: ^Opts) -> int {
+	cfg := dev.load_user_config(context.temp_allocator)
+	changed := false
+	if sdk, ok := o.android_sdk.?; ok {
+		cfg.android_sdk = sdk
+		changed = true
+	}
+	if ndk, ok := o.android_ndk.?; ok {
+		cfg.android_ndk = ndk
+		changed = true
+	}
+	if changed {
+		if !dev.save_user_config(cfg) {
+			fmt.eprintln("chiib-ctl config: failed to write config file")
+			return 1
+		}
+	}
+	cfg_path, _ := dev.user_config_path(context.temp_allocator)
+	eff_sdk, _ := dev.find_android_sdk(context.temp_allocator)
+	eff_ndk, _ := dev.find_android_ndk(context.temp_allocator)
+	if o.as_json {
+		Out :: struct {
+			config_path:           string `json:"config_path"`,
+			android_sdk:           string `json:"android_sdk"`,
+			android_ndk:           string `json:"android_ndk"`,
+			effective_android_sdk: string `json:"effective_android_sdk"`,
+			effective_android_ndk: string `json:"effective_android_ndk"`,
+		}
+		print_json(Out{
+			config_path           = cfg_path,
+			android_sdk           = cfg.android_sdk,
+			android_ndk           = cfg.android_ndk,
+			effective_android_sdk = eff_sdk,
+			effective_android_ndk = eff_ndk,
+		})
+		return 0
+	}
+	fmt.printf("config file : %s\n", cfg_path)
+	fmt.printf("android_sdk : %s (effective: %s)\n", len(cfg.android_sdk) > 0 ? cfg.android_sdk : "(auto)", len(eff_sdk) > 0 ? eff_sdk : "not found")
+	fmt.printf("android_ndk : %s (effective: %s)\n", len(cfg.android_ndk) > 0 ? cfg.android_ndk : "(auto)", len(eff_ndk) > 0 ? eff_ndk : "not found")
+	return 0
+}
+
 cmd_version :: proc(o: ^Opts) -> int {
 	if o.as_json {
 		Ver :: struct {
@@ -625,6 +692,8 @@ run :: proc() -> int {
 			o.use_hot = true; i += 1
 		case a == "--no-hot":
 			o.use_hot = false; i += 1
+		case a == "--no-vendor":
+			o.no_vendor = true; i += 1
 		case a == "--inspect":
 			o.inspect_def = true; i += 1
 		case a == "--watch" || a == "-w":
@@ -663,6 +732,10 @@ run :: proc() -> int {
 			o.app_name = args[i + 1]; i += 2
 		case a == "--package" && i + 1 < len(args):
 			o.android_pkg = args[i + 1]; i += 2
+		case a == "--android-sdk" && i + 1 < len(args):
+			o.android_sdk = args[i + 1]; i += 2
+		case a == "--android-ndk" && i + 1 < len(args):
+			o.android_ndk = args[i + 1]; i += 2
 		case a == "--module" && i + 1 < len(args):
 			o.module_name = args[i + 1]; i += 2
 		case a == "--tag" && i + 1 < len(args):
@@ -687,7 +760,9 @@ run :: proc() -> int {
 	case "debug":     return cmd_debug(&o)
 	case "forward":   return cmd_forward(&o)
 	case "new":       return cmd_new(&o)
-	case "manifest":  return cmd_manifest(&o)
+	case "manifest":   return cmd_manifest(&o)
+	case "sync-types": return cmd_sync_types(&o)
+	case "config":     return cmd_config(&o)
 	case "build-apk": return cmd_build_apk(&o)
 	case "devices":   return cmd_devices(&o)
 	case "sessions":  return cmd_sessions(&o)

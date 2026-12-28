@@ -94,8 +94,19 @@ if [ -z "$ANDROID_ABI" ]; then
 	exit 0
 fi
 
-: "${ODIN_ANDROID_NDK:?set ODIN_ANDROID_NDK to Android NDK r30+ for --android builds}"
-NDK_BIN="$ODIN_ANDROID_NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
+SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/Android/Sdk}}"
+NDK="${ODIN_ANDROID_NDK:-${ANDROID_NDK_HOME:-${ANDROID_NDK_ROOT:-}}}"
+if [ -z "$NDK" ] && [ -d "$SDK/ndk" ]; then
+	NDK=$(ls -d "$SDK"/ndk/* 2>/dev/null | sort -V | tail -n 1 || true)
+fi
+if [ -z "$NDK" ] && [ -d "$SDK/ndk-bundle" ]; then
+	NDK="$SDK/ndk-bundle"
+fi
+if [ -z "$NDK" ] || [ ! -d "$NDK" ]; then
+	echo "build-luau-shim: Android NDK not found under $SDK/ndk (install NDK in Android Studio SDK Manager or set ANDROID_NDK_HOME)" >&2
+	exit 1
+fi
+NDK_BIN="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
 AR_BIN="$NDK_BIN/llvm-ar"
 
 case "$ANDROID_ABI" in

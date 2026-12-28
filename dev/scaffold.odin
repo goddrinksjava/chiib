@@ -6,6 +6,20 @@ import "core:os"
 import "core:path/filepath"
 import "core:strings"
 
+// CHIIB_LUAU_DEFS embeds the canonical `luau/chiib.d.luau` type definitions
+// directly into `chiib:dev` / `chiib-ctl` so scaffolded projects get portable,
+// self-contained `.chiib/chiib.d.luau` definitions without requiring the chiib
+// source tree to be cloned locally.
+CHIIB_LUAU_DEFS :: string(#load("../luau/chiib.d.luau"))
+
+// write_luau_defs writes the embedded `chiib.d.luau` to `<project_dir>/.chiib/chiib.d.luau`.
+write_luau_defs :: proc(project_dir: string) -> bool {
+	if len(project_dir) == 0 { return false }
+	dir := fmt.tprintf("%s/.chiib", project_dir)
+	if !ensure_dir(dir) { return false }
+	return write_text_file(fmt.tprintf("%s/chiib.d.luau", dir), CHIIB_LUAU_DEFS)
+}
+
 // Scaffold_Lang selects the primary language(s) of a newly scaffolded project.
 Scaffold_Lang :: enum {
 	Odin,
@@ -22,12 +36,13 @@ Scaffold_Platform :: enum {
 
 // Scaffold_Options configures `scaffold_project`.
 Scaffold_Options :: struct {
-	dir:         string,
-	name:        string, // defaults to directory basename
-	android_pkg: string, // defaults to org.chiib.<sanitized_name>
-	chiib_root:  string, // optional absolute path for ols.json collection
-	lang:        Scaffold_Lang,
-	platform:    Scaffold_Platform,
+	dir:          string,
+	name:         string, // defaults to directory basename
+	android_pkg:  string, // defaults to org.chiib.<sanitized_name>
+	chiib_root:   string, // optional override for ols.json collection path
+	vendor_chiib: bool,   // when true, runs `git init` + `git submodule add ... vendor/chiib`
+	lang:         Scaffold_Lang,
+	platform:     Scaffold_Platform,
 }
 
 @(private = "file")
@@ -146,13 +161,26 @@ scaffold_project :: proc(
 		}
 	}
 
-	// 2. ols.json so Odin Language Server resolves `chiib:*`.
-	chiib_path := opts.chiib_root
-	if len(chiib_path) == 0 {
-		if r, rok := find_chiib_root("", context.temp_allocator); rok {
-			chiib_path = r
+	// 2. Vendor chiib via git submodule (when requested) and write portable ols.json.
+	chiib_path := len(opts.chiib_root) > 0 ? opts.chiib_root : "vendor/chiib"
+	if opts.vendor_chiib {
+		if git_bin, gok := find_tool_binary("git", context.temp_allocator); gok {
+			if !os.exists(fmt.tprintf("%s/.git", opts.dir)) {
+				_, _, _, _ = os.process_exec(os.Process_Desc{
+					working_dir = opts.dir,
+					command     = {git_bin, "init"},
+				}, context.temp_allocator)
+			}
+			st, out_b, err_b, perr := os.process_exec(os.Process_Desc{
+				working_dir = opts.dir,
+				command     = {git_bin, "submodule", "add", "--depth", "1", "https://github.com/goddrinksjava/chiib.git", "vendor/chiib"},
+			}, context.temp_allocator)
+			if perr != nil || st.exit_code != 0 {
+				msg := len(err_b) > 0 ? string(err_b) : string(out_b)
+				return false, fmt.aprintf("git submodule add failed: %s", strings.trim_space(msg), allocator = allocator)
+			}
 		} else {
-			chiib_path = "../chiib"
+			return false, strings.clone("git not found on PATH to vendor chiib submodule", allocator)
 		}
 	}
 	ols_json := fmt.tprintf(
@@ -197,7 +225,7 @@ scaffold_project :: proc(
 `
 	_ = write_text_file(fmt.tprintf("%s/tasks.json", zed_dir), zed_tasks)
 
-	// 4. Luau script (when lang is Luau or Hybrid).
+	// 4. Luau script + IDE luau-lsp wiring (when lang is Luau or Hybrid).
 	if uses_luau {
 		scripts_dir := fmt.tprintf("%s/scripts", opts.dir)
 		if !ensure_dir(scripts_dir) {
@@ -207,6 +235,38 @@ scaffold_project :: proc(
 		if !write_text_file(fmt.tprintf("%s/app.luau", scripts_dir), luau_src) {
 			return false, strings.clone("failed to write scripts/app.luau", allocator)
 		}
+
+		_ = write_luau_defs(opts.dir)
+		defs_rel := ".chiib/chiib.d.luau"
+		vscode_dir := fmt.tprintf("%s/.vscode", opts.dir)
+		if ensure_dir(vscode_dir) {
+			vscode_settings := fmt.tprintf(
+`{{
+  "luau-lsp.types.definitionFiles": [
+    "%s"
+  ],
+  "luau-lsp.platform.type": "standard"
+}}
+`, defs_rel)
+			_ = write_text_file(fmt.tprintf("%s/settings.json", vscode_dir), vscode_settings)
+		}
+		zed_settings := fmt.tprintf(
+`{{
+  "lsp": {{
+    "luau-lsp": {{
+      "settings": {{
+        "types": {{
+          "definitionFiles": ["%s"]
+        }},
+        "platform": {{
+          "type": "standard"
+        }}
+      }}
+    }}
+  }}
+}}
+`, defs_rel)
+		_ = write_text_file(fmt.tprintf("%s/settings.json", zed_dir), zed_settings)
 	}
 
 	// 5. Odin entry source (`src/main.odin`).

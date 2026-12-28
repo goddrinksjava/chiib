@@ -104,13 +104,20 @@ for tok in $(printf '%s' "$ABI" | tr ',' ' '); do
 done
 ABIS=$(printf '%s\n' $ABIS | sort -u | tr '\n' ' ')
 
-: "${ODIN_ANDROID_NDK:?set ODIN_ANDROID_NDK to NDK r30 (or compatible)}"
-NDK=$(CDPATH= cd -- "$ODIN_ANDROID_NDK" && pwd)
-export ODIN_ANDROID_NDK="$NDK"
-
-SDK=${ANDROID_SDK_ROOT:-${ANDROID_HOME:-$HOME/Android/Sdk}}
-[ -d "$SDK" ] || { echo "Android SDK not found: $SDK (set ANDROID_SDK_ROOT)" >&2; exit 1; }
+SDK=${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/Android/Sdk}}
+[ -d "$SDK" ] || { echo "Android SDK not found: $SDK (install via Android Studio or set ANDROID_HOME)" >&2; exit 1; }
 SDK=$(CDPATH= cd -- "$SDK" && pwd)
+
+NDK=${ODIN_ANDROID_NDK:-${ANDROID_NDK_HOME:-${ANDROID_NDK_ROOT:-}}}
+if [ -z "$NDK" ] && [ -d "$SDK/ndk" ]; then
+	NDK=$(ls -d "$SDK"/ndk/* 2>/dev/null | sort -V | tail -n 1 || true)
+fi
+if [ -z "$NDK" ] && [ -d "$SDK/ndk-bundle" ]; then
+	NDK="$SDK/ndk-bundle"
+fi
+[ -n "$NDK" ] && [ -d "$NDK" ] || { echo "Android NDK not found under $SDK/ndk (install NDK in Android Studio SDK Manager or set ANDROID_NDK_HOME)" >&2; exit 1; }
+NDK=$(CDPATH= cd -- "$NDK" && pwd)
+export ODIN_ANDROID_NDK="$NDK"
 
 if [ -n "${JAVA_HOME:-}" ] && [ -x "$JAVA_HOME/bin/javac" ]; then
 	PATH="$JAVA_HOME/bin:$PATH"

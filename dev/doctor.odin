@@ -55,30 +55,6 @@ check_bin :: proc(
 	}
 }
 
-@(private = "file")
-check_env_dir :: proc(
-	out: ^[dynamic]Doctor_Check,
-	env_name: string,
-	hint: string,
-	al := context.allocator,
-) {
-	if v, ok := os.lookup_env(env_name, al); ok && len(v) > 0 && os.exists(v) {
-		append(out, Doctor_Check{
-			name   = strings.clone(env_name, al),
-			status = .Ok,
-			detail = v,
-		})
-	} else {
-		if ok { delete(v, al) }
-		append(out, Doctor_Check{
-			name   = strings.clone(env_name, al),
-			status = .Warn,
-			detail = strings.clone("not set or missing", al),
-			hint   = strings.clone(hint, al),
-		})
-	}
-}
-
 // run_doctor inspects the local developer environment for Odin, chiib tools,
 // Luau shims, Android SDK/NDK, and IDE language servers (`ols`, `luau-lsp`).
 run_doctor :: proc(allocator := context.allocator) -> [dynamic]Doctor_Check {
@@ -87,9 +63,27 @@ run_doctor :: proc(allocator := context.allocator) -> [dynamic]Doctor_Check {
 	check_bin(&out, "chiib-hot", false, "Run: sh scripts/install-tools.sh", allocator)
 	check_bin(&out, "chiib-ctl", false, "Run: sh scripts/install-tools.sh", allocator)
 	check_bin(&out, "chiib-inspect", false, "Run: sh scripts/install-tools.sh", allocator)
-	check_bin(&out, "adb", false, "Install Android platform-tools for device/emulator deployment", allocator)
-	check_env_dir(&out, "ODIN_ANDROID_NDK", "Set ODIN_ANDROID_NDK to Android NDK r30+ for APK builds", allocator)
-	check_env_dir(&out, "ANDROID_SDK_ROOT", "Set ANDROID_SDK_ROOT (or ANDROID_HOME) for APK builds", allocator)
+	check_bin(&out, "adb", false, "Install Android platform-tools (Android Studio SDK Manager)", allocator)
+	if sdk, ok := find_android_sdk(allocator); ok {
+		append(&out, Doctor_Check{name = strings.clone("Android SDK", allocator), status = .Ok, detail = sdk})
+	} else {
+		append(&out, Doctor_Check{
+			name   = strings.clone("Android SDK", allocator),
+			status = .Warn,
+			detail = strings.clone("not found", allocator),
+			hint   = strings.clone("Install Android SDK via Android Studio (~/Android/Sdk) or set ANDROID_HOME", allocator),
+		})
+	}
+	if ndk, ok := find_android_ndk(allocator); ok {
+		append(&out, Doctor_Check{name = strings.clone("Android NDK", allocator), status = .Ok, detail = ndk})
+	} else {
+		append(&out, Doctor_Check{
+			name   = strings.clone("Android NDK", allocator),
+			status = .Warn,
+			detail = strings.clone("not found", allocator),
+			hint   = strings.clone("Install NDK (Side by side) in Android Studio SDK Manager", allocator),
+		})
+	}
 	check_bin(&out, "ols", false, "Install Odin Language Server (ols) for VS Code / Zed", allocator)
 	check_bin(&out, "luau-lsp", false, "Install luau-lsp for --!strict Luau completion against luau/chiib.d.luau", allocator)
 

@@ -42,8 +42,9 @@ function versionBinDir(ver: string): string {
 
 function toolsEnv(): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...process.env };
+  const cfg = vscode.workspace.getConfiguration('chiib');
   const extra: string[] = [];
-  const toolsDir = vscode.workspace.getConfiguration('chiib').get<string>('toolsDir', '').trim();
+  const toolsDir = cfg.get<string>('toolsDir', '').trim();
   if (toolsDir.length > 0) extra.push(toolsDir);
   const pinned = readProjectVersion();
   if (pinned) {
@@ -54,6 +55,11 @@ function toolsEnv(): NodeJS.ProcessEnv {
   const extDir = versionBinDir(extensionVersion);
   if (extDir) extra.push(extDir);
   env.PATH = [...extra, env.PATH ?? ''].filter(Boolean).join(path.delimiter);
+
+  const androidSdk = cfg.get<string>('androidSdkPath', '').trim();
+  if (androidSdk.length > 0) env.ANDROID_HOME = androidSdk;
+  const androidNdk = cfg.get<string>('androidNdkPath', '').trim();
+  if (androidNdk.length > 0) env.ANDROID_NDK_HOME = androidNdk;
   return env;
 }
 
@@ -290,12 +296,10 @@ async function cmdNewProject(): Promise<void> {
   if (!parentUris || parentUris.length === 0) return;
 
   const targetDir = path.join(parentUris[0].fsPath, name);
-  const res = await execCtl([
-    'new', targetDir,
-    '--lang', lang.label,
-    '--platform', platform.label,
-    '--name', name,
-  ]);
+  const res = await vscode.window.withProgress(
+    { location: vscode.ProgressLocation.Notification, title: `Scaffolding ${name} (vendoring chiib submodule)...` },
+    () => execCtl(['new', targetDir, '--lang', lang.label, '--platform', platform.label, '--name', name]),
+  );
   if (res.code !== 0) {
     vscode.window.showErrorMessage(`chiib-ctl new failed: ${res.stderr || res.stdout}`);
     return;
@@ -303,12 +307,21 @@ async function cmdNewProject(): Promise<void> {
   await vscode.commands.executeCommand('vscode.openFolder', vscode.Uri.file(targetDir), false);
 }
 
-async function cmdBuildApk(): Promise<void> {
+function getOrCreateRunTerminal(): vscode.Terminal {
   if (!runTerminal || runTerminal.exitStatus !== undefined) {
-    runTerminal = vscode.window.createTerminal({ name: 'chiib: Run', cwd: workspaceRoot() });
+    runTerminal = vscode.window.createTerminal({
+      name: 'chiib: Run',
+      cwd: workspaceRoot(),
+      env: toolsEnv() as { [key: string]: string },
+    });
   }
-  runTerminal.show(true);
-  runTerminal.sendText(`${ctlPath()} build-apk`);
+  return runTerminal;
+}
+
+async function cmdBuildApk(): Promise<void> {
+  const term = getOrCreateRunTerminal();
+  term.show(true);
+  term.sendText(`${ctlPath()} build-apk`);
 }
 
 async function cmdRun(): Promise<void> {
@@ -330,11 +343,9 @@ async function cmdRun(): Promise<void> {
     args.push('--abi', selectedTarget.abi);
   }
 
-  if (!runTerminal || runTerminal.exitStatus !== undefined) {
-    runTerminal = vscode.window.createTerminal({ name: 'chiib: Run', cwd: workspaceRoot() });
-  }
-  runTerminal.show(true);
-  runTerminal.sendText(`${ctlPath()} ${args.map((a) => (a.includes(' ') ? `"${a}"` : a)).join(' ')}`);
+  const term = getOrCreateRunTerminal();
+  term.show(true);
+  term.sendText(`${ctlPath()} ${args.map((a) => (a.includes(' ') ? `"${a}"` : a)).join(' ')}`);
 }
 
 async function cmdReload(): Promise<void> {
@@ -439,6 +450,88 @@ async function cmdDebugOdin(): Promise<void> {
   }
 }
 
+function resolvedAndroidSdk(): string {
+  const cfg = vscode.workspace.getConfiguration('chiib').get<string>('androidSdkPath', '').trim();
+  if (cfg.length > 0) return cfg;
+  return process.env.ANDROID_HOME || process.env.ANDROID_SDK_ROOT || path.join(os.homedir(), 'Android', 'Sdk');
+}
+
+function findAdbBinary(): string {
+  const cand = path.join(resolvedAndroidSdk(), 'platform-tools', 'adb');
+  return fs.existsSync(cand) ? cand : 'adb';
+}
+
+function findEmulatorBinary(): string {
+  const cand = path.join(resolvedAndroidSdk(), 'emulator', 'emulator');
+  return fs.existsSync(cand) ? cand : 'emulator';
+}
+
+async function cmdPairAndroidWifi(): Promise<void> {
+  const adb = findAdbBinary();
+  const pairAddr = await vscode.window.showInputBox({
+    prompt: 'Wi-Fi Pairing IP:Port (from Developer options -> Wireless debugging -> Pair with pairing code)',
+    placeHolder: '192.168.1.42:37123',
+  });
+  if (!pairAddr) return;
+  const code = await vscode.window.showInputBox({
+    prompt: '6-digit Wi-Fi pairing code',
+    placeHolder: '123456',
+  });
+  if (!code) return;
+
+  const pairRes = await new Promise<{ ok: boolean; msg: string }>((resolve) => {
+    cp.execFile(adb, ['pair', pairAddr.trim(), code.trim()], (err, stdout, stderr) => {
+      resolve({ ok: !err, msg: (stdout || stderr || String(err)).trim() });
+    });
+  });
+  if (!pairRes.ok) {
+    vscode.window.showErrorMessage(`adb pair failed: ${pairRes.msg}`);
+    return;
+  }
+  vscode.window.showInformationMessage(`Paired: ${pairRes.msg}`);
+  await cmdConnectAndroidWifi();
+}
+
+async function cmdConnectAndroidWifi(): Promise<void> {
+  const adb = findAdbBinary();
+  const connAddr = await vscode.window.showInputBox({
+    prompt: 'Wireless Debugging IP:Port (shown on main Wireless debugging screen)',
+    placeHolder: '192.168.1.42:41234',
+  });
+  if (!connAddr) return;
+
+  const res = await new Promise<{ ok: boolean; msg: string }>((resolve) => {
+    cp.execFile(adb, ['connect', connAddr.trim()], (err, stdout, stderr) => {
+      resolve({ ok: !err, msg: (stdout || stderr || String(err)).trim() });
+    });
+  });
+  if (!res.ok || res.msg.toLowerCase().includes('failed') || res.msg.toLowerCase().includes('unable')) {
+    vscode.window.showErrorMessage(`adb connect failed: ${res.msg}`);
+    return;
+  }
+  vscode.window.showInformationMessage(`ADB connected: ${res.msg}`);
+  await cmdSelectTarget();
+}
+
+async function cmdLaunchEmulator(): Promise<void> {
+  const emu = findEmulatorBinary();
+  const avds = await new Promise<string[]>((resolve) => {
+    cp.execFile(emu, ['-list-avds'], (err, stdout) => {
+      if (err) return resolve([]);
+      resolve(stdout.split(/\r?\n/).map((s) => s.trim()).filter(Boolean));
+    });
+  });
+  if (avds.length === 0) {
+    vscode.window.showWarningMessage('No Android AVDs found (create one in Android Studio Device Manager).');
+    return;
+  }
+  const picked = await vscode.window.showQuickPick(avds, { placeHolder: 'Select Android Emulator (AVD) to launch' });
+  if (!picked) return;
+  const child = cp.spawn(emu, ['-avd', picked], { detached: true, stdio: 'ignore' });
+  child.unref();
+  vscode.window.showInformationMessage(`Launching emulator "${picked}"...`);
+}
+
 async function cmdForwardAndroid(): Promise<void> {
   if (selectedTarget.id === 'desktop') {
     vscode.window.showWarningMessage('Select an Android device from the status bar first.');
@@ -460,23 +553,42 @@ async function cmdDoctor(): Promise<void> {
   out.appendLine(res.stdout || res.stderr || 'No output from chiib-ctl doctor');
 }
 
+let extensionRoot = '';
+
+function findChiibLuauDefs(): string | undefined {
+  const root = workspaceRoot();
+  const projDefs = path.join(root, '.chiib', 'chiib.d.luau');
+  if (fs.existsSync(projDefs)) return '.chiib/chiib.d.luau';
+
+  const localDefs = path.join(root, 'luau', 'chiib.d.luau');
+  if (fs.existsSync(localDefs)) return 'luau/chiib.d.luau';
+
+  if (extensionRoot) {
+    const bundled = path.join(extensionRoot, 'chiib.d.luau');
+    if (fs.existsSync(bundled)) return bundled;
+  }
+  return undefined;
+}
+
 async function cmdConfigureLuauLsp(): Promise<void> {
-  const defs = path.join(workspaceRoot(), 'luau', 'chiib.d.luau');
-  if (!fs.existsSync(defs)) {
-    vscode.window.showWarningMessage(`Could not find ${defs}`);
+  const defs = findChiibLuauDefs();
+  if (!defs) {
+    vscode.window.showWarningMessage('Could not locate luau/chiib.d.luau (check ols.json chiib collection or CHIIB_ROOT).');
     return;
   }
   const cfg = vscode.workspace.getConfiguration('luau-lsp');
   const current = cfg.get<string[]>('types.definitionFiles', []);
   if (!current.includes(defs)) {
     await cfg.update('types.definitionFiles', [...current, defs], vscode.ConfigurationTarget.Workspace);
-    vscode.window.showInformationMessage('Added luau/chiib.d.luau to luau-lsp.types.definitionFiles.');
+    await cfg.update('platform.type', 'standard', vscode.ConfigurationTarget.Workspace);
+    vscode.window.showInformationMessage(`Configured luau-lsp with ${defs}.`);
   } else {
     vscode.window.showInformationMessage('luau/chiib.d.luau is already configured for luau-lsp.');
   }
 }
 
 export function activate(context: vscode.ExtensionContext): void {
+  extensionRoot = context.extensionPath;
   globalVersionsRoot = path.join(context.globalStorageUri.fsPath, 'versions');
   const pkgVer = (context.extension.packageJSON as { version?: string })?.version;
   if (pkgVer) extensionVersion = pkgVer;
@@ -489,6 +601,9 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.commands.registerCommand('chiib.debugLuau', cmdDebugLuau),
     vscode.commands.registerCommand('chiib.debugOdin', cmdDebugOdin),
     vscode.commands.registerCommand('chiib.forwardAndroid', cmdForwardAndroid),
+    vscode.commands.registerCommand('chiib.pairAndroidWifi', cmdPairAndroidWifi),
+    vscode.commands.registerCommand('chiib.connectAndroidWifi', cmdConnectAndroidWifi),
+    vscode.commands.registerCommand('chiib.launchEmulator', cmdLaunchEmulator),
     vscode.commands.registerCommand('chiib.buildApk', cmdBuildApk),
     vscode.commands.registerCommand('chiib.reload', cmdReload),
     vscode.commands.registerCommand('chiib.pushLuau', () => cmdPushLuau()),

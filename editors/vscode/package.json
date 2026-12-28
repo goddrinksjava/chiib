@@ -2,7 +2,7 @@
   "name": "chiib-vscode",
   "displayName": "chiib DevTools",
   "description": "Ultra-thin VS Code integration for chiib (Odin + Luau UI): target picker, Run/Reload, Luau live-push, native DevTools Companion, and luau-lsp wiring.",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "publisher": "chiib",
   "license": "Zlib",
   "repository": {
@@ -23,7 +23,7 @@
   ],
   "main": "./out/extension.js",
   "scripts": {
-    "precompile": "cp ../../schemas/chiib.schema.json ./chiib.schema.json && cp ../../LICENSE ./LICENSE",
+    "precompile": "cp ../../schemas/chiib.schema.json ./chiib.schema.json && cp ../../luau/chiib.d.luau ./chiib.d.luau && cp ../../LICENSE ./LICENSE",
     "compile": "tsc -p ./",
     "watch": "tsc -watch -p ./"
   },
@@ -59,6 +59,21 @@
         "command": "chiib.forwardAndroid",
         "title": "chiib: Forward Android Inspector (tcp:9229)",
         "icon": "$(plug)"
+      },
+      {
+        "command": "chiib.pairAndroidWifi",
+        "title": "chiib: Pair Android Device over Wi-Fi (ADB)",
+        "icon": "$(radio-tower)"
+      },
+      {
+        "command": "chiib.connectAndroidWifi",
+        "title": "chiib: Connect Android Device over Wi-Fi (ADB)",
+        "icon": "$(link)"
+      },
+      {
+        "command": "chiib.launchEmulator",
+        "title": "chiib: Launch Android Emulator",
+        "icon": "$(device-mobile)"
       },
       {
         "command": "chiib.buildApk",
@@ -200,6 +215,16 @@
           "type": "boolean",
           "default": false,
           "description": "Automatically push saved .luau files to the live remote session via chiib-ctl push."
+        },
+        "chiib.androidSdkPath": {
+          "type": "string",
+          "default": "",
+          "description": "Optional override for Android SDK path (sets ANDROID_HOME for chiib-ctl, adb, and emulator when set)."
+        },
+        "chiib.androidNdkPath": {
+          "type": "string",
+          "default": "",
+          "description": "Optional override for Android NDK path (sets ANDROID_NDK_HOME for chiib-ctl when set)."
         }
       }
     }

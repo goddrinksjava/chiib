@@ -199,3 +199,18 @@ test_manifest_and_android_xml_and_scaffold :: proc(t: ^testing.T) {
 	testing.expect(t, ok_d)
 	testing.expect(t, !os.exists(fmt.tprintf("%s/android", tmp_desk)))
 }
+
+@(test)
+test_user_config_roundtrip :: proc(t: ^testing.T) {
+	tmp := fmt.tprintf("/tmp/chiib-dev-cfg-%d/config.json", os.get_pid())
+	defer _ = os.remove_all(fmt.tprintf("/tmp/chiib-dev-cfg-%d", os.get_pid()))
+
+	testing.expect(t, save_user_config_to(tmp, {
+		android_sdk = "/opt/android/sdk",
+		android_ndk = "/opt/android/sdk/ndk/27.0.0",
+	}))
+	loaded := load_user_config_from(tmp)
+	defer user_config_destroy(&loaded)
+	testing.expect_value(t, loaded.android_sdk, "/opt/android/sdk")
+	testing.expect_value(t, loaded.android_ndk, "/opt/android/sdk/ndk/27.0.0")
+}

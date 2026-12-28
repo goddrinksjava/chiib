@@ -26,8 +26,27 @@ abs_path() {
 	esac
 }
 
-: "${ODIN_ANDROID_NDK:?set ODIN_ANDROID_NDK to NDK r30 (or compatible)}"
-NDK=$(CDPATH= cd -- "$ODIN_ANDROID_NDK" && pwd)
+# Resolve Android NDK: explicit env override -> latest <SDK>/ndk/* -> <SDK>/ndk-bundle.
+SDK=${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}
+if [ -z "$SDK" ]; then
+	for cand in "$HOME/Android/Sdk" "$HOME/Library/Android/sdk"; do
+		if [ -d "$cand" ]; then SDK=$cand; break; fi
+	done
+fi
+NDK=${ANDROID_NDK_HOME:-${ANDROID_NDK_ROOT:-${ODIN_ANDROID_NDK:-}}}
+if [ -z "$NDK" ] && [ -n "$SDK" ]; then
+	if [ -d "$SDK/ndk" ]; then
+		NDK=$(ls -1d "$SDK/ndk"/* 2>/dev/null | sort -V | tail -n 1 || true)
+	fi
+	if [ -z "$NDK" ] && [ -d "$SDK/ndk-bundle" ]; then
+		NDK="$SDK/ndk-bundle"
+	fi
+fi
+[ -n "$NDK" ] && [ -d "$NDK" ] || {
+	echo "Android NDK not found. Install 'NDK (Side by side)' in Android Studio SDK Manager, or set ANDROID_NDK_HOME / ANDROID_HOME." >&2
+	exit 1
+}
+NDK=$(CDPATH= cd -- "$NDK" && pwd)
 OUT_DIR=$(abs_path "${OUT_DIR:-$ROOT/.android-deps}")
 JOBS=${JOBS:-$(nproc 2>/dev/null || echo 2)}
 
