@@ -149,6 +149,9 @@ l_chiib_call :: proc "c" (L: ^Lua_State) -> c.int {
 	rt := get_runtime(L)
 	if rt == nil { lua_raise(L, "chiib runtime unavailable") }
 	name := lua_to_str(L, 1)
+	if !module_allows_custom_proc(rt, name) {
+		lua_raise(L, "custom proc denied by sandbox")
+	}
 	entry, ok := rt.custom_procs[name]
 	if !ok || entry.handler == nil {
 		lua_raise(L, strings.concatenate({"unknown registered proc: ", name}, context.temp_allocator))

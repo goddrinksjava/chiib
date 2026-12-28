@@ -18,9 +18,11 @@ remote inspection, and zero-bloat developer tooling.
   predictive back, `bottom_sheet`, `action_sheet`, `swipe_row`, `pull_to_refresh`,
   `fab`, `snackbar`).
 - **Embedded Luau scripting (`chiib:luau`, `chiib:luau/analysis`)**:
-  Sandboxed Luau 0.660 VM with memory & CPU frame budgets, `chiib.schema`
-  state-preserving hot reload, scope-safe error boundaries, and optional
-  in-process `--!strict` static type checking against `luau/chiib.d.luau`.
+  Sandboxed Luau 0.660 VM with multi-file `require`, namespaced runtime modules
+  with configurable sandboxes, memory & CPU frame budgets, `chiib.schema`
+  state-preserving whole-namespace hot reload, scope-safe error boundaries, and
+  optional in-process `--!strict` static type checking against
+  `luau/chiib.d.luau`.
 - **Native capabilities & plugins (`chiib:plugin`, `chiib:capabilities`, `chiib:storage`, `chiib:http`)**:
   Policy-gated `MethodChannel`/`EventChannel` bridge shared across Odin, Luau,
   and flat C-ABI (`chiib:bindings`) — covering HTTP/1.1 + WebSockets, sandboxed

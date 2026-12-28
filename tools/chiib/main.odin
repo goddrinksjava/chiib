@@ -10,6 +10,7 @@ package main
 import "core:encoding/json"
 import "core:fmt"
 import "core:os"
+import "core:path/filepath"
 import "core:strconv"
 import "core:strings"
 import "core:time"
@@ -59,6 +60,7 @@ Project:
                                     Scaffold a new Odin or Luau chiib project with chiib.json
   manifest                          Show resolved chiib.json project manifest
   sync-types [<dir>]                Write/update .chiib/chiib.d.luau for luau-lsp
+  sync-scripts [<dir>]              Regenerate src/scripts_bundle.odin from scripts/**/*.luau
   config [--android-sdk P] [--android-ndk P] [--java-home P]
                                     View or set machine-local SDK/NDK/JDK overrides
   doctor                            Check Odin, chiib tools, Luau, Android & LSP setup
@@ -68,7 +70,7 @@ Build & run:
   run [<app_dir>] [flags]           Run app (reads chiib.json when <app_dir> omitted)
   build-apk [<app_dir>] [flags]     Build Android APK using chiib.json (abis/permissions)
   push [<file.luau>] [--watch] [--fresh]
-                                    Explicitly push Luau source (reads luau_entry; --fresh discards module state)
+                                    Push the full Luau scripts tree (reads luau_entry; --fresh discards entry state)
   reload [<file.luau>] [--fresh]    Reload the live app (auto-detected: Odin hot DLL reload or Luau push)
   devtools [--app <dir>]            Launch native chiib-inspect companion window
   debug [<app_dir>] [--target ID]   Prepare Odin LLDB debug binary (desktop) or lldb-server (Android)
@@ -252,6 +254,26 @@ cmd_sync_types :: proc(o: ^Opts) -> int {
 		print_json(Out{ok = true, path = fmt.tprintf("%s/.chiib/chiib.d.luau", dir)})
 	} else {
 		fmt.printf("Wrote %s/.chiib/chiib.d.luau\n", dir)
+	}
+	return 0
+}
+
+cmd_sync_scripts :: proc(o: ^Opts) -> int {
+	dir := len(o.pos) > 0 ? o.pos[0] : ""
+	if len(dir) == 0 {
+		if _, pdir, ok := dev.find_manifest("", context.temp_allocator); ok {
+			dir = pdir
+		} else if wd, err := os.get_working_directory(context.temp_allocator); err == nil {
+			dir = wd
+		}
+	}
+	ok, err_msg := dev.write_scripts_bundle(dir, context.temp_allocator)
+	if !ok { return fail(o, fmt.tprintf("sync-scripts: %s", err_msg)) }
+	if o.as_json {
+		Out :: struct { ok: bool `json:"ok"`, path: string `json:"path"` }
+		print_json(Out{ok = true, path = fmt.tprintf("%s/src/scripts_bundle.odin", dir)})
+	} else {
+		fmt.printf("Wrote %s/src/scripts_bundle.odin\n", dir)
 	}
 	return 0
 }
@@ -464,17 +486,56 @@ cmd_reload :: proc(o: ^Opts) -> int {
 }
 
 cmd_push :: proc(o: ^Opts) -> int {
+	m, pdir, has_m := resolve_manifest_defaults(o)
 	path := len(o.pos) > 0 ? o.pos[0] : ""
-	if len(path) == 0 {
-		if m, pdir, ok := resolve_manifest_defaults(o); ok && len(m.luau_entry) > 0 {
-			path = fmt.tprintf("%s/%s", pdir, m.luau_entry)
+	scripts_root := ""
+	entry := ""
+
+	if has_m {
+		manifest_entry := pdir
+		if len(m.luau_entry) > 0 {
+			manifest_entry = fmt.tprintf("%s/%s", pdir, m.luau_entry)
+		}
+		scripts_guess := fmt.tprintf("%s/scripts", pdir)
+		if len(m.luau_entry) > 0 && os.exists(scripts_guess) {
+			scripts_root = scripts_guess
+			entry = strings.trim_prefix(m.luau_entry, "scripts/")
+		} else if len(m.luau_entry) > 0 {
+			scripts_root = filepath.dir(manifest_entry)
+			entry = filepath.base(manifest_entry)
+		}
+		if len(path) == 0 && len(m.luau_entry) > 0 { path = manifest_entry }
+	} else if len(path) == 0 {
+		if mp, ppdir, ok := dev.find_manifest("", context.temp_allocator); ok {
+			_ = mp
+			if lm, lok := dev.load_manifest(mp, context.temp_allocator); lok && len(lm.luau_entry) > 0 {
+				pdir = ppdir
+				has_m = true
+				path = fmt.tprintf("%s/%s", pdir, lm.luau_entry)
+				scripts_guess := fmt.tprintf("%s/scripts", pdir)
+				if os.exists(scripts_guess) {
+					scripts_root = scripts_guess
+					entry = strings.trim_prefix(lm.luau_entry, "scripts/")
+				} else {
+					scripts_root = filepath.dir(path)
+					entry = filepath.base(path)
+				}
+			}
 		}
 	}
 	if len(path) == 0 { return fail(o, "push: missing <file.luau> (and no luau_entry in chiib.json)", 2) }
 	if _, err := os.stat(path, context.temp_allocator); err != nil {
 		return fail(o, fmt.tprintf("push: file not found: %s", path))
 	}
-	do_one := proc(o: ^Opts, path: string) -> bool {
+	if len(scripts_root) == 0 {
+		scripts_root = filepath.dir(path)
+	}
+	if len(entry) == 0 {
+		entry = filepath.base(path)
+	}
+	if len(o.module_name) > 0 { entry = o.module_name }
+
+	do_one := proc(o: ^Opts, path, scripts_root, entry: string) -> bool {
 		sess, ok := resolve_remote_session(o)
 		if !ok {
 			if o.as_json {
@@ -485,7 +546,25 @@ cmd_push :: proc(o: ^Opts) -> int {
 			}
 			return false
 		}
-		pok, perr := dev.push_luau_file(sess, path, o.module_name, context.temp_allocator, o.fresh)
+		files, cerr := dev.collect_luau_scripts(scripts_root, context.allocator)
+		if len(cerr) > 0 {
+			if !o.as_json { fmt.eprintf("chiib: push: %s\n", cerr) }
+			return false
+		}
+		defer dev.free_luau_scripts(files, context.allocator)
+		has_entry := false
+		for f in files { if f.name == entry { has_entry = true } }
+		if !has_entry {
+			msg := fmt.tprintf("push: entry script '%s' not found under %s", entry, scripts_root)
+			if o.as_json {
+				Out_Err :: struct { ok: bool `json:"ok"`, error: string `json:"error"` }
+				print_json(Out_Err{ok = false, error = msg})
+			} else {
+				fmt.eprintf("chiib: %s\n", msg)
+			}
+			return false
+		}
+		pok, perr := dev.push_luau_bundle(sess, "app", entry, files, context.temp_allocator, o.fresh)
 		if !pok {
 			if o.as_json {
 				Out_Err :: struct { ok: bool `json:"ok"`, error: string `json:"error"` }
@@ -502,31 +581,27 @@ cmd_push :: proc(o: ^Opts) -> int {
 				app:    string `json:"app"`,
 				host:   string `json:"host"`,
 				port:   int    `json:"port"`,
+				scripts: int  `json:"scripts"`,
 			}
-			print_json(Out{ok = true, file = path, app = sess.app, host = sess.host, port = sess.port})
+			print_json(Out{ok = true, file = path, app = sess.app, host = sess.host, port = sess.port, scripts = len(files)})
 		} else {
-			fmt.printf("pushed %s -> %s (%s:%d)\n", path, sess.app, sess.host, sess.port)
+			fmt.printf("pushed %s (%d scripts) -> %s (%s:%d)\n", entry, len(files), sess.app, sess.host, sess.port)
 		}
 		return true
 	}
 
 	if !o.watch {
-		return do_one(o, path) ? 0 : 1
+		return do_one(o, path, scripts_root, entry) ? 0 : 1
 	}
 
-	if !o.as_json { fmt.printf("chiib: watching %s (Ctrl-C to stop)...\n", path) }
-	last_mtime: time.Time
-	if fi, err := os.stat(path, context.temp_allocator); err == nil {
-		last_mtime = fi.modification_time
-	}
-	_ = do_one(o, path)
+	if !o.as_json { fmt.printf("chiib: watching %s (Ctrl-C to stop)...\n", scripts_root) }
+	last_fp, _ := dev.luau_scripts_fingerprint(scripts_root)
+	_ = do_one(o, path, scripts_root, entry)
 	for {
 		time.sleep(150 * time.Millisecond)
-		if fi, err := os.stat(path, context.temp_allocator); err == nil {
-			if fi.modification_time != last_mtime {
-				last_mtime = fi.modification_time
-				_ = do_one(o, path)
-			}
+		if fp, ok := dev.luau_scripts_fingerprint(scripts_root); ok && fp != last_fp {
+			last_fp = fp
+			_ = do_one(o, path, scripts_root, entry)
 		}
 	}
 }
@@ -809,6 +884,9 @@ cmd_debug :: proc(o: ^Opts) -> int {
 		return 0
 	}
 
+	if bok, berr := dev.ensure_project_scripts_bundle(app_dir); !bok {
+		return fail(o, fmt.tprintf("debug: %s", berr))
+	}
 	root, _ := dev.find_chiib_root(app_dir, context.temp_allocator)
 	odin_bin, ok_odin := dev.find_tool_binary("odin", context.temp_allocator)
 	if !ok_odin { return fail(o, "debug: odin not found") }
@@ -988,6 +1066,7 @@ run :: proc() -> int {
 	case "new":        return cmd_new(&o)
 	case "manifest":   return cmd_manifest(&o)
 	case "sync-types": return cmd_sync_types(&o)
+	case "sync-scripts": return cmd_sync_scripts(&o)
 	case "config":     return cmd_config(&o)
 	case "build-apk":  return cmd_build_apk(&o)
 	case "devices":    return cmd_devices(&o)

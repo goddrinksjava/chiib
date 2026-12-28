@@ -20,10 +20,10 @@ import ui "chiib:ui"
 // Ext_Handler handles a remote `ext.call` command registered by an extension.
 Ext_Handler :: proc(cmd, arg: string, user: rawptr, allocator: mem.Allocator) -> (string, bool)
 
-// Script_Reload_Handler handles a remote `script.reload` push (e.g. live Luau
-// hot reload from `chiib push`). `reset_state` requests discarding module state
-// instead of migrating it.
-Script_Reload_Handler :: proc(name, source: string, reset_state: bool, user: rawptr, allocator: mem.Allocator) -> (ok: bool, err: string)
+// Script_Reload_Handler handles a remote `script.reload` push carrying a full
+// namespace script set (e.g. live Luau hot reload from `chiib push`).
+// `reset_state` requests discarding entry module state instead of migrating it.
+Script_Reload_Handler :: proc(namespace, entry: string, scripts: []Script_File_Dto, reset_state: bool, user: rawptr, allocator: mem.Allocator) -> (ok: bool, err: string)
 
 // Wake_Proc wakes the target UI thread when an RPC request arrives so a
 // parked (0 Hz) app renders a frame and drains queued requests via
@@ -174,7 +174,13 @@ free_rpc_request :: proc(r: ^Rpc_Request, al: mem.Allocator) {
 	delete(r.ev_kind, al)
 	delete(r.ev_text, al)
 	delete(r.script_name, al)
-	delete(r.script_source, al)
+	delete(r.script_namespace, al)
+	delete(r.script_entry, al)
+	for s in r.scripts {
+		delete(s.name, al)
+		delete(s.source, al)
+	}
+	delete(r.scripts, al)
 	delete(r.bp_lines, al)
 }
 
@@ -953,7 +959,7 @@ dispatch_request :: proc(
 			resp.ok = false
 			resp.error = "script reload not supported by target"
 		} else {
-			ok, err_s := fn(req.script_name, req.script_source, req.reset_state, usr, al)
+			ok, err_s := fn(req.script_namespace, req.script_entry, req.scripts, req.reset_state, usr, al)
 			resp.ok = ok
 			if !ok {
 				resp.error = len(err_s) > 0 ? err_s : "script reload failed"

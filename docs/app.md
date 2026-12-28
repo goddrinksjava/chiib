@@ -41,11 +41,11 @@ setup :: proc(a: ^app.Context) {
 		remote.install(a, {app_name = "my_app", port = 9229, dev_mode = true})
 	}
 	luau.install(a, {
-		script = {
-			name   = "app.luau",
-			source = INITIAL_LUAU,
-			policy = {allowed_channels = {"storage", "device"}},
+		scripts = {
+			{name = "app.luau", source = INITIAL_LUAU},
+			// nested modules are resolved with require("./...") or require("@ns:path")
 		},
+		entry = "app.luau",
 		on_log = proc(a: ^app.Context, mod, msg: string) {
 			logging.push(a, .Info, mod, msg)
 		},
@@ -128,7 +128,7 @@ custom embedding.
 | `chiib:storage` | `storage.install(a, cfg)` | Provides `Store`; binds the `"storage"` plugin channel when a plugin registry exists. Requires `plugin.install` first. |
 | `chiib:inspect` | `inspect.install(a, opts)` | Provides `Controller`; mirrors state roots, shares the logging ring, and composes overlay/hotkey/frame hooks. Call inside `when ui.CHIIB_INSPECT`. |
 | `chiib:inspect/remote` | `remote.install(a, opts)` | Provides `Server`; polls on app tick and wakes through `app.wake`. Requires `inspect.install` first. Call inside `when ui.CHIIB_INSPECT`. |
-| `chiib:luau` | `luau.install(a, opts)` | Provides `Runtime`; optional initial script and callbacks receive `^app.Context`. Helpers: `load_script`, `primary_module`, `render_primary`, `reload_primary`. |
+| `chiib:luau` | `luau.install(a, opts)` | Provides `Runtime` and mounts the default `"app"` namespace from `scripts`/`entry`; callbacks receive `^app.Context`. Helpers: `primary_module`, `render_primary`, `reload_scripts`, `reload_entry_source`. Use `mount_namespace`/`reload_namespace` with `Sandbox` for runtime-mounted modules. |
 | `chiib:luau` | `luau.install_remote(a)` | Wires `script.reload` and debug RPCs when both `Runtime` and `remote.Server` services exist. Call inside `when ui.CHIIB_INSPECT`. |
 
 Install order is the dependency order; teardown is automatic reverse order.

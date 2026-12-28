@@ -28,6 +28,7 @@ chiib new <dir> [--lang odin|luau] [--platform desktop|mobile|both]
                [--name N] [--package P] [--no-vendor] [--json]
 chiib manifest [<app_dir>] [--json]
 chiib sync-types [<dir>] [--json]
+chiib sync-scripts [<dir>] [--json]
 chiib config [--android-sdk P] [--android-ndk P] [--java-home P] [--json]
 chiib doctor [--json]
 chiib open <file>[:<line>] [--editor code|zed]
@@ -37,6 +38,7 @@ chiib version [--json]
 - `new` scaffolds `chiib.json` (with an explicit `lang`: `odin` or `luau`), `ols.json`, `.zed/tasks.json`, starter Odin/Luau sources, and optionally an editable `android/AndroidManifest.xml`. With vendoring enabled it runs `git submodule add` into `vendor/chiib`; pass `--no-vendor` to scaffold against an existing chiib checkout. Odin projects own state/UI in Odin; Luau projects use Luau-owned state/UI behind a thin Odin host.
 - `manifest` resolves the nearest `chiib.json` and prints its effective fields (including the resolved app `lang`) or JSON with `--json`.
 - `sync-types` writes `.chiib/chiib.d.luau` from the embedded type definitions used by `luau-lsp`.
+- `sync-scripts` recursively writes/refreshes `src/scripts_bundle.odin` from `scripts/**/*.luau` (`chiib run` / `build-apk` / `debug` do this automatically).
 - `config` reads or writes machine-local SDK/NDK/JDK overrides in `$XDG_CONFIG_HOME/chiib/config.json` (or `~/.config/chiib/config.json`). Passing empty values clears an override.
 - `doctor` checks `odin`, chiib tools, Luau shims, Android SDK/NDK, JDK, `ols`, and `luau-lsp`. It exits `1` if a required tool is missing.
 - `open` jumps to `file:line` in VS Code or Zed; set `CHIIB_EDITOR` or `--editor` to choose.
@@ -65,7 +67,7 @@ chiib push [<file.luau>] [--watch] [--fresh] [--module <name>]
 chiib reload [<file.luau>] [--fresh] [--session <id|pid|app>] [--json]
 ```
 
-`push` sends the file through the remote inspector's `script.reload` method using the target's live remote session. With no file argument it uses `luau_entry` from `chiib.json`. Normally reload preserves module state via `migrate`/`schema`/`init()` defaults; `--fresh` discards old state and starts from the module's initial state. **Luau is never pushed or reloaded automatically**; `--watch` is an explicit opt-in continuous push loop.
+`push` collects the full recursive scripts tree around `luau_entry` (or the explicit file's directory when no manifest exists) and sends it through the target's `script.reload` RPC using the live remote session. The target atomically rebuilds all modules in the `"app"` namespace; normally reload preserves entry state via `migrate`/`schema`/`init()` defaults, while `--fresh` discards entry state. `--module` overrides the entry module path. **Luau is never pushed or reloaded automatically**; `--watch` is an explicit opt-in continuous push loop over the whole scripts tree.
 
 `reload` is the project-aware reload command used by the CLI and VS Code: it resolves the project's `lang` from `chiib.json` (or the `.luau` argument) and either swaps the live `chiib-hot` DLL for **odin** projects or performs a Luau `script.reload` push for **luau** projects. For Luau projects with no file argument it targets `luau_entry`; `--fresh` discards script state.
 

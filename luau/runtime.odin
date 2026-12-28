@@ -40,6 +40,10 @@ Error_Action :: enum u8 {
 // Module_Id uniquely identifies a loaded Luau module in a `Runtime`.
 Module_Id :: distinct u32
 
+// Module_Kind distinguishes the app-contract entry module (frame/state) from
+// helper/library modules that return arbitrary exports.
+Module_Kind :: enum u8 { App, Library }
+
 // Custom_Proc allows Odin hosts to expose custom procs or widgets to Luau
 // modules via `register_proc`. `ctx` is non-nil when called during `render`.
 Custom_Proc :: proc(ctx: ^ui.Context, args: []plug.Value, user: rawptr, allocator: mem.Allocator) -> (plug.Value, string)
@@ -63,8 +67,11 @@ Timer_Entry :: struct {
 @(private)
 Module_Slot :: struct {
 	id:             Module_Id,
-	name:           string,
+	namespace:      Namespace_Id,
+	name:           string, // canonical module path within the namespace
+	kind:           Module_Kind,
 	active:         bool,
+	loading:        bool,
 	generation:     u32,
 	policy:         plug.Policy,
 	env_ref:        c.int,
@@ -72,6 +79,7 @@ Module_Slot :: struct {
 	state_ref:      c.int,
 	schema_ref:     c.int,
 	migrate_ref:    c.int,
+	exports_ref:    c.int,
 	last_error_buf: string,
 	last_error:     Error,
 }
@@ -105,8 +113,13 @@ Runtime :: struct {
 	resolve_image:           Image_Resolve_Proc,
 	image_user:              rawptr,
 
-	modules:      [dynamic]Module_Slot,
+	modules:      [dynamic]^Module_Slot,
+	namespaces:   [dynamic]^Namespace_Slot,
 	next_mod_id:  u32,
+	next_namespace_id: Namespace_Id,
+	load_ctx:     ^Load_Context,
+	script_loader:     Script_Loader_Proc,
+	script_loader_user: rawptr,
 	custom_procs: map[string]Custom_Proc_Entry,
 	timers:       [dynamic]Timer_Entry,
 
@@ -326,7 +339,8 @@ init :: proc(rt: ^Runtime, cfg: Config = {}, allocator := context.allocator) -> 
 	rt.resolve_image = cfg.resolve_image
 	rt.image_user = cfg.image_user
 	rt.next_mod_id = 1
-	rt.modules = make([dynamic]Module_Slot, 0, 8, allocator)
+	rt.modules = make([dynamic]^Module_Slot, 0, 8, allocator)
+	rt.namespaces = make([dynamic]^Namespace_Slot, 0, 4, allocator)
 	rt.custom_procs = make(map[string]Custom_Proc_Entry, 8, allocator)
 	rt.timers = make([dynamic]Timer_Entry, 0, 8, allocator)
 	rt.http_done = make([dynamic]Http_Completion, 0, 8, allocator)
@@ -356,13 +370,14 @@ init :: proc(rt: ^Runtime, cfg: Config = {}, allocator := context.allocator) -> 
 // destroy frees the Luau VM, all loaded modules, timers, and transient widget states.
 destroy :: proc(rt: ^Runtime) {
 	if rt == nil { return }
-	for &m in rt.modules {
-		release_module_refs(rt, &m)
-		delete(m.name, rt.allocator)
-		delete(m.last_error_buf, rt.allocator)
-		plug.policy_destroy(&m.policy, rt.allocator)
+	for m in rt.modules {
+		destroy_module_slot(rt, m)
 	}
 	delete(rt.modules)
+	for ns in rt.namespaces {
+		destroy_namespace_slot(rt, ns)
+	}
+	delete(rt.namespaces)
 	for t in rt.timers {
 		if rt.L != nil && t.fn_ref != LUA_NOREF { unref(rt.L, t.fn_ref) }
 	}
@@ -433,7 +448,7 @@ install_schema_library :: proc(rt: ^Runtime) {
 	lua_pop(L, 2)
 }
 
-@(private = "file")
+@(private = "package")
 release_module_refs :: proc(rt: ^Runtime, m: ^Module_Slot) {
 	if rt.L == nil { return }
 	if m.env_ref != LUA_NOREF && m.env_ref != 0 { unref(rt.L, m.env_ref); m.env_ref = LUA_NOREF }
@@ -441,12 +456,13 @@ release_module_refs :: proc(rt: ^Runtime, m: ^Module_Slot) {
 	if m.state_ref != LUA_NOREF && m.state_ref != 0 { unref(rt.L, m.state_ref); m.state_ref = LUA_NOREF }
 	if m.schema_ref != LUA_NOREF && m.schema_ref != 0 { unref(rt.L, m.schema_ref); m.schema_ref = LUA_NOREF }
 	if m.migrate_ref != LUA_NOREF && m.migrate_ref != 0 { unref(rt.L, m.migrate_ref); m.migrate_ref = LUA_NOREF }
+	if m.exports_ref != LUA_NOREF && m.exports_ref != 0 { unref(rt.L, m.exports_ref); m.exports_ref = LUA_NOREF }
 }
 
-@(private = "file")
+@(private = "package")
 find_module :: proc(rt: ^Runtime, id: Module_Id) -> ^Module_Slot {
-	for &m in rt.modules {
-		if m.id == id && m.active { return &m }
+	for m in rt.modules {
+		if m.id == id && m.active { return m }
 	}
 	return nil
 }
@@ -467,9 +483,15 @@ classify_lua_error :: proc(L: ^Lua_State, status: c.int) -> Error_Kind {
 }
 
 // Compile and evaluate a module chunk into a fresh sandboxed environment table.
-// On success pushes: env_table, module_table (2 values on stack).
-@(private = "file")
-eval_module_chunk :: proc(rt: ^Runtime, name, source: string, budget_us: u32) -> (ok: bool, err_kind: Error_Kind, err_msg: string) {
+// On success pushes: env_table, module_value (2 values on stack).
+@(private = "package")
+eval_module_chunk :: proc(
+	rt: ^Runtime,
+	ns: ^Namespace_Slot,
+	name, source: string,
+	budget_us: u32,
+	require_frame: bool,
+) -> (ok: bool, err_kind: Error_Kind, err_msg: string) {
 	L := rt.L
 	bc_len: c.size_t = 0
 	bc := compile(raw_data(source), c.size_t(len(source)), 2, &bc_len)
@@ -478,12 +500,7 @@ eval_module_chunk :: proc(rt: ^Runtime, name, source: string, budget_us: u32) ->
 	}
 	defer free_bytecode(bc)
 
-	// Fresh sandboxed per-module environment inheriting from global _G.
-	createtable(L, 0, 8) // env at -1
-	createtable(L, 0, 1) // mt
-	getglobal(L, "_G")
-	setfield(L, -2, "__index")
-	setmetatable(L, -2)
+	push_module_env(rt, ns, name)
 
 	chunk_cstr := fmt.ctprintf("=%s", name)
 	reset_flags(L)
@@ -502,6 +519,9 @@ eval_module_chunk :: proc(rt: ^Runtime, name, source: string, budget_us: u32) ->
 		lua_pop(L, 2) // error + env
 		return false, kind, msg
 	}
+	if !require_frame {
+		return true, .None, "" // env, module_value
+	}
 	if type(L, -1) != LUA_TTABLE {
 		lua_pop(L, 2)
 		return false, .Invalid_Module, "luau module must return a table with at least a `frame` function"
@@ -515,32 +535,52 @@ eval_module_chunk :: proc(rt: ^Runtime, name, source: string, budget_us: u32) ->
 	return true, .None, ""
 }
 
-// load_module compiles and initializes a Luau module with the given `policy`.
-// The script must return a table `{ frame = function(state) ... end }` and may
-// optionally provide `init = function() -> state`, `schema = chiib.schema...`,
-// and `migrate = function(old_state, defaults) -> state`.
-load_module :: proc(rt: ^Runtime, name, source: string, policy: plug.Policy = {}) -> (Module_Id, Error) {
+// create_app_module evaluates an app-contract module in `ns`, initializes its
+// state, and appends it as an active module. Used by mount_namespace and the
+// low-level load_module wrapper.
+@(private = "package")
+create_app_module :: proc(
+	rt: ^Runtime,
+	ns: ^Namespace_Slot,
+	path, source: string,
+	policy: plug.Policy,
+) -> (slot: ^Module_Slot, err: Error, ok: bool) {
+	if rt == nil || ns == nil { return nil, Error{kind = .Invalid_Module, message = "nil runtime or namespace"}, false }
 	L := rt.L
 	budget := policy.frame_cpu_budget_us > 0 ? policy.frame_cpu_budget_us : rt.default_frame_budget_us
-	ok, ekind, emsg := eval_module_chunk(rt, name, source, budget)
-	if !ok {
-		return 0, Error{kind = ekind, message = strings.clone(emsg, context.temp_allocator)}
-	}
-	// Stack: env (-2), mod_table (-1)
-	slot := Module_Slot{
+	slot = new(Module_Slot, rt.allocator)
+	slot^ = Module_Slot{
 		id          = Module_Id(rt.next_mod_id),
-		name        = strings.clone(name, rt.allocator),
-		active      = true,
+		namespace   = ns.id,
+		name        = strings.clone(path, rt.allocator),
+		kind        = .App,
+		active      = false,
 		generation  = 1,
-		policy      = policy,
+		policy      = clone_policy(policy, rt.allocator),
 		env_ref     = LUA_NOREF,
 		frame_ref   = LUA_NOREF,
 		state_ref   = LUA_NOREF,
 		schema_ref  = LUA_NOREF,
 		migrate_ref = LUA_NOREF,
+		exports_ref = LUA_NOREF,
 	}
 	rt.next_mod_id += 1
 
+	prev_mod := rt.active_mod
+	prev_ctx := rt.active_ctx
+	rt.active_mod = slot
+	rt.active_ctx = nil
+	defer {
+		rt.active_mod = prev_mod
+		rt.active_ctx = prev_ctx
+	}
+
+	eok, ekind, emsg := eval_module_chunk(rt, ns, slot.name, source, budget, true)
+	if !eok {
+		destroy_module_slot(rt, slot)
+		return nil, Error{kind = ekind, message = strings.clone(emsg, context.temp_allocator)}, false
+	}
+	// Stack: env (-2), mod_table (-1)
 	slot.env_ref = ref(L, -2)
 	getfield(L, -1, "frame")
 	slot.frame_ref = ref(L, -1)
@@ -564,9 +604,8 @@ load_module :: proc(rt: ^Runtime, name, source: string, policy: plug.Policy = {}
 			kind := classify_lua_error(L, st)
 			msg := strings.clone(lua_to_str(L, -1), context.temp_allocator)
 			lua_pop(L, 3) // err + mod_table + env
-			release_module_refs(rt, &slot)
-			delete(slot.name, rt.allocator)
-			return 0, Error{kind = kind, message = msg}
+			destroy_module_slot(rt, slot)
+			return nil, Error{kind = kind, message = msg}, false
 		}
 		slot.state_ref = ref(L, -1)
 		lua_pop(L, 1)
@@ -585,9 +624,8 @@ load_module :: proc(rt: ^Runtime, name, source: string, policy: plug.Policy = {}
 				msg := strings.clone(lua_to_str(L, -1), context.temp_allocator)
 				lua_pop(L, 3) // err + schema + chiib
 				lua_pop(L, 2) // mod_table + env
-				release_module_refs(rt, &slot)
-				delete(slot.name, rt.allocator)
-				return 0, Error{kind = kind, message = msg}
+				destroy_module_slot(rt, slot)
+				return nil, Error{kind = kind, message = msg}, false
 			}
 			slot.state_ref = ref(L, -1)
 			lua_pop(L, 3) // result + schema + chiib
@@ -600,25 +638,54 @@ load_module :: proc(rt: ^Runtime, name, source: string, policy: plug.Policy = {}
 	}
 
 	lua_pop(L, 2) // mod_table + env
+	slot.active = true
 	append(&rt.modules, slot)
-	return slot.id, {}
+	return slot, {}, true
 }
 
-// reload_module compiles `source` and atomically swaps it into module `id`.
-// Migrating state prefers a module-provided `migrate(old, defaults)` function,
-// then a `schema` (chiib.schema), then recursive default-filling from `init()`
-// (preserving existing values/arrays and filling missing fields), and finally
-// preserves the old state untouched. When `reset_state` is true the old state
-// is discarded and the new module starts from `init()`, schema defaults, or an
-// empty table. Compilation, init, schema, or migration failures leave the
-// previous live module and state untouched.
-reload_module :: proc(rt: ^Runtime, id: Module_Id, source: string, reset_state := false) -> Error {
-	m := find_module(rt, id)
-	if m == nil { return Error{kind = .Invalid_Module, message = "unknown module id"} }
+// load_module compiles and initializes a Luau module with the given `policy`.
+// The script must return a table `{ frame = function(state) ... end }` and may
+// optionally provide `init = function() -> state`, `schema = chiib.schema...`,
+// and `migrate = function(old_state, defaults) -> state`.
+load_module :: proc(rt: ^Runtime, name, source: string, policy: plug.Policy = {}) -> (Module_Id, Error) {
+	if rt == nil { return 0, Error{kind = .Invalid_Module, message = "nil runtime"} }
+	norm, nok := normalize_script_name(name)
+	if !nok { return 0, Error{kind = .Invalid_Module, message = "invalid module path"} }
+	sb := app_sandbox()
+	sb.policy = policy
+	rt.next_namespace_id += 1
+	ns_name := fmt.tprintf("module:%d", u32(rt.next_namespace_id))
+	ns_id, merr := mount_namespace(rt, Namespace_Config{
+		name    = ns_name,
+		entry   = norm,
+		scripts = []Script_File{{name = norm, source = source}},
+		sandbox = sb,
+	})
+	if merr.kind != .None { return 0, merr }
+	ns := find_namespace(rt, ns_id)
+	if ns == nil || ns.entry_id == 0 { return 0, Error{kind = .Invalid_Module, message = "module load failed"} }
+	return ns.entry_id, {}
+}
+
+// reload_app_module compiles `source` and atomically swaps it into app module
+// `m`, migrating state. Used by legacy reload_module and namespace reload.
+@(private = "package")
+reload_app_module :: proc(rt: ^Runtime, m: ^Module_Slot, source: string, reset_state: bool) -> Error {
+	if rt == nil || m == nil { return Error{kind = .Invalid_Module, message = "unknown module id"} }
 	L := rt.L
+	ns := find_namespace(rt, m.namespace)
 	budget := m.policy.frame_cpu_budget_us > 0 ? m.policy.frame_cpu_budget_us : rt.default_frame_budget_us
 
-	ok, ekind, emsg := eval_module_chunk(rt, m.name, source, budget)
+	prev_mod := rt.active_mod
+	prev_ctx := rt.active_ctx
+	rt.active_mod = m
+	rt.active_ctx = nil
+	defer {
+		rt.active_mod = prev_mod
+		rt.active_ctx = prev_ctx
+	}
+
+	ok, ekind, emsg := eval_module_chunk(rt, ns, m.name, source, budget, true)
 	if !ok {
 		return set_module_error(rt, m, ekind, emsg)
 	}
@@ -803,7 +870,7 @@ reload_module :: proc(rt: ^Runtime, id: Module_Id, source: string, reset_state :
 
 	// Cancel pending timers belonging to the old generation.
 	for i := len(rt.timers) - 1; i >= 0; i -= 1 {
-		if rt.timers[i].module_id == id {
+		if rt.timers[i].module_id == m.id {
 			unref(L, rt.timers[i].fn_ref)
 			ordered_remove(&rt.timers, i)
 		}
@@ -818,6 +885,25 @@ reload_module :: proc(rt: ^Runtime, id: Module_Id, source: string, reset_state :
 	m.migrate_ref = new_migrate_ref
 	m.generation += 1
 	m.last_error = {}
+	return {}
+}
+
+// reload_module reloads a single app module by id (legacy single-module API).
+reload_module :: proc(rt: ^Runtime, id: Module_Id, source: string, reset_state := false) -> Error {
+	m := find_module(rt, id)
+	if m == nil { return Error{kind = .Invalid_Module, message = "unknown module id"} }
+	rerr := reload_app_module(rt, m, source, reset_state)
+	if rerr.kind != .None { return rerr }
+	if ns := find_namespace(rt, m.namespace); ns != nil {
+		// Keep the namespace's source map in sync for subsequent require/lookup.
+		if _, exists := ns.scripts[m.name]; exists {
+			old_src := ns.scripts[m.name]
+			ns.scripts[m.name] = strings.clone(source, rt.allocator)
+			delete(old_src, rt.allocator)
+		} else {
+			ns.scripts[strings.clone(m.name, rt.allocator)] = strings.clone(source, rt.allocator)
+		}
+	}
 	return {}
 }
 

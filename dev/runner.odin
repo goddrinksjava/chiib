@@ -428,6 +428,9 @@ start_desktop_app :: proc(
 	inherit_stdio := true,
 	allocator := context.allocator,
 ) -> (proc_out: Managed_Process, err_msg: string) {
+	if bok, berr := ensure_project_scripts_bundle(cfg.app_dir); !bok {
+		return {}, strings.clone(berr, allocator)
+	}
 	root, _ := find_chiib_root(cfg.app_dir, context.temp_allocator)
 	if len(root) > 0 {
 		if sok, serr := ensure_desktop_shims(root, detect_app_uses_luau(cfg.app_dir), allocator); !sok {
@@ -468,6 +471,9 @@ build_android_apk :: proc(
 	out_apk: string = "",
 	allocator := context.allocator,
 ) -> (apk_path: string, ok: bool, err_msg: string) {
+	if bok, berr := ensure_project_scripts_bundle(cfg.app_dir); !bok {
+		return "", false, strings.clone(berr, allocator)
+	}
 	root, rok := find_chiib_root(cfg.app_dir, context.temp_allocator)
 	if !rok {
 		return "", false, strings.clone("could not locate chiib root (vendor/chiib or CHIIB_ROOT)", allocator)

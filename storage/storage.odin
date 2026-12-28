@@ -30,16 +30,21 @@ Config :: struct {
 // Store owns one isolated namespace's KV table, file sandbox, and byte quota.
 // Safe for concurrent calls across threads.
 Store :: struct {
-	mu:          sync.Mutex,
-	allocator:   mem.Allocator,
-	ns_dir:      string,
-	files_dir:   string,
-	kv_path:     string,
-	quota_bytes: u64,
-	used_bytes:  u64,
-	kv_file_sz:  u64,
-	tmp_seq:     u64,
-	kv:          map[string]plug.Value,
+	mu:            sync.Mutex,
+	allocator:     mem.Allocator,
+	root_dir:      string,
+	namespace:     string,
+	ns_dir:        string,
+	files_dir:     string,
+	kv_path:       string,
+	quota_bytes:   u64,
+	used_bytes:    u64,
+	kv_file_sz:    u64,
+	tmp_seq:       u64,
+	kv:            map[string]plug.Value,
+	// Lazily-opened per-policy namespaces under the same root_dir.
+	scope_mu:      sync.Mutex,
+	scoped_stores: map[string]^Store,
 }
 
 // validate_namespace checks that `ns` is a safe single directory component.
@@ -120,7 +125,10 @@ store_open :: proc(s: ^Store, cfg: Config, allocator := context.allocator) -> Er
 		return .Invalid_Namespace
 	}
 	s.allocator = allocator
+	s.root_dir = strings.clone(cfg.root_dir, allocator)
+	s.namespace = strings.clone(cfg.namespace, allocator)
 	s.quota_bytes = cfg.quota_bytes
+	s.scoped_stores = make(map[string]^Store, 2, allocator)
 	s.ns_dir, _ = filepath.join({cfg.root_dir, cfg.namespace}, allocator)
 	s.files_dir, _ = filepath.join({s.ns_dir, "files"}, allocator)
 	s.kv_path, _ = filepath.join({s.ns_dir, "_kv.json"}, allocator)
@@ -147,16 +155,30 @@ store_open :: proc(s: ^Store, cfg: Config, allocator := context.allocator) -> Er
 	return .None
 }
 
-// store_close frees all in-memory KV entries and path strings.
+// store_close frees all in-memory KV entries, scoped stores, and path strings.
 store_close :: proc(s: ^Store) {
 	if s == nil { return }
-	sync.mutex_lock(&s.mu)
 	al := s.allocator.procedure != nil ? s.allocator : context.allocator
+	sync.mutex_lock(&s.scope_mu)
+	scoped := s.scoped_stores
+	s.scoped_stores = nil
+	sync.mutex_unlock(&s.scope_mu)
+	for k, sc in scoped {
+		if sc != nil {
+			store_close(sc)
+			free(sc, al)
+		}
+		delete(k, al)
+	}
+	delete(scoped)
+	sync.mutex_lock(&s.mu)
 	for k, v in s.kv {
 		delete(k, al)
 		plug.value_destroy(v, al)
 	}
 	delete(s.kv)
+	delete(s.root_dir, al)
+	delete(s.namespace, al)
 	delete(s.ns_dir, al)
 	delete(s.files_dir, al)
 	delete(s.kv_path, al)

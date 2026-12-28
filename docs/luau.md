@@ -120,11 +120,30 @@ Invalid schemas (for example a bare `{ count = s.number(0) }` passed as
 `M.schema`) fail load/reload with a `chiib.schema` error naming the bad path.
 
 
-## App integration
+## App integration and multi-file modules
 
 `chiib new --lang luau` generates a Luau app: `scripts/app.luau` owns the app
 state and UI, while `src/main.odin` is a thin host that installs logging, the
-Luau runtime, and the dev inspector/remote bridge:
+Luau runtime, and the dev inspector/remote bridge. Scripts may be nested and
+are loaded through `require`:
+
+```text
+scripts/
+  app.luau             -- entry module: init/frame/schema/migrate
+  views/counter.luau   -- library module: returns { draw = ... }
+```
+
+`scripts/app.luau` imports a helper with `require("./views/counter")`. Relative
+paths (`./`, `../`) resolve from the requiring module; paths without `./`
+resolve from the namespace root; `require("@namespace:path")` accesses another
+mounted namespace when the sandbox permits it. Helper modules return arbitrary
+tables/values and have no `frame` requirement.
+
+Odin's `#load_directory` is non-recursive, so `chiib` regenerates
+`src/scripts_bundle.odin` from the recursive `scripts/` tree before `run`,
+`build-apk`, and `debug` (and via `chiib sync-scripts`). The generated file
+embeds every `.luau` file with `#load` and defines `SCRIPTS : []luau.Script_File`;
+desktop and Android get the same in-memory script set.
 
 ```odin
 setup :: proc(a: ^app.Context) {
@@ -134,7 +153,8 @@ setup :: proc(a: ^app.Context) {
 		remote.install(a, {app_name = "my_app", port = 9229, dev_mode = true})
 	}
 	luau.install(a, {
-		script = {name = "app.luau", source = INITIAL_LUAU},
+		scripts = SCRIPTS,
+		entry = "app.luau",
 		on_log = on_luau_log,
 	})
 	when ui.CHIIB_INSPECT {
@@ -148,30 +168,79 @@ build :: proc(a: ^app.Context, ctx: ^ui.Context) {
 }
 ```
 
-`luau.install` registers the `Runtime` service (via `luau.runtime(a)`), loads an
-optional initial script, and registers teardown on app shutdown. Helpers:
-`luau.load_script`, `luau.primary_module`, `luau.render_primary`,
-`luau.reload_primary`. `luau.install_remote` wires the installed runtime to the
-installed `inspect/remote.Server` for `script.reload` and `debug.*`; call it
-inside `when ui.CHIIB_INSPECT`. Callback options receive `^app.Context`, so
-they use `app.state`/service accessors instead of raw `user` pointers.
+`luau.install` registers the `Runtime` service (via `luau.runtime(a)`), mounts
+the default `"app"` namespace from `scripts`/`entry`, and registers teardown on
+app shutdown. Helpers: `luau.primary_module`, `luau.render_primary`,
+`luau.install_remote`, `luau.reload_scripts`, `luau.reload_entry_source`.
+`luau.install_remote` wires the installed runtime to the installed
+`inspect/remote.Server` for `script.reload` and `debug.*`; call it inside
+`when ui.CHIIB_INSPECT`. Callback options receive `^app.Context`.
+
+### Runtime namespaces and sandboxing
+
+`chiib:luau` also exposes a generic namespace API for runtime-mounted modules
+(for example agent-written views):
+
+```odin
+ns, err := luau.mount_namespace(rt, {
+	name    = "mods/agent-1",
+	scripts = files, // []luau.Script_File
+	sandbox = luau.Sandbox{
+		mode = .Custom,
+		globals = {.Ui, .Widgets, .Require},
+		custom_procs = {"host.open_view"},
+		require = {same_namespace = true},
+		policy = {allowed_channels = {"host.open_view"}, frame_cpu_budget_us = 4_000},
+	},
+})
+val, cerr := luau.call_export(rt, ns, "views/main.luau", "title", nil)
+// View exports that declare UI take the active frame context:
+_, derr := luau.call_export_with_ctx(rt, ctx, ns, "views/main.luau", "draw", nil)
+err = luau.reload_namespace(rt, ns, new_files) // atomic whole-namespace reload
+```
+
+- `Sandbox.mode = .App` (zero value) is the trusted app profile: all ambient
+  globals/procs and same-namespace require. `.Custom` builds a filtered
+  environment (no raw `_G` escape), allowlists `chiib.call` procs, confines
+  `require` via `Require_Rules`, and applies `policy` to plugin/HTTP/task
+  capabilities.
+- The storage plugin channel enforces `Policy.storage_namespace` (creating an
+  isolated scoped store under the app storage root) and `storage_quota_bytes`;
+  invalid namespace names are denied. `Policy.max_memory_bytes` is currently
+  VM-wide only (`luau.install(..., {max_memory_bytes = ...})`); use a separate
+  `Runtime` per untrusted namespace if hard per-module memory isolation is
+  required.
+- `mount_namespace` / `reload_namespace` / `unmount_namespace` own the whole
+  script set; reload compiles and loads every module in a new generation and
+  swaps atomically, preserving app-entry state via `schema`/`migrate` unless
+  `reset_state` is true. Failure leaves the previous generation live.
+- UI-capable namespaces need `.Ui`/`.Widgets`/`.Mobile` globals; a `.Custom`
+  namespace without them cannot declare UI even when given a frame context.
+  `call_export_with_ctx` invokes a view export inside the current host frame
+  (unwinding leaked UI/widget scopes on error), and `render_namespace` renders a
+  mounted namespace entry module through its `frame(state)` contract. Plain
+  `call_export` has no active UI context and is for non-UI/data exports.
+- `set_script_loader(rt, loader)` lets the host lazily mount a namespace when a
+  script requires an unmounted `"@namespace:path"`; the host callback decides
+  source, policy, and sandbox. Hosts can also expose explicit mount/reload
+  operations through `chiib:plugin` methods or custom procs; there is no
+  unrestricted ambient mount global for sandboxed modules.
 
 Odin apps can also embed Luau as an isolated scripted subtree (see
-`examples/luau_demo`): install `chiib:luau` on the app context, render the
-module inside a host layout, and expose explicit operations through
-`chiib:plugin` methods or `luau.register_proc`. The script keeps its own
-`init/frame(state)` table and `schema`/`migrate` rules; Odin state roots are for
-Odin-owned state and the inspector. If you need a dynamic scripted app, use a
-Luau project rather than sharing one mutable state across both languages.
+`examples/luau_demo`): install `chiib:luau` on the app context with its
+`scripts`/`entry` and render the module inside a host layout. Odin state roots
+are for Odin-owned state and the inspector; Luau state stays script-owned and
+cross-language operations use explicit plugin channels/custom procs.
 
 ## Updating scripts
 
-Luau scripts are not pushed automatically when saved. Update a live session
-explicitly with `chiib reload [<file.luau>]` (project-aware; pushes the active
-script or `luau_entry`) or `chiib push <file.luau>` (or the VS Code
-`chiib: Reload App` / `chiib: Push Luau File` commands). `chiib push --watch` is
-an explicit opt-in for continuous pushing; the VS Code extension also leaves
-`chiib.pushLuauOnSave` disabled by default.
+Luau scripts are not pushed automatically when saved. `chiib reload` / `chiib
+push` collect the full recursive scripts tree and send it to the target via
+`script.reload`; the target atomically reloads all modules while preserving
+entry state unless `--fresh` is passed. `chiib push --watch` is an explicit
+opt-in for continuous pushing; the VS Code extension also leaves
+`chiib.pushLuauOnSave` disabled by default. The VS Code Reload command routes
+to Luau push for Luau projects and Odin DLL hot reload for Odin projects.
 
 ## Logging and hot-reload failures
 
@@ -185,9 +254,10 @@ Luau output on Android.
 
 ## Ambient globals and tooling
 
-`ui`, `wdg`, `mobile`, `chiib`, `plugin`, `json`, `http`, and `task` are
-runtime-injected globals declared in `luau/chiib.d.luau`, copied into each
-project as `.chiib/chiib.d.luau` by `chiib new` / `chiib sync-types`.
+`ui`, `wdg`, `mobile`, `chiib`, `plugin`, `json`, `http`, `task`, and the
+per-module `require` loader are runtime-injected globals declared in
+`luau/chiib.d.luau`, copied into each project as `.chiib/chiib.d.luau` by
+`chiib new` / `chiib sync-types`.
 Point luau-lsp at that file (the scaffold writes `.vscode/settings.json` and
 `.zed/settings.json`) or use `chiib:luau/analysis`, which embeds the same
 definitions by default. Module environments inherit the shared globals, and

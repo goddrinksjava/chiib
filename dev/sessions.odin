@@ -207,12 +207,12 @@ remote_rpc_call :: proc(
 	return remote.client_call_raw(&c, req, allocator)
 }
 
-// push_luau_source sends `source` to `s` via the `script.reload` RPC method.
-// `reset_state` asks the target to discard old module state instead of migrating.
-push_luau_source :: proc(
+// push_luau_bundle sends a full namespace script set to `s` via
+// `script.reload`. The target atomically rebuilds all modules in the namespace.
+push_luau_bundle :: proc(
 	s: Session,
-	module_name: string,
-	source: string,
+	namespace, entry: string,
+	files: []remote.Script_File_Dto,
 	allocator := context.allocator,
 	reset_state := false,
 ) -> (ok: bool, err_msg: string) {
@@ -224,10 +224,11 @@ push_luau_source :: proc(
 	}
 	defer remote.client_close(&c)
 	resp, call_ok := remote.client_call(&c, {
-		method        = "script.reload",
-		script_name   = module_name,
-		script_source = source,
-		reset_state   = reset_state,
+		method           = "script.reload",
+		script_namespace = namespace,
+		script_entry     = entry,
+		scripts          = files,
+		reset_state      = reset_state,
 	}, context.temp_allocator)
 	if !call_ok {
 		return false, strings.clone("RPC call failed", allocator)
@@ -238,9 +239,20 @@ push_luau_source :: proc(
 	return true, ""
 }
 
-// push_luau_file reads `file_path` from disk and pushes its contents to `s`
-// via `script.reload`. If `module_name` is empty, uses the file basename.
-// `reset_state` asks the target to discard old module state instead of migrating.
+// push_luau_source is a single-file convenience wrapper over push_luau_bundle.
+push_luau_source :: proc(
+	s: Session,
+	module_name: string,
+	source: string,
+	allocator := context.allocator,
+	reset_state := false,
+) -> (ok: bool, err_msg: string) {
+	files := []remote.Script_File_Dto{{name = module_name, source = source}}
+	return push_luau_bundle(s, "app", module_name, files, allocator, reset_state)
+}
+
+// push_luau_file reads `file_path` from disk and pushes its contents as a
+// single-file app namespace bundle.
 push_luau_file :: proc(
 	s: Session,
 	file_path: string,

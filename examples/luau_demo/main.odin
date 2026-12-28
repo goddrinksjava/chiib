@@ -67,7 +67,7 @@ plugin_greet :: proc(args: plug.Value, user: rawptr, allocator: mem.Allocator) -
 
 try_reload_source :: proc(a: ^app.Context, src: string, reset_state := false) -> (bool, string) {
 	st := app.state(a, State)
-	rerr := luau.reload_primary(a, src, reset_state)
+	rerr := luau.reload_entry_source(a, src, reset_state)
 	delete(st.last_err_owned)
 	st.last_err_owned = ""
 	if rerr.kind != .None {
@@ -141,13 +141,28 @@ setup :: proc(a: ^app.Context) {
 	reg := plug.install(a)
 	plug.register_method(reg, "host", "greet", plugin_greet)
 
+	src, read_err := os.read_entire_file_from_path(APPLET_PATH, context.allocator)
+	if read_err != nil {
+		fmt.eprintf("luau_demo: failed to read %s (%v)\n", APPLET_PATH, read_err)
+	}
+	scripts: []luau.Script_File
+	if read_err == nil {
+		scripts = {luau.Script_File{name = "applet.luau", source = string(src)}}
+	}
 	rt := luau.install(a, {
 		plugins = reg,
+		scripts = scripts,
+		entry = "applet.luau",
+		sandbox = luau.Sandbox{policy = {
+			allowed_channels    = {"host.greet"},
+			frame_cpu_budget_us = 16_000,
+		}},
 		on_log = proc(a: ^app.Context, mod, msg: string) {
 			fmt.printf("[%s] %s\n", mod, msg)
 			logging.push(a, .Info, mod, msg)
 		},
 	})
+	delete(src, context.allocator)
 	if rt == nil {
 		fmt.eprintln("luau_demo: luau.init failed")
 		return
@@ -157,15 +172,11 @@ setup :: proc(a: ^app.Context) {
 		delete(app.state(a, State).last_err_owned)
 	})
 
-	src, read_err := os.read_entire_file_from_path(APPLET_PATH, context.temp_allocator)
-	if read_err != nil {
-		fmt.eprintf("luau_demo: failed to read %s (%v)\n", APPLET_PATH, read_err)
-	} else if _, lerr := luau.load_script(a, "applet.luau", string(src), {
-		allowed_channels    = {"host.greet"},
-		frame_cpu_budget_us = 16_000,
-	}); lerr.kind != .None {
-		logging.push(a, .Error, "luau", lerr.message)
-		fmt.eprintf("luau_demo: load_module failed (%v): %s\n", lerr.kind, lerr.message)
+	if read_err == nil {
+		if pm, pok := luau.primary_module(a); !pok {
+			_ = pm
+			logging.push(a, .Error, "luau", "applet.luau failed to mount")
+		}
 	}
 
 	when ui.CHIIB_INSPECT {

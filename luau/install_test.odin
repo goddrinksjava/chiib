@@ -23,7 +23,8 @@ return {
 }
 `
 	rt := install(&a, {
-		script = {name = "test.luau", source = src},
+		scripts = {{name = "test.luau", source = src}},
+		entry = "test.luau",
 		on_log = proc(a: ^app.Context, mod, msg: string) {
 			app.state(a, State).logs += 1
 		},
@@ -58,7 +59,7 @@ return {
 	end,
 }
 `
-	rerr := reload_primary(&a, new_src)
+	rerr := reload_entry_source(&a, new_src)
 	testing.expect_value(t, rerr.kind, Error_Kind.None)
 	testing.expect_value(t, render_frame(&a, &ctx, 16).kind, Error_Kind.None)
 	testing.expect_value(t, st.logs, 2)

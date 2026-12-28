@@ -236,6 +236,13 @@ scaffold_project :: proc(
 		if !write_text_file(fmt.tprintf("%s/app.luau", scripts_dir), luau_src) {
 			return false, strings.clone("failed to write scripts/app.luau", allocator)
 		}
+		views_dir := fmt.tprintf("%s/views", scripts_dir)
+		if !ensure_dir(views_dir) {
+			return false, strings.clone("failed to create scripts/views/", allocator)
+		}
+		if !write_text_file(fmt.tprintf("%s/counter.luau", views_dir), build_luau_counter_module(context.temp_allocator)) {
+			return false, strings.clone("failed to write scripts/views/counter.luau", allocator)
+		}
 
 		_ = write_luau_defs(opts.dir)
 		defs_rel := ".chiib/chiib.d.luau"
@@ -275,7 +282,38 @@ scaffold_project :: proc(
 	if !write_text_file(fmt.tprintf("%s/main.odin", src_dir), odin_src) {
 		return false, strings.clone("failed to write src/main.odin", allocator)
 	}
+	if uses_luau {
+		if bok, berr := write_scripts_bundle(opts.dir, context.temp_allocator); !bok {
+			return false, strings.clone(berr, allocator)
+		}
+	}
 	return true, ""
+}
+
+@(private = "file")
+build_luau_counter_module :: proc(al := context.allocator) -> string {
+	return fmt.aprintf(
+`--!strict
+-- Reusable Luau view module required by app.luau.
+type CounterState = {{
+	count: number,
+}}
+
+local function draw(state: CounterState, title: string)
+	ui.column({{ pad = 20, gap = 12 }}, function()
+		wdg.text(title, "title")
+		wdg.text("Count: " .. tostring(state.count))
+		if wdg.button("inc", "Increment", "primary") then
+			state.count += 1
+			chiib.log("count=" .. tostring(state.count))
+		end
+	end)
+end
+
+return {{
+	draw = draw,
+}}
+`, allocator = al)
 }
 
 @(private = "file")
@@ -284,7 +322,9 @@ build_luau_starter :: proc(app_name: string, plat: Scaffold_Platform, al := cont
 	case .Mobile:
 		return fmt.aprintf(
 `--!strict
--- Live-reloadable mobile Luau app. Push edits explicitly with: chiib push
+-- Live-reloadable mobile Luau app. Push edits explicitly with: chiib reload
+
+local counter = require("./views/counter")
 
 type State = {{
 	count: number,
@@ -296,13 +336,7 @@ end
 
 local function frame(state: State)
 	mobile.top_bar("top", "%s")
-	ui.column({{ pad = 16, gap = 12 }}, function()
-		wdg.text("Taps: " .. tostring(state.count), "title")
-		if wdg.button("inc", "Tap me", "primary") then
-			state.count += 1
-			chiib.log("count=" .. tostring(state.count))
-		end
-	end)
+	counter.draw(state, "Tap me")
 end
 
 return {{
@@ -314,7 +348,9 @@ return {{
 	case .Both:
 		return fmt.aprintf(
 `--!strict
--- Adaptive Desktop + Mobile Luau app. Push edits explicitly with: chiib push
+-- Adaptive Desktop + Mobile Luau app. Push edits explicitly with: chiib reload
+
+local counter = require("./views/counter")
 
 type State = {{
 	count: number,
@@ -328,14 +364,7 @@ local function frame(state: State)
 	if chiib.platform == "android" then
 		mobile.top_bar("top", "%s")
 	end
-	ui.column({{ pad = 20, gap = 12 }}, function()
-		wdg.text("%s (" .. chiib.platform .. ")", "title")
-		wdg.text("Count: " .. tostring(state.count))
-		if wdg.button("inc", "Increment", "primary") then
-			state.count += 1
-			chiib.log("count=" .. tostring(state.count))
-		end
-	end)
+	counter.draw(state, "%s (" .. chiib.platform .. ")")
 end
 
 return {{
@@ -347,7 +376,9 @@ return {{
 	case .Desktop:
 		return fmt.aprintf(
 `--!strict
--- Live-reloadable Desktop Luau app. Push edits explicitly with: chiib push
+-- Live-reloadable Desktop Luau app. Push edits explicitly with: chiib reload
+
+local counter = require("./views/counter")
 
 type State = {{
 	count: number,
@@ -358,14 +389,7 @@ local function init(): State
 end
 
 local function frame(state: State)
-	ui.column({{ pad = 20, gap = 12 }}, function()
-		wdg.text("%s (Luau)", "title")
-		wdg.text("Count: " .. tostring(state.count))
-		if wdg.button("inc", "Increment", "primary") then
-			state.count += 1
-			chiib.log("count=" .. tostring(state.count))
-		end
-	end)
+	counter.draw(state, "%s (Luau)")
 end
 
 return {{
@@ -575,8 +599,6 @@ import sh "chiib:shell"
 import ui "chiib:ui"
 import wdg "chiib:widgets"
 
-INITIAL_LUAU :: string(#load("../scripts/app.luau"))
-
 g_app: app.Context
 last_render_error: string
 
@@ -592,10 +614,8 @@ setup :: proc(a: ^app.Context) {{
 		remote.install(a, {{app_name = "%s", port = 9229, dev_mode = true}})
 	}}
 	luau.install(a, {{
-		script = {{
-			name = "app.luau",
-			source = INITIAL_LUAU,
-		}},
+		scripts = SCRIPTS,
+		entry = "app.luau",
 		on_log = on_luau_log,
 	}})
 	when ui.CHIIB_INSPECT {{

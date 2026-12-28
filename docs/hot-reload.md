@@ -3,7 +3,7 @@
 chiib has two app models with distinct reload paths:
 
 - **Odin projects (`lang: "odin"`)** reload the native app through `chiib-hot` DLL swap (`chiib reload`, `chiib run` with hot enabled, or low-level `chiib-rpc hot reload`).
-- **Luau projects (`lang: "luau"`)** keep app state/UI in `scripts/app.luau` behind a thin Odin host; `chiib reload` / `chiib push` sends `script.reload` to the live remote inspector. `chiib run` never launches a Luau project under `chiib-hot`. `chiib.json` records `lang`, and `chiib` / the VS Code extension use it to route the Reload command automatically (legacy manifests fall back to `luau_entry`/source detection).
+- **Luau projects (`lang: "luau"`)** keep app state/UI in `scripts/app.luau` (with nested modules loaded via `require`) behind a thin Odin host; `chiib reload` / `chiib push` sends the full recursive `scripts/` tree through `script.reload`, and the target atomically reloads every module in the `"app"` namespace while preserving entry state. `chiib run` never launches a Luau project under `chiib-hot`. `chiib.json` records `lang`, and `chiib` / the VS Code extension use it to route the Reload command automatically (legacy manifests fall back to `luau_entry`/source detection). Runtime-mounted namespaces use the same namespace reload API with independent sandboxes.
 
 `chiib-hot` (shell + backend + `hot` package in the host; driven by
 `chiib run --hot` and `chiib-rpc hot ...`) loads the app as a dll exporting `chiib_hot_init/frame/shutdown`. Normal builds

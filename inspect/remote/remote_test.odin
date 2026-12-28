@@ -172,15 +172,14 @@ test_remote_inspector_tcp_roundtrip :: proc(t: ^testing.T) {
 		reset_state: bool,
 	}
 	cap: Reload_Capture
-	server_set_script_reloader(&srv, proc(name, src: string, reset_state: bool, user: rawptr, al: mem.Allocator) -> (bool, string) {
+	server_set_script_reloader(&srv, proc(namespace, entry: string, scripts: []Script_File_Dto, reset_state: bool, user: rawptr, al: mem.Allocator) -> (bool, string) {
 		c := cast(^Reload_Capture)user
 		c.called = true
-		c.name = name
-		c.source = src
+		if len(scripts) > 0 { c.name = scripts[0].name; c.source = scripts[0].source }
 		c.reset_state = reset_state
 		return true, ""
 	}, &cap)
-	r_rel, ok6 := client_call(&c, {method = "script.reload", script_name = "applet.luau", script_source = "return 1", reset_state = true})
+	r_rel, ok6 := client_call(&c, {method = "script.reload", script_namespace = "app", script_entry = "applet.luau", scripts = []Script_File_Dto{{name = "applet.luau", source = "return 1"}}, reset_state = true})
 	defer response_destroy(&r_rel)
 	testing.expect(t, ok6 && r_rel.ok && cap.called && cap.reset_state)
 }

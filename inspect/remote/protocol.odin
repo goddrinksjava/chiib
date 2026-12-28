@@ -17,6 +17,12 @@ Wire_Header :: struct #packed {
 	reserved: u32,
 }
 
+// Script_File_Dto is one Luau source file carried by script.reload.
+Script_File_Dto :: struct {
+	name:   string `json:"name"`,
+	source: string `json:"source"`,
+}
+
 // Rpc_Request is the wire envelope sent by a remote inspector client.
 Rpc_Request :: struct {
 	id:       u64    `json:"id"`,
@@ -34,9 +40,11 @@ Rpc_Request :: struct {
 	ev_text:       string `json:"ev_text,omitempty"`,
 	ev_key:        int    `json:"ev_key,omitempty"`,
 	ev_btn:        int    `json:"ev_btn,omitempty"`,
-	script_name:   string `json:"script_name,omitempty"`,
-	script_source: string `json:"script_source,omitempty"`,
-	reset_state:   bool   `json:"reset_state,omitempty"`,
+	script_name:      string            `json:"script_name,omitempty"`,
+	script_namespace: string            `json:"script_namespace,omitempty"`,
+	script_entry:     string            `json:"script_entry,omitempty"`,
+	scripts:          []Script_File_Dto `json:"scripts,omitempty"`,
+	reset_state:      bool              `json:"reset_state,omitempty"`,
 	bp_lines:      []i32  `json:"bp_lines,omitempty"`,
 	frame_id:      i32    `json:"frame_id,omitempty"`,
 	// Inspector controls / capture.

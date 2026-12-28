@@ -100,11 +100,11 @@ test_discover_and_push_luau_end_to_end :: proc(t: ^testing.T) {
 		src:  string,
 	}
 	got: Got
-	remote.server_set_script_reloader(&srv, proc(name, src: string, reset_state: bool, user: rawptr, al: mem.Allocator) -> (bool, string) {
+	remote.server_set_script_reloader(&srv, proc(namespace, entry: string, scripts: []remote.Script_File_Dto, reset_state: bool, user: rawptr, al: mem.Allocator) -> (bool, string) {
+		_ = namespace; _ = entry
 		g := cast(^Got)user
 		g.ok = true
-		g.name = name
-		g.src = src
+		if len(scripts) > 0 { g.name = scripts[0].name; g.src = scripts[0].source }
 		return true, ""
 	}, &got)
 
@@ -217,6 +217,7 @@ test_manifest_and_android_xml_and_scaffold :: proc(t: ^testing.T) {
 	testing.expect(t, strings.contains(main_src, "on_log"))
 	testing.expect(t, strings.contains(main_src, "log.errorf"))
 	testing.expect(t, strings.contains(main_src, "luau.install"))
+	testing.expect(t, strings.contains(main_src, "scripts = SCRIPTS"))
 	testing.expect(t, strings.contains(main_src, "remote.install"))
 	testing.expect(t, strings.contains(main_src, "app.build_trampoline"))
 	testing.expect(t, strings.contains(main_src, "when ui.CHIIB_INSPECT"))
@@ -270,10 +271,10 @@ test_shim_archive_url_uses_release_tag :: proc(t: ^testing.T) {
 	if v, ok := os.lookup_env("CHIIB_SHIMS_URL", context.temp_allocator); ok && len(v) > 0 {
 		return // explicit environment override takes precedence
 	}
-	url := shim_archive_url("0.5.0", context.temp_allocator)
-	testing.expect(t, strings.contains(url, "/releases/download/v0.5.0/chiib-shims-linux-x86_64.tar.gz"))
-	url_v := shim_archive_url("v0.5.0", context.temp_allocator)
-	testing.expect(t, strings.contains(url_v, "/releases/download/v0.5.0/"))
+	url := shim_archive_url("0.6.0", context.temp_allocator)
+	testing.expect(t, strings.contains(url, "/releases/download/v0.6.0/chiib-shims-linux-x86_64.tar.gz"))
+	url_v := shim_archive_url("v0.6.0", context.temp_allocator)
+	testing.expect(t, strings.contains(url_v, "/releases/download/v0.6.0/"))
 }
 
 @(test)

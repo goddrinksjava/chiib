@@ -127,6 +127,11 @@ policy_allows_host :: proc(p: ^Policy, host: string) -> bool {
 // with `allocator` (owned by caller).
 Method_Proc :: proc(args: Value, user: rawptr, allocator: mem.Allocator) -> (Value, Error)
 
+// Policy_Method_Proc is a Method_Proc variant that receives the caller's
+// Policy (nil for trusted direct host calls), allowing scoped capabilities such
+// as storage namespaces to enforce per-module policy.
+Policy_Method_Proc :: proc(policy: ^Policy, args: Value, user: rawptr, allocator: mem.Allocator) -> (Value, Error)
+
 // Event_Proc receives events emitted on a subscribed channel. `payload` is
 // borrowed for the duration of the callback.
 Event_Proc :: proc(channel, event: string, payload: Value, user: rawptr)
@@ -136,8 +141,9 @@ Subscription_Id :: distinct u64
 
 @(private = "file")
 Method_Entry :: struct {
-	handler: Method_Proc,
-	user:    rawptr,
+	handler:        Method_Proc,
+	policy_handler: Policy_Method_Proc,
+	user:           rawptr,
 }
 
 @(private = "file")
@@ -207,6 +213,18 @@ register_method :: proc(r: ^Registry, channel, method: string, handler: Method_P
 	ch.methods[mkey] = Method_Entry{handler = handler, user = user}
 }
 
+// register_method_policy binds a policy-aware handler to `channel.method`.
+// It replaces any previous handler with the same name.
+register_method_policy :: proc(r: ^Registry, channel, method: string, handler: Policy_Method_Proc, user: rawptr = nil) {
+	ch := ensure_channel(r, channel)
+	if _, exists := ch.methods[method]; exists {
+		ch.methods[method] = Method_Entry{policy_handler = handler, user = user}
+		return
+	}
+	mkey := strings.clone(method, r.allocator)
+	ch.methods[mkey] = Method_Entry{policy_handler = handler, user = user}
+}
+
 // platform_name returns the canonical runtime platform identifier
 // (`"android"`, `"linux"`, `"macos"`, `"windows"`, or `"unknown"`).
 platform_name :: proc "contextless" () -> string {
@@ -259,8 +277,11 @@ call :: proc(
 		return nil, Error{kind = .Unknown_Channel, message = "unknown plugin channel"}
 	}
 	entry, m_ok := ch.methods[method]
-	if !m_ok || entry.handler == nil {
+	if !m_ok || (entry.handler == nil && entry.policy_handler == nil) {
 		return nil, Error{kind = .Unknown_Method, message = "unknown plugin method"}
+	}
+	if entry.policy_handler != nil {
+		return entry.policy_handler(policy, args, entry.user, allocator)
 	}
 	return entry.handler(args, entry.user, allocator)
 }

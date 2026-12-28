@@ -20,17 +20,38 @@ Remote_Install :: struct {
 
 @(private = "file")
 remote_reload :: proc(
-	name, source: string,
+	namespace, entry: string,
+	scripts: []remote.Script_File_Dto,
 	reset_state: bool,
 	user: rawptr,
 	allocator: mem.Allocator,
 ) -> (bool, string) {
-	_ = name; _ = allocator
+	_ = entry; _ = allocator
 	st := cast(^Remote_Install)user
-	if st == nil || st.rt == nil || st.data == nil || !st.data.has_primary {
-		return false, "no primary Luau module loaded"
+	if st == nil || st.rt == nil || st.data == nil {
+		return false, "no Luau runtime attached"
 	}
-	err := reload_module(st.rt, st.data.primary_id, source, reset_state)
+	ns_name := len(namespace) > 0 ? namespace : "app"
+	ns := find_namespace_by_name(st.rt, ns_name)
+	files := make([]Script_File, len(scripts), context.temp_allocator)
+	for s, i in scripts {
+		files[i] = Script_File{name = s.name, source = s.source}
+	}
+	if ns == nil && ns_name == "app" && st.data != nil && st.data.app != nil {
+		err := reload_scripts(st.data.app, files, reset_state)
+		if err.kind != .None {
+			log.errorf("luau: remote reload failed: %s", err.message)
+			return false, err.message
+		}
+		return true, ""
+	}
+	if ns == nil {
+		return false, "namespace not mounted"
+	}
+	if len(entry) > 0 && len(ns.entry) > 0 && entry != ns.entry {
+		return false, "entry module does not match mounted namespace entry"
+	}
+	err := reload_namespace(st.rt, ns.id, files, reset_state)
 	if err.kind != .None {
 		log.errorf("luau: remote reload failed: %s", err.message)
 		return false, err.message

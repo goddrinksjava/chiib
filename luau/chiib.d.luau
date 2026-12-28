@@ -175,6 +175,10 @@ export type DeviceInfo = {
 --   camera:         pick_photo({ capture? }) -> path
 --   location:       get_current() -> { latitude, longitude, accuracy_m, altitude_m }
 --   lan:            tcp_probe({ host, port }) -> boolean
+-- Module loader for relative (`./`, `../`), root-relative, or `@namespace:path`
+-- modules inside the current sandbox/namespace.
+declare require: (path: string) -> any
+
 declare plugin: {
 	call: (channel: string, method: string, args: any?) -> (any, string?, PluginErrorKind?),
 	has: (channel: string, method: string?) -> boolean,
