@@ -215,6 +215,10 @@ ensure_desktop_shims :: proc(chiib_root: string, uses_luau: bool, allocator := c
 	if len(chiib_root) == 0 { return true, "" }
 	when ODIN_OS == .Linux && ODIN_ARCH == .amd64 {
 		vec_lib := fmt.tprintf("%s/images/vector_shim/lib/linux_amd64/libchiib_vector.a", chiib_root)
+		luau_lib := fmt.tprintf("%s/luau/shim/lib/linux_amd64/libchiib_luau.a", chiib_root)
+		if !os.exists(vec_lib) || (uses_luau && !os.exists(luau_lib)) {
+			_ = fetch_prebuilt_shims(chiib_root)
+		}
 		if !os.exists(vec_lib) {
 			fmt.println("chiib: building missing desktop vector shim (one-time)...")
 			st, out, err_b, perr := os.process_exec(os.Process_Desc{
@@ -222,20 +226,20 @@ ensure_desktop_shims :: proc(chiib_root: string, uses_luau: bool, allocator := c
 			}, context.temp_allocator)
 			if perr != nil || st.exit_code != 0 {
 				msg := len(err_b) > 0 ? string(err_b) : string(out)
-				return false, fmt.aprintf("vector shim build failed: %s", strings.trim_space(msg), allocator = allocator)
+				return false, fmt.aprintf(
+					"vector shim build failed: %s (install meson + ninja or allow prebuilt release download)",
+					strings.trim_space(msg), allocator = allocator,
+				)
 			}
 		}
-		if uses_luau {
-			luau_lib := fmt.tprintf("%s/luau/shim/lib/linux_amd64/libchiib_luau.a", chiib_root)
-			if !os.exists(luau_lib) {
-				fmt.println("chiib: building missing desktop Luau shim (one-time)...")
-				st, out, err_b, perr := os.process_exec(os.Process_Desc{
-					command = {"sh", fmt.tprintf("%s/scripts/build-luau-shim.sh", chiib_root)},
-				}, context.temp_allocator)
-				if perr != nil || st.exit_code != 0 {
-					msg := len(err_b) > 0 ? string(err_b) : string(out)
-					return false, fmt.aprintf("Luau shim build failed: %s", strings.trim_space(msg), allocator = allocator)
-				}
+		if uses_luau && !os.exists(luau_lib) {
+			fmt.println("chiib: building missing desktop Luau shim (one-time)...")
+			st, out, err_b, perr := os.process_exec(os.Process_Desc{
+				command = {"sh", fmt.tprintf("%s/scripts/build-luau-shim.sh", chiib_root)},
+			}, context.temp_allocator)
+			if perr != nil || st.exit_code != 0 {
+				msg := len(err_b) > 0 ? string(err_b) : string(out)
+				return false, fmt.aprintf("Luau shim build failed: %s", strings.trim_space(msg), allocator = allocator)
 			}
 		}
 	}
@@ -280,6 +284,20 @@ ensure_android_shims :: proc(chiib_root: string, abis: []string, uses_luau: bool
 		}
 		if uses_luau && !os.exists(fmt.tprintf("%s/luau/shim/lib/android_%s/libchiib_luau.a", chiib_root, norm)) {
 			need_luau = true
+		}
+	}
+	if need_ft || need_luau {
+		_ = fetch_prebuilt_shims(chiib_root)
+		need_ft = false
+		need_luau = false
+		for a in check_abis {
+			norm := a == "arm64-v8a" ? "arm64" : a
+			if !os.exists(fmt.tprintf("%s/.android-deps/%s/libfreetype.a", chiib_root, norm)) {
+				need_ft = true
+			}
+			if uses_luau && !os.exists(fmt.tprintf("%s/luau/shim/lib/android_%s/libchiib_luau.a", chiib_root, norm)) {
+				need_luau = true
+			}
 		}
 	}
 	env := android_script_env(context.temp_allocator)

@@ -24,7 +24,7 @@ let selectedTarget: ChiibTarget = {
 let runTerminal: vscode.Terminal | undefined;
 let targetStatus: vscode.StatusBarItem;
 let globalVersionsRoot = '';
-let extensionVersion = '0.1.0';
+let extensionVersion = '0.2.0';
 
 function readProjectVersion(): string | undefined {
   const manifestPath = path.join(workspaceRoot(), 'chiib.json');

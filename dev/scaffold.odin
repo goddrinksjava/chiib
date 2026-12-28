@@ -461,17 +461,28 @@ import wdg "chiib:widgets"
 import mob "chiib:widgets/mobile"
 
 State :: struct {{
-	logs:       inspect.Log_Ring,
-	remote_srv: remote.Server,
-	count:      int,
+	logs:         inspect.Log_Ring,
+	remote_srv:   remote.Server,
+	shell_handle: sh.Shell_Handle,
+	count:        int,
 }}
 
 g_state: State
 
+wake_remote :: proc(user: rawptr) {{
+	st := cast(^State)user
+	if st != nil {{ sh.handle_request_frame(st.shell_handle) }}
+}}
+
 app_init :: proc(raw: rawptr) {{
 	st := cast(^State)raw
 	inspect.log_ring_init(&st.logs)
-	_ = remote.server_start(&st.remote_srv, {{app_name = "%s", port = 9229, dev_mode = true}})
+	when ODIN_PLATFORM_SUBTARGET == .Android {{
+		if s := sh.shell_android_shell(); s != nil {{
+			st.shell_handle = sh.shell_handle(s)
+		}}
+	}}
+	_ = remote.server_start(&st.remote_srv, {{app_name = "%s", port = 9229, dev_mode = true, wake = wake_remote, wake_user = st}})
 }}
 
 app_deinit :: proc(raw: rawptr) {{
@@ -524,6 +535,7 @@ when ODIN_PLATFORM_SUBTARGET == .Android {{
 
 		s: sh.Shell
 		if sh.shell_init(&s, context.allocator, "") != .None {{ return }}
+		g_state.shell_handle = sh.shell_handle(&s)
 		defer sh.shell_deinit(&s)
 		if sh.open_window(&s, "%s", "%s", %d, %d) != .None {{ return }}
 		_ = sh.run(&s, build, &g_state)
@@ -567,12 +579,18 @@ State :: struct {{
 	rt:                luau.Runtime,
 	logs:              inspect.Log_Ring,
 	remote_srv:        remote.Server,
+	shell_handle:      sh.Shell_Handle,
 	dbg_bridge:        rawptr,
 	mod_id:            luau.Module_Id,
 	last_render_error: string,
 }}
 
 g_state: State
+
+wake_remote :: proc(user: rawptr) {{
+	st := cast(^State)user
+	if st != nil {{ sh.handle_request_frame(st.shell_handle) }}
+}}
 
 on_luau_log :: proc(mod, msg: string, user: rawptr) {{
 	st := cast(^State)user
@@ -606,6 +624,11 @@ app_init :: proc(raw: rawptr) {{
 	_ = stor.store_open(&st.store, {{root_dir = storage_root, namespace = "%s"}})
 	stor.register_plugin_methods(&st.reg, &st.store)
 	inspect.log_ring_init(&st.logs)
+	when ODIN_PLATFORM_SUBTARGET == .Android {{
+		if s := sh.shell_android_shell(); s != nil {{
+			st.shell_handle = sh.shell_handle(s)
+		}}
+	}}
 	if !luau.init(&st.rt, {{plugins = &st.reg, on_log = on_luau_log, log_user = st}}) {{
 		log.error("[luau] init failed")
 		return
@@ -621,7 +644,7 @@ app_init :: proc(raw: rawptr) {{
 	}}
 	st.mod_id = mod_id
 
-	if remote.server_start(&st.remote_srv, {{app_name = "%s", port = 9229, dev_mode = true}}) {{
+	if remote.server_start(&st.remote_srv, {{app_name = "%s", port = 9229, dev_mode = true, wake = wake_remote, wake_user = st}}) {{
 		remote.server_set_script_reloader(&st.remote_srv, on_script_reload, st)
 		luau.debug_attach_remote(&st.rt, &st.remote_srv, &st.dbg_bridge)
 	}}
@@ -684,6 +707,7 @@ when ODIN_PLATFORM_SUBTARGET == .Android {{
 
 		s: sh.Shell
 		if sh.shell_init(&s, context.allocator, "") != .None {{ return }}
+		g_state.shell_handle = sh.shell_handle(&s)
 		defer sh.shell_deinit(&s)
 		if sh.open_window(&s, "%s", "%s", %d, %d) != .None {{ return }}
 		_ = sh.run(&s, build, &g_state)

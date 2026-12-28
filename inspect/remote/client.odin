@@ -5,6 +5,7 @@ import "core:fmt"
 import "core:mem"
 import "core:net"
 import "core:strings"
+import "core:time"
 
 // Client connects to a live Remote Inspector `Server` over TCP (including
 // `adb forward tcp:<port> tcp:<port>` for Android targets).
@@ -16,18 +17,41 @@ Client :: struct {
 	next_id:   u64,
 }
 
-// client_connect opens a TCP connection to `host:port` using `token`.
-client_connect :: proc(c: ^Client, host: string, port: int, token: string, allocator := context.allocator) -> bool {
+// DEFAULT_CLIENT_TIMEOUT bounds blocking connect/send/receive operations so a
+// stalled or parked target cannot hang callers indefinitely.
+DEFAULT_CLIENT_TIMEOUT :: 2 * time.Second
+
+// client_connect_with_timeout opens a TCP connection to `host:port` using
+// `token` and sets socket send/receive timeouts to `timeout` (0 = default).
+client_connect_with_timeout :: proc(
+	c: ^Client,
+	host: string,
+	port: int,
+	token: string,
+	timeout: time.Duration,
+	allocator := context.allocator,
+) -> bool {
 	c^ = {}
 	c.allocator = allocator
 	c.next_id = 1
 	host_port := fmt.tprintf("%s:%d", host, port)
 	sock, err := net.dial_tcp_from_hostname_and_port_string(host_port)
 	if err != nil { return false }
+	t := timeout
+	if t <= 0 { t = DEFAULT_CLIENT_TIMEOUT }
+	_ = net.set_option(sock, .Receive_Timeout, t)
+	_ = net.set_option(sock, .Send_Timeout, t)
+	_ = net.set_option(sock, .TCP_Nodelay, true)
 	c.sock = sock
 	c.connected = true
 	c.token = strings.clone(token, allocator)
 	return true
+}
+
+// client_connect opens a TCP connection to `host:port` using `token` with the
+// default socket timeout.
+client_connect :: proc(c: ^Client, host: string, port: int, token: string, allocator := context.allocator) -> bool {
+	return client_connect_with_timeout(c, host, port, token, DEFAULT_CLIENT_TIMEOUT, allocator)
 }
 
 // client_close disconnects `c` and frees its token string.
@@ -52,12 +76,12 @@ client_call_raw :: proc(c: ^Client, req: Rpc_Request, allocator := context.alloc
 	jb, merr := json.marshal(r, allocator = context.temp_allocator)
 	if merr != nil { return nil, false }
 	if !send_frame(c.sock, jb) {
-		c.connected = false
+		client_close(c)
 		return nil, false
 	}
 	raw, ok := recv_frame(c.sock, allocator)
 	if !ok {
-		c.connected = false
+		client_close(c)
 		return nil, false
 	}
 	return raw, true

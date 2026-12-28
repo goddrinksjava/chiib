@@ -28,6 +28,21 @@ jobs:
       - name: Build vector (ThorVG) static shim
         run: sh scripts/build-vector-shim.sh
 
+      - name: Setup Android NDK
+        id: ndk
+        uses: nttld/setup-ndk@v1
+        with:
+          ndk-version: r27c
+
+      - name: Build Luau and Android shims
+        env:
+          ANDROID_NDK_HOME: ${{ steps.ndk.outputs.ndk-path }}
+        run: |
+          sh scripts/build-luau-shim.sh
+          sh scripts/build-android-deps.sh
+          sh scripts/build-luau-shim.sh --android all
+          sh scripts/package-shims.sh dist/chiib-shims-linux-x86_64.tar.gz
+
       - name: Install Odin
         run: |
           ODIN_URL=$(curl -fsSL https://api.github.com/repos/odin-lang/Odin/releases/latest \
@@ -39,7 +54,7 @@ jobs:
       - name: Build chiib tools
         run: |
           VER="${GITHUB_REF_NAME#v}"
-          if [ -z "$VER" ] || [ "$VER" = "master" ]; then VER="0.1.0"; fi
+          if [ -z "$VER" ] || [ "$VER" = "master" ]; then VER="0.2.0"; fi
           CHIIB_VERSION="$VER" PREFIX="$PWD/dist/tools" sh scripts/install-tools.sh
           tar -C "$PWD/dist/tools/bin" -czf "$PWD/dist/chiib-tools-linux-x86_64.tar.gz" \
             chiib-hot chiib-ctl chiib-inspect chiib-icons
@@ -62,5 +77,6 @@ jobs:
         with:
           files: |
             dist/chiib-tools-linux-x86_64.tar.gz
+            dist/chiib-shims-linux-x86_64.tar.gz
             dist/chiib-vscode.vsix
           generate_release_notes: true

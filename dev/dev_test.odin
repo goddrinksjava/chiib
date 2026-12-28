@@ -212,6 +212,7 @@ test_manifest_and_android_xml_and_scaffold :: proc(t: ^testing.T) {
 	main_src := string(main_bytes)
 	testing.expect(t, strings.contains(main_src, "on_log"))
 	testing.expect(t, strings.contains(main_src, "log.errorf"))
+	testing.expect(t, strings.contains(main_src, "wake = wake_remote"))
 
 	// Pure desktop Odin project should NOT create an android/ folder.
 	tmp_desk := fmt.tprintf("/tmp/chiib-dev-desk-%d", os.get_pid())
@@ -220,6 +221,17 @@ test_manifest_and_android_xml_and_scaffold :: proc(t: ^testing.T) {
 	defer delete(err_d)
 	testing.expect(t, ok_d)
 	testing.expect(t, !os.exists(fmt.tprintf("%s/android", tmp_desk)))
+}
+
+@(test)
+test_shim_archive_url_uses_release_tag :: proc(t: ^testing.T) {
+	if v, ok := os.lookup_env("CHIIB_SHIMS_URL", context.temp_allocator); ok && len(v) > 0 {
+		return // explicit environment override takes precedence
+	}
+	url := shim_archive_url("0.2.0", context.temp_allocator)
+	testing.expect(t, strings.contains(url, "/releases/download/v0.2.0/chiib-shims-linux-x86_64.tar.gz"))
+	url_v := shim_archive_url("v0.2.0", context.temp_allocator)
+	testing.expect(t, strings.contains(url_v, "/releases/download/v0.2.0/"))
 }
 
 @(test)

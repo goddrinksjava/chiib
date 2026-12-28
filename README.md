@@ -69,6 +69,11 @@ Run `chiib-ctl doctor` to verify Odin, tools, Luau shims, Android SDK/NDK, and L
   sh scripts/build-luau-analysis-shim.sh
   ```
 
+Release builds publish prebuilt Linux desktop + Android shim archives
+(`chiib-shims-linux-x86_64.tar.gz`). `chiib-ctl` downloads and caches the matching
+archive automatically on first run and extracts it into `vendor/chiib`, falling
+back to the local source build above when offline or if no archive is available.
+
 Linux desktop system dependencies are listed in [docs/linux-deps.md](docs/linux-deps.md).
 
 ## Android (API 34+)

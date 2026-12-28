@@ -24,6 +24,7 @@ State :: struct {
 	rt:             luau.Runtime,
 	logs:           inspect.Log_Ring,
 	remote_srv:     remote.Server,
+	shell_handle:   sh.Shell_Handle,
 	dbg_bridge:     rawptr,
 	mod_id:         luau.Module_Id,
 	last_mtime:     time.Time,
@@ -32,6 +33,11 @@ State :: struct {
 	last_err:       luau.Error,
 	last_err_owned: string,
 	status_buf:     [128]u8,
+}
+
+wake_remote :: proc(user: rawptr) {
+	st := cast(^State)user
+	if st != nil { sh.handle_request_frame(st.shell_handle) }
 }
 
 odin_status_pill :: proc(ctx: ^ui.Context, args: []plug.Value, user: rawptr, allocator: mem.Allocator) -> (plug.Value, string) {
@@ -185,7 +191,7 @@ main :: proc() {
 	defer luau.destroy(&st.rt)
 	defer delete(st.last_err_owned)
 
-	if remote.server_start(&st.remote_srv, {app_name = "luau_demo", port = 0, dev_mode = true}) {
+	if remote.server_start(&st.remote_srv, {app_name = "luau_demo", port = 0, dev_mode = true, wake = wake_remote, wake_user = &st}) {
 		remote.server_set_script_reloader(&st.remote_srv, remote_script_reloader, &st)
 		luau.debug_attach_remote(&st.rt, &st.remote_srv, &st.dbg_bridge)
 		fmt.printf("luau_demo: remote inspector listening on 127.0.0.1:%d\n", st.remote_srv.port)
@@ -228,6 +234,7 @@ main :: proc() {
 		fmt.eprintf("luau_demo: shell init failed (%v)\n", err)
 		os.exit(1)
 	}
+	st.shell_handle = sh.shell_handle(&s)
 	defer sh.shell_deinit(&s)
 	if err := sh.open_window(&s, "chiib Luau Demo", "chiib-luau-demo", 680, 480); err != .None {
 		fmt.eprintf("luau_demo: window failed (%v)\n", err)

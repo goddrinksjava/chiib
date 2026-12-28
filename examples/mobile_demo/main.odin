@@ -21,10 +21,11 @@ import wdg "chiib:widgets"
 import mob "chiib:widgets/mobile"
 
 State :: struct {
-	store:       stor.Store,
-	logs:        inspect.Log_Ring,
-	remote_srv:  remote.Server,
-	nav:         mob.Nav_Stack,
+	store:        stor.Store,
+	logs:         inspect.Log_Ring,
+	remote_srv:   remote.Server,
+	shell_handle: sh.Shell_Handle,
+	nav:          mob.Nav_Stack,
 	active_tab:  i32,
 	dark_mode:   bool,
 	seg_filter:  i32,
@@ -37,6 +38,11 @@ State :: struct {
 	snackbar:    mob.Snackbar_State,
 	swipe_rows:  [4]mob.Swipe_Row_State,
 	saved_count: i64,
+}
+
+wake_remote :: proc(user: rawptr) {
+	st := cast(^State)user
+	if st != nil { sh.handle_request_frame(st.shell_handle) }
 }
 
 persist_prefs :: proc(st: ^State) {
@@ -170,7 +176,7 @@ main :: proc() {
 	defer mob.nav_stack_destroy(&st.nav)
 	defer mob.snackbar_destroy(&st.snackbar)
 
-	if remote.server_start(&st.remote_srv, {app_name = "mobile_demo", port = 9229}) {
+	if remote.server_start(&st.remote_srv, {app_name = "mobile_demo", port = 9229, wake = wake_remote, wake_user = &st}) {
 		fmt.printf("mobile_demo: Remote Inspector listening on 127.0.0.1:%d token=%s\n", st.remote_srv.port, st.remote_srv.token)
 	}
 	defer remote.server_stop(&st.remote_srv)
@@ -184,6 +190,7 @@ main :: proc() {
 		fmt.eprintf("mobile_demo: shell init failed (%v)\n", err)
 		os.exit(1)
 	}
+	st.shell_handle = sh.shell_handle(&s)
 	defer sh.shell_deinit(&s)
 	if err := sh.open_window(&s, "chiib Mobile Demo", "chiib-mobile-demo", 390, 844); err != .None {
 		fmt.eprintf("mobile_demo: window failed (%v)\n", err)

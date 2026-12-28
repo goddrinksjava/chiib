@@ -2,12 +2,71 @@ package inspect_remote
 
 import "core:log"
 import "core:mem"
+import "core:net"
 import "core:sync"
 import "core:testing"
 import "core:thread"
 import "core:time"
 import inspect "chiib:inspect"
 import ui "chiib:ui"
+
+@(test)
+test_remote_client_timeout_bounds_stalled_target :: proc(t: ^testing.T) {
+	// Listener accepts nothing/does not respond; client RPC must fail fast.
+	ln, lerr := net.listen_tcp(net.Endpoint{address = net.IP4_Loopback, port = 0})
+	testing.expect(t, lerr == nil)
+	defer net.close(ln)
+	bound, berr := net.bound_endpoint(ln)
+	testing.expect(t, berr == nil)
+
+	c: Client
+	testing.expect(t, client_connect_with_timeout(&c, "127.0.0.1", bound.port, "tok", 80 * time.Millisecond))
+	defer client_close(&c)
+	start := time.now()
+	resp, ok := client_call(&c, {method = "hello"})
+	defer response_destroy(&resp)
+	elapsed := time.duration_milliseconds(time.diff(start, time.now()))
+	testing.expect(t, !ok, "stalled target returns failure instead of hanging")
+	testing.expect(t, elapsed < 1500, "socket receive timeout bounds RPC latency")
+}
+
+@(test)
+test_remote_server_invokes_wake_callback :: proc(t: ^testing.T) {
+	hits: i32
+	Wake :: proc(user: rawptr) {
+		sync.atomic_add(cast(^i32)user, 1)
+	}
+	srv: Server
+	testing.expect(t, server_start(&srv, {
+		app_name = "wake-test", port = 0,
+		wake = Wake, wake_user = &hits,
+	}))
+	defer server_stop(&srv)
+
+	Poller :: struct {
+		srv:  ^Server,
+		stop: bool,
+	}
+	p := Poller{srv = &srv}
+	poller_th := thread.create_and_start_with_poly_data(&p, proc(pl: ^Poller) {
+		for !sync.atomic_load(&pl.stop) {
+			_ = server_poll(pl.srv, nil)
+			time.sleep(1 * time.Millisecond)
+		}
+	})
+	defer {
+		sync.atomic_store(&p.stop, true)
+		thread.destroy(poller_th)
+	}
+
+	c: Client
+	testing.expect(t, client_connect(&c, "127.0.0.1", srv.port, srv.token))
+	defer client_close(&c)
+	r, ok := client_call(&c, {method = "hello"})
+	defer response_destroy(&r)
+	testing.expect(t, ok && r.ok)
+	testing.expect(t, sync.atomic_load(&hits) > 0, "server wake callback fires for queued RPC")
+}
 
 @(test)
 test_remote_inspector_tcp_roundtrip :: proc(t: ^testing.T) {

@@ -22,6 +22,11 @@ Ext_Handler :: proc(cmd, arg: string, user: rawptr, allocator: mem.Allocator) ->
 // hot reload from `chiib-ctl push`).
 Script_Reload_Handler :: proc(name, source: string, user: rawptr, allocator: mem.Allocator) -> (ok: bool, err: string)
 
+// Wake_Proc wakes the target UI thread when an RPC request arrives so a
+// parked (0 Hz) app renders a frame and drains queued requests via
+// `server_poll`. Must be safe to call from a non-UI thread.
+Wake_Proc :: proc(user: rawptr)
+
 // Debug_Hooks connects a scripting VM debugger (such as `chiib:luau`) to
 // `debug.*` remote RPC calls without coupling `inspect/remote` to any VM.
 Debug_Hooks :: struct {
@@ -60,6 +65,8 @@ Server_Config :: struct {
 	token:        string, // empty = generate random 32-char hex token (or DEV_TOKEN when dev_mode=true)
 	dev_mode:     bool,   // true uses DEV_TOKEN when token is empty (convenient for Android adb forward)
 	no_discovery: bool,   // true suppresses writing `<runtime_dir>/chiib-inspect-*.json`
+	wake:         Wake_Proc, // optional UI-thread wake callback for parked targets
+	wake_user:    rawptr,
 }
 
 // Server listens on loopback TCP (`127.0.0.1:<port>`) and queues incoming
@@ -80,6 +87,8 @@ Server :: struct {
 	script_reload:      Script_Reload_Handler,
 	script_reload_user: rawptr,
 	debugger:           Debug_Hooks,
+	wake:               Wake_Proc,
+	wake_user:          rawptr,
 	frozen:             bool,
 }
 
@@ -127,7 +136,10 @@ client_worker :: proc(srv: ^Server, sock: net.TCP_Socket) {
 
 		sync.mutex_lock(&srv.mu)
 		append(&srv.inbox, job)
+		wake := srv.wake
+		wake_user := srv.wake_user
 		sync.mutex_unlock(&srv.mu)
+		if wake != nil { wake(wake_user) }
 
 		// Wait until UI thread fulfills job (or server shuts down).
 		sync.mutex_lock(&job.mu)
@@ -204,6 +216,8 @@ server_start :: proc(srv: ^Server, cfg: Server_Config = {}, allocator := context
 	}
 	srv.inbox = make([dynamic]^Pending_Rpc, 0, 8, allocator)
 	srv.exts = make(map[string]Ext_Entry, 4, allocator)
+	srv.wake = cfg.wake
+	srv.wake_user = cfg.wake_user
 
 	ep := net.Endpoint{address = net.IP4_Loopback, port = cfg.port}
 	sock, err := net.listen_tcp(ep)

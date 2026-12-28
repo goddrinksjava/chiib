@@ -7,6 +7,7 @@ import "core:os"
 import "core:path/filepath"
 import "core:strconv"
 import "core:strings"
+import "core:time"
 import hot "chiib:hot"
 import remote "chiib:inspect/remote"
 
@@ -92,7 +93,7 @@ discover_sessions :: proc(allocator := context.allocator) -> [dynamic]Session {
 	// 3. Auto-probe forwarded Android dev inspector on 127.0.0.1:9229 (via `adb forward`).
 	if !has_9229 {
 		c: remote.Client
-		if remote.client_connect(&c, "127.0.0.1", 9229, remote.DEV_TOKEN, context.temp_allocator) {
+		if remote.client_connect_with_timeout(&c, "127.0.0.1", 9229, remote.DEV_TOKEN, 250 * time.Millisecond, context.temp_allocator) {
 			defer remote.client_close(&c)
 			if r, ok := remote.client_call(&c, {method = "hello"}, context.temp_allocator); ok && r.ok {
 				append(&out, Session{

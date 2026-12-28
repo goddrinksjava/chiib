@@ -2,7 +2,7 @@
   "name": "chiib-vscode",
   "displayName": "chiib DevTools",
   "description": "Ultra-thin VS Code integration for chiib (Odin + Luau UI): target picker, Run/Reload, Luau live-push, native DevTools Companion, and luau-lsp wiring.",
-  "version": "0.1.2",
+  "version": "0.2.0",
   "publisher": "chiib",
   "license": "Zlib",
   "repository": {

@@ -23,12 +23,21 @@ import ui "chiib:ui"
 import wdg "chiib:widgets"
 
 Viewer_State :: struct {
-	// Direct connection overrides (optional; auto-discovery fills when unset).
+	// Direct connection intent (owned strings; resolved by the worker thread).
 	host:           string,
 	port:           int,
 	token:          string,
 	explicit_conn:  bool,
 	preferred_sess: string,
+
+	worker:          Worker,
+	connected:       bool,
+	connecting:      bool,
+	disc_in_flight:  bool,
+	poll_in_flight:  bool,
+	last_disc_ms:    i64,
+	last_poll_ms:    i64,
+	last_connect_ms: i64,
 
 	// Dev orchestration state (`chiib:dev`).
 	targets:         [dynamic]dev.Target,
@@ -38,15 +47,12 @@ Viewer_State :: struct {
 	selected_sess:   i32,
 	sess_combo:      wdg.Combo_State,
 	app_input:       wdg.Text_Input_State,
-	managed:         dev.Managed_Process,
+	managed_running: bool,
 	dev_status:      string,
-	last_disc_ms:    i64,
 
-	// Remote inspector RPC state.
-	client:         remote.Client,
+	// Remote inspector snapshot state.
 	active_tab:     i32,
 	auto_poll:      bool,
-	last_poll_ms:   i64,
 	selected_node:  i32,
 	tree_search:    wdg.Text_Input_State,
 	tree_scroll:    ui.Scroll_State,
@@ -67,11 +73,12 @@ set_dev_status :: proc(st: ^Viewer_State, msg: string) {
 }
 
 viewer_destroy :: proc(st: ^Viewer_State) {
-	dev.stop_app(&st.managed)
+	worker_stop(&st.worker)
 	dev.targets_destroy(&st.targets)
 	dev.sessions_destroy(&st.sessions)
 	delete(st.dev_status)
-	remote.client_close(&st.client)
+	delete(st.host)
+	delete(st.token)
 	remote.response_destroy(&st.hello)
 	remote.response_destroy(&st.tree)
 	remote.response_destroy(&st.state)
@@ -83,75 +90,182 @@ viewer_destroy :: proc(st: ^Viewer_State) {
 	wdg.combo_state_destroy(&st.sess_combo)
 }
 
-refresh_discovery :: proc(st: ^Viewer_State) {
-	dev.targets_destroy(&st.targets)
-	st.targets = dev.discover_targets()
-	if int(st.selected_target) >= len(st.targets) {
-		st.selected_target = 0
+set_target :: proc(st: ^Viewer_State, host: string, port: int, token: string) {
+	if st.host != host {
+		delete(st.host)
+		st.host = strings.clone(host)
 	}
+	if st.token != token {
+		delete(st.token)
+		st.token = strings.clone(token)
+	}
+	st.port = port
+}
 
+request_connect :: proc(st: ^Viewer_State, host: string, port: int, token: string) {
+	set_target(st, host, port, token)
+	st.connecting = true
+	st.connected = false
+	st.poll_in_flight = false
+	worker_enqueue(&st.worker, Worker_Job{
+		kind  = .Connect,
+		host  = strings.clone(host),
+		port  = port,
+		token = strings.clone(token),
+	})
+}
+
+request_poll :: proc(st: ^Viewer_State, now_ms: i64) {
+	if st.connected && !st.poll_in_flight {
+		st.poll_in_flight = true
+		st.last_poll_ms = now_ms
+		worker_enqueue(&st.worker, Worker_Job{
+			kind       = .Poll,
+			active_tab = st.active_tab,
+			limit      = 250,
+		})
+	}
+}
+
+force_poll :: proc(st: ^Viewer_State) {
+	if st.connected && !st.poll_in_flight {
+		st.poll_in_flight = true
+		st.last_poll_ms = -1_000_000
+		worker_enqueue(&st.worker, Worker_Job{
+			kind       = .Poll,
+			active_tab = st.active_tab,
+			limit      = 250,
+		})
+	}
+}
+
+request_discovery :: proc(st: ^Viewer_State, now_ms: i64) {
+	if !st.disc_in_flight {
+		st.disc_in_flight = true
+		st.last_disc_ms = now_ms
+		worker_enqueue(&st.worker, Worker_Job{kind = .Discover})
+	}
+}
+
+force_discovery :: proc(st: ^Viewer_State) {
+	if !st.disc_in_flight {
+		st.disc_in_flight = true
+		st.last_disc_ms = -1_000_000
+		worker_enqueue(&st.worker, Worker_Job{kind = .Discover})
+	}
+}
+
+apply_discovery :: proc(st: ^Viewer_State, res: ^Worker_Result) {
+	dev.targets_destroy(&st.targets)
+	st.targets = res.targets
+	res.targets = {}
 	dev.sessions_destroy(&st.sessions)
-	st.sessions = dev.discover_sessions()
+	st.sessions = res.sessions
+	res.sessions = {}
+	if int(st.selected_target) >= len(st.targets) { st.selected_target = 0 }
+	if int(st.selected_sess) >= len(st.sessions) { st.selected_sess = -1 }
 
-	// If not explicitly pinned and not connected, auto-attach to a live Remote_Inspect session.
-	if !st.explicit_conn && !st.client.connected {
+	// Auto-attach when not explicitly pinned and not already connected.
+	if !st.explicit_conn && !st.connected && !st.connecting {
 		if s, ok := dev.resolve_session(st.sessions[:], st.preferred_sess, .Remote_Inspect); ok {
-			st.host = s.host
-			st.port = s.port
-			st.token = s.token
 			for cand, idx in st.sessions {
 				if cand.id == s.id {
 					st.selected_sess = i32(idx)
 					break
 				}
 			}
+			request_connect(st, s.host, s.port, s.token)
 		} else {
-			// Fall back to first Remote_Inspect session when multiple exist.
 			for cand, idx in st.sessions {
 				if cand.kind == .Remote_Inspect {
-					st.host = cand.host
-					st.port = cand.port
-					st.token = cand.token
 					st.selected_sess = i32(idx)
+					request_connect(st, cand.host, cand.port, cand.token)
 					break
 				}
 			}
 		}
 	}
+	st.disc_in_flight = false
 }
 
-refresh_all :: proc(st: ^Viewer_State) {
-	if !st.client.connected && st.port > 0 {
-		h := len(st.host) > 0 ? st.host : "127.0.0.1"
-		_ = remote.client_connect(&st.client, h, st.port, st.token)
-	}
-	if !st.client.connected { return }
+apply_worker_results :: proc(st: ^Viewer_State, now_ms: i64) {
+	results := make([dynamic]Worker_Result, 0, 8, context.temp_allocator)
+	defer delete(results)
+	worker_drain(&st.worker, &results)
 
-	if r, ok := remote.client_call(&st.client, {method = "hello"}); ok {
-		remote.response_destroy(&st.hello)
-		st.hello = r
-	}
-	switch st.active_tab {
-	case 0:
-		if r, ok := remote.client_call(&st.client, {method = "tree.get"}); ok {
-			remote.response_destroy(&st.tree)
-			st.tree = r
+	for &r in results {
+		switch r.kind {
+		case .Discover:
+			apply_discovery(st, &r)
+
+		case .Connect:
+			st.connecting = false
+			st.last_connect_ms = now_ms
+			st.connected = r.connected
+			if r.connected {
+				st.last_poll_ms = -1_000_000
+			} else if len(r.error_msg) > 0 {
+				set_dev_status(st, r.error_msg)
+			}
+
+		case .Poll:
+			was_connected := st.connected
+			st.poll_in_flight = false
+			st.connected = r.connected
+			if r.hello.ok {
+				remote.response_destroy(&st.hello)
+				st.hello = r.hello
+				r.hello = {}
+			}
+			if r.tab_resp.ok && r.tab_idx == st.active_tab {
+				switch r.tab_idx {
+				case 0:
+					remote.response_destroy(&st.tree)
+					st.tree = r.tab_resp
+					r.tab_resp = {}
+				case 1:
+					remote.response_destroy(&st.state)
+					st.state = r.tab_resp
+					r.tab_resp = {}
+				case 2:
+					remote.response_destroy(&st.logs)
+					st.logs = r.tab_resp
+					r.tab_resp = {}
+				case 3:
+					remote.response_destroy(&st.profile)
+					st.profile = r.tab_resp
+					r.tab_resp = {}
+				}
+			}
+			if !st.connected {
+				st.last_connect_ms = now_ms
+				if was_connected { set_dev_status(st, "Disconnected") }
+			}
+
+		case .Command:
+			if r.has_frozen { st.hello.hello.frozen = r.frozen }
+			if len(r.error_msg) > 0 { set_dev_status(st, r.error_msg) }
+
+		case .Run_App:
+			if r.run_ok {
+				if r.run_android {
+					st.explicit_conn = true
+					request_connect(st, "127.0.0.1", 9229, remote.DEV_TOKEN)
+					set_dev_status(st, "Deployed to Android (forwarded :9229)")
+				} else {
+					st.managed_running = true
+					set_dev_status(st, "Running on desktop")
+				}
+			} else if len(r.error_msg) > 0 {
+				st.managed_running = false
+				set_dev_status(st, r.error_msg)
+			}
+
+		case .Stop_App:
+			st.managed_running = false
+			set_dev_status(st, "Stopped app")
 		}
-	case 1:
-		if r, ok := remote.client_call(&st.client, {method = "state.get"}); ok {
-			remote.response_destroy(&st.state)
-			st.state = r
-		}
-	case 2:
-		if r, ok := remote.client_call(&st.client, {method = "logs.query", limit = 250}); ok {
-			remote.response_destroy(&st.logs)
-			st.logs = r
-		}
-	case 3:
-		if r, ok := remote.client_call(&st.client, {method = "profile.get"}); ok {
-			remote.response_destroy(&st.profile)
-			st.profile = r
-		}
+		worker_result_destroy(&r, st.worker.allocator)
 	}
 }
 
@@ -162,44 +276,21 @@ handle_run_clicked :: proc(st: ^Viewer_State) {
 		return
 	}
 	target_id := "desktop"
-	target_abis: []string
+	target_abi := ""
 	if st.selected_target >= 0 && int(st.selected_target) < len(st.targets) {
 		target_id = st.targets[st.selected_target].id
-		if len(st.targets[st.selected_target].abi) > 0 {
-			target_abis = []string{st.targets[st.selected_target].abi}
-		}
+		target_abi = st.targets[st.selected_target].abi
 	}
-	cfg := dev.Run_Config{
-		app_dir   = app_dir,
-		target_id = target_id,
-		abis      = target_abis,
-		inspect   = true,
-	}
-	if target_id != "desktop" {
-		ok, err_msg := dev.run_android_app(cfg, context.temp_allocator)
-		if !ok {
-			set_dev_status(st, err_msg)
-			return
-		}
-		st.host = "127.0.0.1"
-		st.port = 9229
-		set_dev_status(st, fmt.tprintf("Deployed %s to %s (forwarded :9229)", app_dir, target_id))
-		return
-	}
-
-	dev.stop_app(&st.managed)
-	proc_h, err_msg := dev.start_desktop_app(cfg, false)
-	if len(err_msg) > 0 {
-		set_dev_status(st, err_msg)
-		delete(err_msg)
-		return
-	}
-	st.managed = proc_h
-	set_dev_status(st, fmt.tprintf("Running %s on desktop", app_dir))
+	worker_enqueue(&st.worker, Worker_Job{
+		kind       = .Run_App,
+		app_dir    = strings.clone(app_dir),
+		target_id  = strings.clone(target_id),
+		target_abi = strings.clone(target_abi),
+	})
+	set_dev_status(st, fmt.tprintf("Running %s on %s...", app_dir, target_id))
 }
 
 handle_reload_clicked :: proc(st: ^Viewer_State) {
-	refresh_discovery(st)
 	if s, ok := dev.resolve_session(st.sessions[:], "", .Hot_Host); ok {
 		rep, rok := dev.hot_ipc_call(s, "reload", "", "", context.temp_allocator)
 		if rok {
@@ -209,23 +300,34 @@ handle_reload_clicked :: proc(st: ^Viewer_State) {
 		}
 		return
 	}
-	refresh_all(st)
+	force_discovery(st)
+	force_poll(st)
 	set_dev_status(st, "Refreshed inspector state (no chiib-hot host active)")
 }
 
 build :: proc(ctx: ^ui.Context, state_raw: rawptr) {
 	st := cast(^Viewer_State)state_raw
-	if ctx.now_ms - st.last_disc_ms >= 2000 {
-		st.last_disc_ms = ctx.now_ms
-		refresh_discovery(st)
+	now_ms := ctx.now_ms
+	apply_worker_results(st, now_ms)
+
+	if now_ms - st.last_disc_ms >= 2000 {
+		request_discovery(st, now_ms)
 	}
-	if st.auto_poll {
-		if ctx.now_ms - st.last_poll_ms >= 500 {
-			st.last_poll_ms = ctx.now_ms
-			refresh_all(st)
-		}
-		ui.wake(ctx, st.last_poll_ms + 500)
+	if st.explicit_conn && st.port > 0 && !st.connected && !st.connecting &&
+		now_ms - st.last_connect_ms >= 2000 {
+		st.last_connect_ms = now_ms
+		st.connecting = true
+		worker_enqueue(&st.worker, Worker_Job{
+			kind  = .Connect,
+			host  = strings.clone(len(st.host) > 0 ? st.host : "127.0.0.1"),
+			port  = st.port,
+			token = strings.clone(st.token),
+		})
 	}
+	if st.auto_poll && st.connected && !st.poll_in_flight && now_ms - st.last_poll_ms >= 500 {
+		request_poll(st, now_ms)
+	}
+	ui.wake(ctx, now_ms + 100)
 
 	root := ui.key_from(0, "chiib_inspect")
 	if ui.column_scope(ctx, ui.Options{
@@ -241,22 +343,24 @@ build :: proc(ctx: ^ui.Context, state_raw: rawptr) {
 			for t, i in st.targets {
 				t_opts[i] = {label = fmt.tprintf("%s (%s)", t.name, t.id), detail = t.state}
 			}
-			if ui.row_scope(ctx, ui.Options{width = ui.fixed(ui.dp(ctx, 210)), height = ui.fit()}) {
-				t_info := wdg.combo(ctx, ui.key(ctx, "target_cb"), {placeholder = "Select target..."}, t_opts, {}, &st.target_combo)
+			if ui.row_scope(ctx, ui.Options{width = ui.fixed(ui.dp(ctx, 230)), height = ui.fit()}) {
+				t_opts_def := wdg.combo_opts_default()
+				t_opts_def.placeholder = "Select target..."
+				t_info := wdg.combo(ctx, ui.key(ctx, "target_cb"), t_opts_def, t_opts, {}, &st.target_combo)
 				if t_info.changed && t_info.choice.kind == .Option {
 					st.selected_target = t_info.choice.index
 				}
 			}
 
 			// App directory input
-			_ = wdg.text_input(ctx, ui.key(ctx, "app_dir"), {width = ui.fixed(ui.dp(ctx, 210))}, {
+			_ = wdg.text_input(ctx, ui.key(ctx, "app_dir"), {width = ui.fixed(ui.dp(ctx, 230))}, {
 				placeholder = "examples/mobile_demo",
 			}, &st.app_input)
 
-			if st.managed.running {
+			if st.managed_running {
 				if wdg.button(ctx, ui.key(ctx, "stop_btn"), "Stop", .Danger) {
-					dev.stop_app(&st.managed)
-					set_dev_status(st, "Stopped app")
+					worker_enqueue(&st.worker, Worker_Job{kind = .Stop_App})
+					set_dev_status(st, "Stopping app...")
 				}
 			} else {
 				if wdg.button(ctx, ui.key(ctx, "run_btn"), "Run", .Primary) {
@@ -278,18 +382,16 @@ build :: proc(ctx: ^ui.Context, state_raw: rawptr) {
 					detail = s.id,
 				}
 			}
-			if ui.row_scope(ctx, ui.Options{width = ui.fixed(ui.dp(ctx, 210)), height = ui.fit()}) {
-				s_info := wdg.combo(ctx, ui.key(ctx, "sess_cb"), {placeholder = "Sessions..."}, s_opts, {}, &st.sess_combo)
+			if ui.row_scope(ctx, ui.Options{width = ui.fixed(ui.dp(ctx, 250)), height = ui.fit()}) {
+				s_opts_def := wdg.combo_opts_default()
+				s_opts_def.placeholder = "Sessions..."
+				s_info := wdg.combo(ctx, ui.key(ctx, "sess_cb"), s_opts_def, s_opts, {}, &st.sess_combo)
 				if s_info.changed && s_info.choice.kind == .Option && s_info.choice.index >= 0 && int(s_info.choice.index) < len(st.sessions) {
 					st.selected_sess = s_info.choice.index
 					sel := st.sessions[s_info.choice.index]
 					if sel.kind == .Remote_Inspect {
-						remote.client_close(&st.client)
-						st.host = sel.host
-						st.port = sel.port
-						st.token = sel.token
-						st.explicit_conn = false
-						refresh_all(st)
+						st.explicit_conn = true
+						request_connect(st, sel.host, sel.port, sel.token)
 					}
 				}
 			}
@@ -297,37 +399,28 @@ build :: proc(ctx: ^ui.Context, state_raw: rawptr) {
 
 		// Row 2: Inspector Connection & Controls Bar.
 		if wdg.toolbar_scope(ctx, ui.key(ctx, "bar")) {
-			if st.client.connected {
-				wdg.badge(ctx, "CONNECTED", .Ok)
-				h := st.hello.hello
-				wdg.text(ctx, fmt.tprintf("%s (%s)  %.0fx%.0f @%.1fx  frame #%d",
-					h.app, h.platform, h.width, h.height, h.scale, h.frame_no), .Caption)
-			} else {
-				wdg.badge(ctx, "DISCONNECTED", .Error)
-				if st.port > 0 {
-					wdg.text(ctx, fmt.tprintf("%s:%d", st.host, st.port), .Caption)
+			if ui.row_scope(ctx, ui.Options{width = ui.grow(), height = ui.fit(), clip = .Local}) {
+				if st.connected {
+					wdg.badge(ctx, "CONNECTED", .Ok)
+					h := st.hello.hello
+					wdg.text(ctx, fmt.tprintf("%s (%s)  %.0fx%.0f @%.1fx  frame #%d",
+						h.app, h.platform, h.width, h.height, h.scale, h.frame_no), .Caption)
+				} else if st.connecting {
+					wdg.badge(ctx, "CONNECTING...", .Info)
+					if st.port > 0 { wdg.text(ctx, fmt.tprintf("%s:%d", st.host, st.port), .Caption) }
 				} else {
-					wdg.text(ctx, "Waiting for live chiib target...", .Caption)
-				}
-			}
-			if len(st.dev_status) > 0 {
-				wdg.text(ctx, fmt.tprintf("|  %s", st.dev_status), .Caption)
-			}
-			ui.box(ctx, ui.Options{width = ui.grow()})
-			_ = wdg.toggle(ctx, ui.key(ctx, "auto"), "Auto", &st.auto_poll)
-			if wdg.button(ctx, ui.key(ctx, "refresh"), "Refresh") {
-				refresh_discovery(st)
-				refresh_all(st)
-			}
-			frz_lbl := st.hello.hello.frozen ? "Unfreeze" : "Freeze"
-			if wdg.button(ctx, ui.key(ctx, "freeze"), frz_lbl) {
-				if st.client.connected {
-					m := st.hello.hello.frozen ? "control.unfreeze" : "control.freeze"
-					if r, ok := remote.client_call(&st.client, {method = m}); ok {
-						st.hello.hello.frozen = r.frozen
-						remote.response_destroy(&r)
+					wdg.badge(ctx, "DISCONNECTED", .Error)
+					if st.port > 0 {
+						wdg.text(ctx, fmt.tprintf("%s:%d", st.host, st.port), .Caption)
+					} else {
+						wdg.text(ctx, "Waiting for live chiib target...", .Caption)
 					}
 				}
+			}
+			_ = wdg.toggle(ctx, ui.key(ctx, "auto"), "Auto", &st.auto_poll)
+			if wdg.button(ctx, ui.key(ctx, "refresh"), "Refresh") {
+				force_discovery(st)
+				force_poll(st)
 			}
 		}
 
@@ -339,7 +432,7 @@ build :: proc(ctx: ^ui.Context, state_raw: rawptr) {
 			{label = "Profile"},
 		}
 		if wdg.tabs(ctx, ui.key(ctx, "tabs"), tab_items, &st.active_tab) {
-			refresh_all(st)
+			force_poll(st)
 		}
 
 		// Tab body
@@ -353,6 +446,9 @@ build :: proc(ctx: ^ui.Context, state_raw: rawptr) {
 				query := strings.to_lower(string(st.tree_search.text[:]), context.temp_allocator)
 				if ui.row_scope(ctx, ui.Options{width = ui.fill(), height = ui.grow(), gap = ui.dp(ctx, 10)}) {
 					if ui.scroll_scope(ctx, {key = ui.key(ctx, "tree_sc"), width = ui.grow(2), height = ui.fill(), thumbs = {.Y}}, &st.tree_scroll) {
+						if len(st.tree.tree) == 0 {
+							wdg.text(ctx, st.connected ? "No tree nodes captured yet." : "Disconnected.", .Caption)
+						}
 						for nd in st.tree.tree {
 							if len(query) > 0 {
 								t_lo := strings.to_lower(nd.text, context.temp_allocator)
@@ -373,30 +469,32 @@ build :: proc(ctx: ^ui.Context, state_raw: rawptr) {
 						}
 					}
 					// Node details pane with clickable `file:line` jump to editor.
-					if wdg.card_scope(ctx, ui.key(ctx, "detail")) {
-						if ui.column_scope(ctx, ui.Options{width = ui.fixed(ui.dp(ctx, 280)), height = ui.fill(), gap = ui.dp(ctx, 6)}) {
-							wdg.text(ctx, "Node Details", .Title)
-							if st.selected_node >= 0 && int(st.selected_node) < len(st.tree.tree) {
-								sel := st.tree.tree[st.selected_node]
-								wdg.kv_row(ctx, ui.key(ctx, "d_idx"), "idx", fmt.tprintf("%d (parent %d)", sel.idx, sel.parent))
-								wdg.kv_row(ctx, ui.key(ctx, "d_key"), "key", fmt.tprintf("0x%x", sel.key))
-								wdg.kv_row(ctx, ui.key(ctx, "d_rect"), "rect", fmt.tprintf("%.1f, %.1f  %.1fx%.1f", sel.x, sel.y, sel.w, sel.h))
-								wdg.kv_row(ctx, ui.key(ctx, "d_z"), "z", fmt.tprintf("%d", sel.z))
-								if len(sel.file) > 0 {
-									wdg.kv_row(ctx, ui.key(ctx, "d_loc"), "loc", fmt.tprintf("%s:%d", sel.file, sel.line))
-									if wdg.button(ctx, ui.key(ctx, "open_ed"), "Open in Editor", .Primary) {
-										if dev.open_in_editor(sel.file, int(sel.line)) {
-											set_dev_status(st, fmt.tprintf("Opened %s:%d", sel.file, sel.line))
-										} else {
-											set_dev_status(st, "No editor found (set CHIIB_EDITOR or install code/zed)")
+					if ui.row_scope(ctx, ui.Options{width = ui.fixed(ui.dp(ctx, 300)), height = ui.fill()}) {
+						if wdg.card_scope(ctx, ui.key(ctx, "detail")) {
+							if ui.column_scope(ctx, ui.Options{width = ui.fill(), height = ui.fit(), gap = ui.dp(ctx, 6)}) {
+								wdg.text(ctx, "Node Details", .Title)
+								if st.selected_node >= 0 && int(st.selected_node) < len(st.tree.tree) {
+									sel := st.tree.tree[st.selected_node]
+									wdg.kv_row(ctx, ui.key(ctx, "d_idx"), "idx", fmt.tprintf("%d (parent %d)", sel.idx, sel.parent))
+									wdg.kv_row(ctx, ui.key(ctx, "d_key"), "key", fmt.tprintf("0x%x", sel.key))
+									wdg.kv_row(ctx, ui.key(ctx, "d_rect"), "rect", fmt.tprintf("%.1f, %.1f  %.1fx%.1f", sel.x, sel.y, sel.w, sel.h))
+									wdg.kv_row(ctx, ui.key(ctx, "d_z"), "z", fmt.tprintf("%d", sel.z))
+									if len(sel.file) > 0 {
+										wdg.kv_row(ctx, ui.key(ctx, "d_loc"), "loc", fmt.tprintf("%s:%d", sel.file, sel.line))
+										if wdg.button(ctx, ui.key(ctx, "open_ed"), "Open in Editor", .Primary) {
+											if dev.open_in_editor(sel.file, int(sel.line)) {
+												set_dev_status(st, fmt.tprintf("Opened %s:%d", sel.file, sel.line))
+											} else {
+												set_dev_status(st, "No editor found (set CHIIB_EDITOR or install code/zed)")
+											}
 										}
 									}
+									if len(sel.text) > 0 {
+										wdg.kv_row(ctx, ui.key(ctx, "d_txt"), "text", sel.text)
+									}
+								} else {
+									wdg.text(ctx, "Select a node to inspect.", .Caption)
 								}
-								if len(sel.text) > 0 {
-									wdg.kv_row(ctx, ui.key(ctx, "d_txt"), "text", sel.text)
-								}
-							} else {
-								wdg.text(ctx, "Select a node to inspect.", .Caption)
 							}
 						}
 					}
@@ -405,7 +503,7 @@ build :: proc(ctx: ^ui.Context, state_raw: rawptr) {
 			case 1:
 				if ui.scroll_scope(ctx, {key = ui.key(ctx, "st_sc"), width = ui.fill(), height = ui.fill(), thumbs = {.Y}}, &st.state_scroll) {
 					if len(st.state.state) == 0 {
-						wdg.text(ctx, "No remote app state registered.", .Caption)
+						wdg.text(ctx, st.connected ? "No remote app state registered." : "Disconnected.", .Caption)
 					}
 					for sn, i in st.state.state {
 						indent := ui.dp(ctx, f32(min(sn.depth, 16)) * 14)
@@ -421,16 +519,21 @@ build :: proc(ctx: ^ui.Context, state_raw: rawptr) {
 						wdg.text(ctx, "No logs captured yet.", .Caption)
 					}
 					for ln, i in st.logs.logs {
-						if ui.row_scope(ctx, ui.Options{key = ui.key_i(ctx, "lg", u64(i)), width = ui.fill(), height = ui.fit(), gap = ui.dp(ctx, 8), cross = .Center}) {
-							tone := wdg.Badge_Tone.Neutral
-							switch ln.level {
-							case "info":  tone = .Info
-							case "warn":  tone = .Warn
-							case "error", "fatal": tone = .Error
+						if ui.column_scope(ctx, ui.Options{key = ui.key_i(ctx, "lg", u64(i)), width = ui.fill(), height = ui.fit(), gap = ui.dp(ctx, 2)}) {
+							if ui.row_scope(ctx, ui.Options{width = ui.fill(), height = ui.fit(), gap = ui.dp(ctx, 8), cross = .Center}) {
+								tone := wdg.Badge_Tone.Neutral
+								switch ln.level {
+								case "info":  tone = .Info
+								case "warn":  tone = .Warn
+								case "error", "fatal": tone = .Error
+								}
+								wdg.badge(ctx, ln.level, tone)
+								if len(ln.tag) > 0 { wdg.text(ctx, fmt.tprintf("[%s]", ln.tag), .Caption) }
+								wdg.text(ctx, ln.text, .Small, {width = ui.fill()})
 							}
-							wdg.badge(ctx, ln.level, tone)
-							if len(ln.tag) > 0 { wdg.text(ctx, fmt.tprintf("[%s]", ln.tag), .Caption) }
-							wdg.text(ctx, ln.text)
+							if len(ln.detail) > 0 {
+								wdg.text(ctx, ln.detail, .Caption)
+							}
 						}
 					}
 				}
@@ -438,14 +541,14 @@ build :: proc(ctx: ^ui.Context, state_raw: rawptr) {
 			case 3:
 				p := st.profile.profile
 				if wdg.card_scope(ctx, ui.key(ctx, "prof_card")) {
-					ui.column(ctx, ui.Options{width = ui.fill(), height = ui.fit(), gap = ui.dp(ctx, 4)})
-					wdg.text(ctx, fmt.tprintf("Frame #%d Timings", p.frame_no), .Title)
-					wdg.kv_row(ctx, ui.key(ctx, "p_b"), "build", fmt.tprintf("%d us", p.build_us))
-					wdg.kv_row(ctx, ui.key(ctx, "p_l"), "layout", fmt.tprintf("%d us", p.layout_us))
-					wdg.kv_row(ctx, ui.key(ctx, "p_w"), "walk", fmt.tprintf("%d us", p.walk_us))
-					wdg.kv_row(ctx, ui.key(ctx, "p_r"), "render", fmt.tprintf("%d us", p.render_us))
-					wdg.kv_row(ctx, ui.key(ctx, "p_t"), "total", fmt.tprintf("%d us", p.total_us))
-					ui.end(ctx)
+					if ui.column_scope(ctx, ui.Options{width = ui.fill(), height = ui.fit(), gap = ui.dp(ctx, 4)}) {
+						wdg.text(ctx, fmt.tprintf("Frame #%d Timings", p.frame_no), .Title)
+						wdg.kv_row(ctx, ui.key(ctx, "p_b"), "build", fmt.tprintf("%d us", p.build_us))
+						wdg.kv_row(ctx, ui.key(ctx, "p_l"), "layout", fmt.tprintf("%d us", p.layout_us))
+						wdg.kv_row(ctx, ui.key(ctx, "p_w"), "walk", fmt.tprintf("%d us", p.walk_us))
+						wdg.kv_row(ctx, ui.key(ctx, "p_r"), "render", fmt.tprintf("%d us", p.render_us))
+						wdg.kv_row(ctx, ui.key(ctx, "p_t"), "total", fmt.tprintf("%d us", p.total_us))
+					}
 				}
 				if ui.scroll_scope(ctx, {key = ui.key(ctx, "pr_sc"), width = ui.fill(), height = ui.grow(), thumbs = {.Y}}, &st.profile_scroll) {
 					for sp, i in p.spans {
@@ -454,6 +557,11 @@ build :: proc(ctx: ^ui.Context, state_raw: rawptr) {
 				}
 			}
 		}
+
+		wdg.status_bar_begin(ctx, ui.key(ctx, "status_bar"))
+		status_txt := len(st.dev_status) > 0 ? st.dev_status : "Ready"
+		wdg.text(ctx, status_txt, .Caption, {width = ui.fill(), wrap = .None, ellipsize = true})
+		wdg.status_bar_end(ctx)
 	}
 }
 
@@ -524,19 +632,21 @@ main :: proc() {
 	}
 
 	st := Viewer_State{
-		host           = host,
-		port           = port,
-		token          = token,
 		explicit_conn  = explicit,
 		preferred_sess = pref_sess,
 		auto_poll      = true,
 		selected_node  = -1,
 		selected_sess  = -1,
+		last_poll_ms   = -1_000_000,
+		last_disc_ms   = -1_000_000,
 	}
 	append(&st.app_input.text, ..transmute([]u8)app_init)
 	defer viewer_destroy(&st)
-	refresh_discovery(&st)
-	refresh_all(&st)
+	worker_start(&st.worker, context.allocator)
+	if explicit && port > 0 {
+		request_connect(&st, len(host) > 0 ? host : "127.0.0.1", port, token)
+	}
+	force_discovery(&st)
 
 	font_path := ""
 	if env := os.get_env_alloc("CHIIB_FONT", context.allocator); env != "" { font_path = env }
