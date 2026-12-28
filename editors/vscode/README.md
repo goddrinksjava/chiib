@@ -17,13 +17,18 @@ Focused VS Code integration wrapping the `chiib` CLI (`chiib`, `chiib-rpc`, `chi
 
 ## Prerequisites
 
-Install the native chiib tools into `~/.local/bin` (or onto your `PATH`):
+Install the native chiib tools into `~/.local/bin` (or onto your `PATH`), or let
+the extension download the matching release tools into its extension storage
+when prompted:
 
 ```sh
 sh scripts/install-tools.sh
 ```
 
-Set `chiib.cliPath` to point at a specific `chiib` binary, or `chiib.toolsDir` to a directory containing the tools.
+Set `chiib.cliPath` to point at a specific `chiib` binary, or `chiib.toolsDir` to
+a directory containing the tools. Otherwise the extension prefers the
+project-pinned tool version and its own managed version before `~/.local/bin`
+and `PATH`.
 
 ## Build & Install Locally
 

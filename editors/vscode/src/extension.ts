@@ -163,9 +163,9 @@ function toolsEnv(): { [key: string]: string } {
     const pdir = versionBinDir(pinned);
     if (pdir) extra.push(pdir);
   }
-  extra.push(path.join(os.homedir(), '.local', 'bin'));
   const extDir = versionBinDir(extensionVersion);
   if (extDir) extra.push(extDir);
+  extra.push(path.join(os.homedir(), '.local', 'bin'));
   env.PATH = [...extra, env.PATH ?? ''].filter(Boolean).join(path.delimiter);
 
   const androidSdk = cfg.get<string>('androidSdkPath', '').trim();
@@ -192,10 +192,10 @@ function resolveCli(): string {
     const c = path.join(versionBinDir(pinned), 'chiib');
     if (fs.existsSync(c)) return c;
   }
-  const localBin = path.join(os.homedir(), '.local', 'bin', 'chiib');
-  if (fs.existsSync(localBin)) return localBin;
   const managed = path.join(versionBinDir(extensionVersion), 'chiib');
   if (fs.existsSync(managed)) return managed;
+  const localBin = path.join(os.homedir(), '.local', 'bin', 'chiib');
+  if (fs.existsSync(localBin)) return localBin;
   return 'chiib';
 }
 
@@ -217,10 +217,10 @@ function resolveBin(name: string): string {
     const c = path.join(versionBinDir(pinned), name);
     if (fs.existsSync(c)) return c;
   }
-  const localBin = path.join(os.homedir(), '.local', 'bin', name);
-  if (fs.existsSync(localBin)) return localBin;
   const managed = path.join(versionBinDir(extensionVersion), name);
   if (fs.existsSync(managed)) return managed;
+  const localBin = path.join(os.homedir(), '.local', 'bin', name);
+  if (fs.existsSync(localBin)) return localBin;
   return name;
 }
 

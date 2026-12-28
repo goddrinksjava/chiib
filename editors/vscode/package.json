@@ -285,7 +285,7 @@
         "chiib.cliPath": {
           "type": "string",
           "default": "chiib",
-          "description": "Path to the chiib binary (defaults to searching chiib.toolsDir, PATH, ~/.local/bin, and extension storage)."
+          "description": "Path to the chiib binary (defaults to searching chiib.toolsDir, the project-pinned version, the extension-managed version, ~/.local/bin, then PATH)."
         },
         "chiib.appDir": {
           "type": "string",
