@@ -19,6 +19,11 @@
       "type": "string",
       "description": "Human-readable project name."
     },
+    "lang": {
+      "type": "string",
+      "enum": ["odin", "luau"],
+      "description": "App model: odin (Odin owns app state/UI; chiib-hot DLL reload on desktop) or luau (Luau owns app state/UI in a thin Odin host; reload via chiib push / chiib reload)."
+    },
     "entry": {
       "type": "string",
       "default": "src",

@@ -197,7 +197,7 @@ for pkg in platform icons; do
   spawn "check:$pkg" odin check "$pkg" -collection:chiib=. -no-entry-point
 done
 
-tests="logging ui widgets widgets/mobile hot render text buffer images video audio audio/aaudio video/android platform/android backends/software http http/inspect icons/compiler plugin capabilities bindings storage"
+tests="app logging ui widgets widgets/mobile hot render text buffer images video audio audio/aaudio video/android platform/android backends/software http http/inspect icons/compiler plugin capabilities bindings storage"
 case "$(uname -s)" in
   Linux) tests="$tests shell inspect inspect/remote dev platform/dbus platform/wayland backends/vulkan audio/pipewire video/ffmpeg" ;;
 esac

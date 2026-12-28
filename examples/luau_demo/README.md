@@ -1,6 +1,8 @@
 # luau_demo
 
-Hybrid Odin + Luau desktop example rendering an Odin host toolbar alongside an explicitly reloadable `applet.luau` subtree with `chiib:plugin` policy enforcement, `chiib.schema` state preservation across reloads, scope-safe error isolation, and remote `script.reload`. Luau changes are not auto-pushed; use the app's Reload button or push explicitly.
+Odin desktop example embedding an explicitly reloadable `applet.luau` subtree with `chiib:plugin` policy enforcement, `chiib.schema` state preservation across reloads, scope-safe error isolation, and remote `script.reload`. Odin owns the host toolbar; the applet owns its own state and talks to Odin through `host.greet` and a custom widget proc. Luau changes are not auto-pushed; use the app's Reload button or push explicitly.
+
+Uses `chiib:app` installers for plugin/logging/Luau/inspector/remote services (`docs/app.md`).
 
 ## Prerequisites
 

@@ -33,6 +33,12 @@ return { init = init, frame = frame }
 - Persistent state must live in the `state` table (or runtime-owned widget state
   keyed by stable widget keys). Module globals, upvalues, and closures are
   recreated on reload.
+- In a **Luau app** (`chiib new --lang luau`) the script owns app state and UI
+  composition; Odin is a thin host that exposes widgets/services and runs the
+  VM. In an **Odin app** that embeds Luau, script state stays private to the
+  module and Odin↔script interaction uses explicit `chiib:plugin` channels or
+  registered custom procs. There is no transparent shared Odin/Luau state
+  bridge; see [App integration](#app-integration).
 
 ## Hot reload and state preservation
 
@@ -113,12 +119,59 @@ nullable, union, and nested object fields use their declared variants/defaults.
 Invalid schemas (for example a bare `{ count = s.number(0) }` passed as
 `M.schema`) fail load/reload with a `chiib.schema` error naming the bad path.
 
+
+## App integration
+
+`chiib new --lang luau` generates a Luau app: `scripts/app.luau` owns the app
+state and UI, while `src/main.odin` is a thin host that installs logging, the
+Luau runtime, and the dev inspector/remote bridge:
+
+```odin
+setup :: proc(a: ^app.Context) {
+	logging.install(a)
+	when ui.CHIIB_INSPECT {
+		inspect.install(a, {})
+		remote.install(a, {app_name = "my_app", port = 9229, dev_mode = true})
+	}
+	luau.install(a, {
+		script = {name = "app.luau", source = INITIAL_LUAU},
+		on_log = on_luau_log,
+	})
+	when ui.CHIIB_INSPECT {
+		_ = luau.install_remote(a) // script.reload + debug.*
+	}
+}
+
+build :: proc(a: ^app.Context, ctx: ^ui.Context) {
+	rerr := luau.render_primary(a, ctx, .Return)
+	// overlay the error badge in the host
+}
+```
+
+`luau.install` registers the `Runtime` service (via `luau.runtime(a)`), loads an
+optional initial script, and registers teardown on app shutdown. Helpers:
+`luau.load_script`, `luau.primary_module`, `luau.render_primary`,
+`luau.reload_primary`. `luau.install_remote` wires the installed runtime to the
+installed `inspect/remote.Server` for `script.reload` and `debug.*`; call it
+inside `when ui.CHIIB_INSPECT`. Callback options receive `^app.Context`, so
+they use `app.state`/service accessors instead of raw `user` pointers.
+
+Odin apps can also embed Luau as an isolated scripted subtree (see
+`examples/luau_demo`): install `chiib:luau` on the app context, render the
+module inside a host layout, and expose explicit operations through
+`chiib:plugin` methods or `luau.register_proc`. The script keeps its own
+`init/frame(state)` table and `schema`/`migrate` rules; Odin state roots are for
+Odin-owned state and the inspector. If you need a dynamic scripted app, use a
+Luau project rather than sharing one mutable state across both languages.
+
 ## Updating scripts
 
 Luau scripts are not pushed automatically when saved. Update a live session
-explicitly with `chiib push <file.luau>` (or the VS Code `chiib: Push Luau File`
-command). `chiib push --watch` is an explicit opt-in for continuous pushing;
-the VS Code extension also leaves `chiib.pushLuauOnSave` disabled by default.
+explicitly with `chiib reload [<file.luau>]` (project-aware; pushes the active
+script or `luau_entry`) or `chiib push <file.luau>` (or the VS Code
+`chiib: Reload App` / `chiib: Push Luau File` commands). `chiib push --watch` is
+an explicit opt-in for continuous pushing; the VS Code extension also leaves
+`chiib.pushLuauOnSave` disabled by default.
 
 ## Logging and hot-reload failures
 

@@ -1,5 +1,5 @@
-// Package luau embeds the Luau scripting runtime inside chiib for hybrid
-// Odin + Luau UI, OTA updates, and sandboxed/self-modifying applets.
+// Package luau embeds the Luau scripting runtime inside chiib for Luau-owned
+// apps, Odin-hosted scripted applets, OTA updates, and sandboxed modules.
 //
 // FFI is isolated to `foreign.odin`; `ui` and `widgets` contain no foreign
 // blocks. Modules run in sandboxed environments with per-module memory caps,

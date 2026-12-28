@@ -55,8 +55,8 @@ Usage:
   chiib [global flags] <command> [args...]
 
 Project:
-  new <dir> [--lang odin|luau|hybrid] [--platform desktop|mobile|both] [--name N] [--package P]
-                                    Scaffold a new chiib project with chiib.json
+  new <dir> [--lang odin|luau] [--platform desktop|mobile|both] [--name N] [--package P]
+                                    Scaffold a new Odin or Luau chiib project with chiib.json
   manifest                          Show resolved chiib.json project manifest
   sync-types [<dir>]                Write/update .chiib/chiib.d.luau for luau-lsp
   config [--android-sdk P] [--android-ndk P] [--java-home P]
@@ -69,6 +69,7 @@ Build & run:
   build-apk [<app_dir>] [flags]     Build Android APK using chiib.json (abis/permissions)
   push [<file.luau>] [--watch] [--fresh]
                                     Explicitly push Luau source (reads luau_entry; --fresh discards module state)
+  reload [<file.luau>] [--fresh]    Reload the live app (auto-detected: Odin hot DLL reload or Luau push)
   devtools [--app <dir>]            Launch native chiib-inspect companion window
   debug [<app_dir>] [--target ID]   Prepare Odin LLDB debug binary (desktop) or lldb-server (Android)
 
@@ -85,7 +86,7 @@ Targets & devices:
   android mdns-find --service NAME  Find the pairing endpoint for a QR service name
 
 Live protocol control is in chiib-rpc:
-  chiib-rpc hot reload              Trigger hot reload in a live chiib-hot host
+  chiib-rpc hot reload              Low-level Odin chiib-hot DLL reload (use 'chiib reload' for projects)
   chiib-rpc tree | logs | state     Query a live remote inspector target
 
 Global flags:
@@ -186,18 +187,17 @@ cmd_new :: proc(o: ^Opts) -> int {
 
 	switch strings.to_lower(o.lang, context.temp_allocator) {
 	case "":
-	case "odin":   lang = .Odin
-	case "luau":   lang = .Luau
-	case "hybrid": lang = .Hybrid
+	case "odin": lang = .Odin
+	case "luau": lang = .Luau
 	case:
-		return fail(o, fmt.tprintf("new: unknown --lang '%s' (expected odin|luau|hybrid)", o.lang), 2)
+		return fail(o, fmt.tprintf("new: unknown --lang '%s' (expected odin|luau)", o.lang), 2)
 	}
 
 	switch strings.to_lower(o.platform, context.temp_allocator) {
 	case "":
-	case "desktop":        plat = .Desktop
-	case "mobile":         plat = .Mobile
-	case "both", "hybrid": plat = .Both
+	case "desktop": plat = .Desktop
+	case "mobile":  plat = .Mobile
+	case "both":    plat = .Both
 	case:
 		return fail(o, fmt.tprintf("new: unknown --platform '%s' (expected desktop|mobile|both)", o.platform), 2)
 	}
@@ -218,7 +218,14 @@ cmd_new :: proc(o: ^Opts) -> int {
 			lang:     string `json:"lang"`,
 			platform: string `json:"platform"`,
 		}
-		print_json(Out{ok = true, dir = o.pos[0], lang = fmt.tprintf("%v", lang), platform = fmt.tprintf("%v", plat)})
+		lang_name := lang == .Luau ? "luau" : "odin"
+		plat_name := "desktop"
+		switch plat {
+		case .Desktop: plat_name = "desktop"
+		case .Mobile:  plat_name = "mobile"
+		case .Both:    plat_name = "both"
+		}
+		print_json(Out{ok = true, dir = o.pos[0], lang = lang_name, platform = plat_name})
 	} else {
 		fmt.printf("Created chiib project at %s (%v / %v)\n", o.pos[0], lang, plat)
 	}
@@ -256,8 +263,20 @@ cmd_manifest :: proc(o: ^Opts) -> int {
 		print_json(m)
 		return 0
 	}
+	lang := dev.manifest_project_lang(&m)
+	if lang == .Unknown {
+		entry := len(m.entry) > 0 ? m.entry : "src"
+		lang = dev.detect_app_project_lang(fmt.tprintf("%s/%s", pdir, entry), context.temp_allocator)
+	}
+	lang_name := "unknown"
+	switch lang {
+	case .Odin: lang_name = "odin"
+	case .Luau: lang_name = "luau"
+	case .Unknown:
+	}
 	fmt.printf("project:     %s (%s)\n", m.name, pdir)
 	if len(m.chiib_version) > 0 { fmt.printf("chiib_ver:   %s\n", m.chiib_version) }
+	fmt.printf("lang:        %s\n", lang_name)
 	fmt.printf("entry:       %s\n", m.entry)
 	if len(m.luau_entry) > 0 { fmt.printf("luau_entry:  %s\n", m.luau_entry) }
 	if len(m.android.pkg) > 0 { fmt.printf("android.pkg: %s\n", m.android.pkg) }
@@ -306,8 +325,18 @@ cmd_run :: proc(o: ^Opts) -> int {
 		app_dir = fmt.tprintf("%s/%s", pdir, entry)
 	}
 	if len(app_dir) == 0 { return fail(o, "run: missing <app_dir> (and no chiib.json found)", 2) }
+	project_lang := dev.Project_Lang.Unknown
+	if has_m { project_lang = dev.manifest_project_lang(&m) }
+	if project_lang == .Unknown { project_lang = dev.detect_app_project_lang(app_dir, context.temp_allocator) }
 	use_hot := o.use_hot
-	if use_hot == nil && has_m { use_hot = m.hot }
+	if project_lang == .Luau {
+		if v, explicit := use_hot.?; explicit && v {
+			return fail(o, "run: Luau projects reload with `chiib reload` / `chiib push`; --hot (chiib-hot) is for Odin projects", 2)
+		}
+		use_hot = false
+	} else if use_hot == nil && has_m {
+		use_hot = m.hot
+	}
 	backend := len(o.backend) > 0 ? o.backend : (has_m ? m.backend : "")
 	abis: []string
 	if len(o.abi) > 0 {
@@ -365,6 +394,75 @@ cmd_run :: proc(o: ^Opts) -> int {
 	return state.exit_code
 }
 
+cmd_reload :: proc(o: ^Opts) -> int {
+	m, pdir, has_m := resolve_manifest_defaults(o)
+	arg := len(o.pos) > 0 ? o.pos[0] : ""
+	lang := dev.Project_Lang.Unknown
+	if has_m { lang = dev.manifest_project_lang(&m) }
+	if strings.has_suffix(strings.to_lower(arg, context.temp_allocator), ".luau") {
+		lang = .Luau
+	}
+	if lang == .Unknown {
+		app_dir := ""
+		if has_m {
+			entry := len(m.entry) > 0 ? m.entry : "src"
+			app_dir = fmt.tprintf("%s/%s", pdir, entry)
+		} else if len(arg) > 0 {
+			app_dir = arg
+		}
+		if len(app_dir) > 0 {
+			lang = dev.detect_app_project_lang(app_dir, context.temp_allocator)
+		}
+	}
+	if lang == .Luau {
+		return cmd_push(o)
+	}
+
+	sessions := dev.discover_sessions(context.temp_allocator)
+	defer dev.sessions_destroy(&sessions, context.temp_allocator)
+	found := false
+	sess: dev.Session
+	if len(o.session) > 0 {
+		sess, found = dev.resolve_session(sessions[:], o.session, .Hot_Host)
+	} else {
+		if has_m && len(m.name) > 0 {
+			sess, found = dev.resolve_session(sessions[:], m.name, .Hot_Host)
+		}
+		if !found {
+			sess, found = dev.resolve_session(sessions[:], "", .Hot_Host)
+		}
+	}
+	if !found {
+		return fail(o, "reload: no live chiib-hot host found for Odin project (run with --hot; Luau apps reload via `chiib reload <file.luau>`)")
+	}
+	reply, rok := dev.hot_ipc_call(sess, "reload", "", "", context.temp_allocator)
+	if !rok { return fail(o, "reload: chiib-hot IPC reload failed") }
+	Resp :: struct {
+		ok:         bool   `json:"ok"`,
+		error:      string `json:"error"`,
+		generation: u64    `json:"generation"`,
+		reloads:    u64    `json:"reloads"`,
+	}
+	resp: Resp
+	if uerr := json.unmarshal(reply, &resp, allocator = context.temp_allocator); uerr != nil {
+		return fail(o, "reload: invalid chiib-hot response")
+	}
+	if !resp.ok { return fail(o, fmt.tprintf("reload: %s", resp.error)) }
+	if o.as_json {
+		Out :: struct {
+			ok:         bool   `json:"ok"`,
+			mode:       string `json:"mode"`,
+			session:    string `json:"session"`,
+			generation: u64    `json:"generation"`,
+			reloads:    u64    `json:"reloads"`,
+		}
+		print_json(Out{ok = true, mode = "odin-hot", session = sess.id, generation = resp.generation, reloads = resp.reloads})
+	} else {
+		fmt.printf("hot reloaded %s (generation %d, reloads %d)\n", sess.id, resp.generation, resp.reloads)
+	}
+	return 0
+}
+
 cmd_push :: proc(o: ^Opts) -> int {
 	path := len(o.pos) > 0 ? o.pos[0] : ""
 	if len(path) == 0 {
@@ -379,12 +477,22 @@ cmd_push :: proc(o: ^Opts) -> int {
 	do_one := proc(o: ^Opts, path: string) -> bool {
 		sess, ok := resolve_remote_session(o)
 		if !ok {
-			if !o.as_json { fmt.eprintln("chiib: push: no live remote inspector session found") }
+			if o.as_json {
+				Out_Err :: struct { ok: bool `json:"ok"`, error: string `json:"error"` }
+				print_json(Out_Err{ok = false, error = "push: no live remote inspector session found"})
+			} else {
+				fmt.eprintln("chiib: push: no live remote inspector session found")
+			}
 			return false
 		}
 		pok, perr := dev.push_luau_file(sess, path, o.module_name, context.temp_allocator, o.fresh)
 		if !pok {
-			if !o.as_json { fmt.eprintf("chiib: push: %s\n", perr) }
+			if o.as_json {
+				Out_Err :: struct { ok: bool `json:"ok"`, error: string `json:"error"` }
+				print_json(Out_Err{ok = false, error = fmt.tprintf("push: %s", perr)})
+			} else {
+				fmt.eprintf("chiib: push: %s\n", perr)
+			}
 			return false
 		}
 		if o.as_json {
@@ -887,6 +995,7 @@ run :: proc() -> int {
 	case "stop":       return cmd_stop(&o)
 	case "run":        return cmd_run(&o)
 	case "push":       return cmd_push(&o)
+	case "reload":     return cmd_reload(&o)
 	case "open":       return cmd_open(&o)
 	case "doctor":     return cmd_doctor(&o)
 	case "android":    return cmd_android(&o)
@@ -894,7 +1003,7 @@ run :: proc() -> int {
 	case "devtools":   return cmd_devtools(&o)
 	case "inspect":
 		return fail(&o, "inspect was split: use `chiib devtools` for the companion window; hot controls are in `chiib-rpc hot inspect`", 2)
-	case "reload", "rollback", "reset-state", "info", "stats", "wake", "quit",
+	case "rollback", "reset-state", "info", "stats", "wake", "quit",
 	     "hello", "tree", "state", "logs", "profile", "freeze", "unfreeze", "pick", "dap":
 		return fail(&o, fmt.tprintf("'%s' moved to chiib-rpc / chiib-dap (see chiib-rpc --help)", o.cmd), 2)
 	case:

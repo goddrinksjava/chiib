@@ -1,5 +1,5 @@
 --!strict
--- Hybrid Luau applet for examples/luau_demo.
+-- Embedded Luau applet for examples/luau_demo (script-owned state).
 -- Edit and save this file while luau_demo is running, then push it explicitly
 -- with `chiib push examples/luau_demo/applet.luau` (or click Reload in the app).
 -- State is preserved via `chiib.schema`, and syntax/runtime errors are isolated
@@ -76,7 +76,7 @@ local function frame(state: State)
 		end)
 
 		-- Custom Odin widget invoked directly from Luau:
-		chiib.call("odin_status_pill", "Hybrid Odin widget called from Luau", state.count)
+		chiib.call("odin_status_pill", "Odin widget called from Luau", state.count)
 	end)
 end
 

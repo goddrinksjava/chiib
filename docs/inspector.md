@@ -80,6 +80,29 @@ command lists, settings, and extensions. F12-style overlay inspection is
 desktop-only; the Android shell has no overlay UI routing, so mobile uses the
 companion + target-side pick/capture runtime.
 
+In app-runtime projects (`docs/app.md`), install the inspector and remote server
+from the app setup callback:
+
+```odin
+setup :: proc(a: ^app.Context) {
+	logging.install(a)
+	plug.install(a)
+	when ui.CHIIB_INSPECT {
+		inspect.install(a, {})
+		remote.install(a, {app_name = "my_app", port = 9229, dev_mode = true})
+	}
+	luau.install(a, {...})
+	when ui.CHIIB_INSPECT {
+		_ = luau.install_remote(a) // script.reload + debug.*
+	}
+}
+```
+
+`inspect.install` mirrors `app.set_state` / `app.state_register_root` roots into
+the State tab automatically and shares the `chiib:logging` ring with the Logs
+tab and remote snapshots. Low-level `inspect_init` / `inspect_attach` /
+`inspect_set_tick_callback` remain available for custom hosts.
+
 ### Hotkeys
 
 In dev builds (`CHIIB_INSPECT=true`), unset `Inspector_Hotkeys` fields default
@@ -87,16 +110,16 @@ to `F12` (toggle), `Ctrl+Shift+C` (pick), and `Ctrl+Shift+F` (freeze). Opt out
 per chord with `disabled = true` or override with an explicit chord:
 
 ```odin
-ins.inspect_init(
-	&ctrl,
-	hotkeys = ins.Inspector_Hotkeys{
+inspect.install(a, {
+	hotkeys = inspect.Inspector_Hotkeys{
 		toggle_inspector = {disabled = true}, // or an explicit chord
 	},
-)
+})
 ```
 
-Release builds (`CHIIB_INSPECT=false`) leave unset chords unbound. The overlay
-can always be controlled with
+The same options work with low-level `inspect_init`. Release builds
+(`CHIIB_INSPECT=false`) leave unset chords unbound. The overlay can always be
+controlled with
 `chiib-rpc hot inspect <toggle|on|off|freeze|unfreeze|pick|capture>`.
 
 ## Dev vs release builds
@@ -104,8 +127,10 @@ can always be controlled with
 `CHIIB_INSPECT` is a compile-time define (`#config(CHIIB_INSPECT, false)`):
 
 - **Release default:** plain `odin build` / `chiib build-apk` do not pass it.
-  Hosts guard inspector bootstrap, remote server, tick callback, pick gate,
-  capture, and extensions with `when ui.CHIIB_INSPECT`.
+  Hosts guard `inspect.install`, `remote.install`, `luau.install_remote`, and
+  any low-level inspector bootstrap with `when ui.CHIIB_INSPECT`. Installers
+  own the shell hook, tick callback, pick gate, capture, and extension teardown
+  so app code only needs the one dev block.
 - **Dev runs set it:** `chiib run --inspect` (desktop and Android via
   `scripts/build-android-apk.sh --inspect`), VS Code's
   `chiib.runWithInspector` default, and `chiib-hot` (which also builds loaded

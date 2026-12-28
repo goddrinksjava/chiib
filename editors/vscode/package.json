@@ -2,7 +2,7 @@
   "name": "chiib-vscode",
   "displayName": "chiib DevTools",
   "description": "VS Code integration for chiib (Odin + Luau UI): target picker, Run/Stop, Hot Reload, explicit Luau push, native DevTools Companion, and luau-lsp wiring.",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "publisher": "chiib",
   "license": "Zlib",
   "repository": {
@@ -87,7 +87,7 @@
       },
       {
         "command": "chiib.reload",
-        "title": "chiib: Hot Reload",
+        "title": "chiib: Reload App (Odin Hot / Luau Push)",
         "icon": "$(debug-restart)"
       },
       {
@@ -266,6 +266,12 @@
         "key": "ctrl+shift+f5",
         "mac": "cmd+shift+f5",
         "when": "chiib.isProject && editorTextFocus && resourceExtname == .odin"
+      },
+      {
+        "command": "chiib.reload",
+        "key": "ctrl+shift+f5",
+        "mac": "cmd+shift+f5",
+        "when": "chiib.isProject && editorTextFocus && resourceExtname == .luau"
       }
     ],
     "configuration": {

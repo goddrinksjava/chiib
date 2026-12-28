@@ -27,6 +27,7 @@ remote inspection, and zero-bloat developer tooling.
   atomic KV/file storage, clipboard, intents/launcher, share, device info,
   haptics, notifications, runtime Android permissions, secure storage, file
   picker, biometrics, and LAN probes.
+- **App runtime (`chiib:app`)**: app-scoped context with typed services, named state roots, composed shell hooks, ordered lifecycle installers (`inspect.install`, `remote.install`, `luau.install`, `logging.install`, `storage.install`, `capabilities.install`, `plugin.install`), and a thin desktop runner.
 - **Developer experience (`chiib:dev`, `chiib`, `chiib-rpc`, `chiib-dap`, `chiib-hot`, `chiib-inspect`, VS Code / Zed)**:
   State-preserving DLL hot reload, explicit Luau push (`chiib push`; `--watch` is opt-in),
   zero-ceremony session discovery, native DevTools Companion window (Tree with
@@ -50,12 +51,14 @@ sh scripts/install-tools.sh
 Scaffold and run a new project:
 
 ```sh
-chiib new my_app --lang odin --platform desktop   # --lang odin|luau|hybrid, --platform desktop|mobile|both
+chiib new my_app --lang odin --platform desktop   # --lang odin|luau, --platform desktop|mobile|both
 cd my_app
 chiib run --inspect
 ```
 
 Run `chiib doctor` to verify Odin, tools, Luau shims, Android SDK/NDK, and LSP setup.
+
+Choose the app model with `--lang`: **`odin`** apps own state/UI in Odin (with `chiib-hot` DLL reload on desktop), while **`luau`** apps keep app state/UI in `scripts/app.luau` behind a thin Odin host and reload scripts via `chiib reload` / `chiib push`. Odin and Luau state stay separate; Odin apps can still embed Luau subtrees through explicit `chiib:plugin`/custom-proc boundaries (`examples/luau_demo`).
 
 Dev inspection is opt-in at build time via `-define:CHIIB_INSPECT=true`
 (`chiib run --inspect`, or VS Code's default `chiib.runWithInspector`). Release
@@ -103,6 +106,7 @@ chiib run examples/mobile_demo --target <adb_serial>
 ## Documentation & License
 
 - Architecture: [docs/architecture.md](docs/architecture.md)
+- App runtime & installers: [docs/app.md](docs/app.md)
 - CLI tools: [docs/cli.md](docs/cli.md)
 - Inspector & DevTools Companion: [docs/inspector.md](docs/inspector.md)
 - Roadmap: [docs/roadmap.md](docs/roadmap.md)

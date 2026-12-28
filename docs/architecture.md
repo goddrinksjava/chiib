@@ -18,6 +18,7 @@
 | `backends/vulkan` | Wayland/Android surface + scene renderer + cached partial present + canvas host | UI logic |
 | `backends/software` | CPU rasterizer over `render.Cmd` (headless conformance & fallback) | UI logic |
 | `shell` | Main loop, multi-window lifecycle, tray/shortcuts/drag/clipboard/IME/SVG cache, `Frame_Hook` | Layout logic |
+| `app` | App-scoped runtime: typed services, state-root registry, shell hook composition, ordered lifecycle hooks, `run` helper | Layout logic, platform calls |
 | `audio` / `video` | Optional PipeWire/AAudio audio & FFmpeg/MediaCodec video playback | UI logic |
 | `http` / `storage` | HTTP/1.1 + WebSockets client, sandboxed atomic KV/file storage | UI logic |
 | `plugin` / `capabilities` | Policy-gated `MethodChannel`/`EventChannel` bridge + standard desktop/Android capability modules | Scripting VM internals |
@@ -56,3 +57,4 @@ reference them.
 - **Static FreeType + HarfBuzz on Android:** Android's public NDK blocks private system `libfreetype.so`/`libharfbuzz.so`, and Java-side `StaticLayout` adds JNI and bitmap-upload overhead. Bundling minimal static FreeType + HarfBuzz paired with NDK `ASystemFontIterator` keeps shaping zero-JNI and cross-platform consistent.
 - **Luau + language-agnostic `chiib:plugin`:** Luau provides fast sandboxed `--!strict` scripting with frame CPU/memory budgets and coroutines; native capabilities sit behind a tagged-value `MethodChannel`/`EventChannel` registry shared across Odin, Luau, and C-ABI (`chiib:bindings`).
 - **Shared `chiib:dev` + ultra-thin IDE extensions:** Target discovery, session management, launching, explicit Luau push, and DAP debugging live in `chiib:dev` / `chiib` / `chiib-rpc` / `chiib-dap` so CLI, native `chiib-inspect`, VS Code, and Zed never diverge.
+- **App-scoped runtime (`chiib:app`):** `app.Context` keeps long-lived services, typed state roots, and ordered lifecycle hooks out of app `State`; `ui.Context.host` links window frames back to it. Per-package installers (`inspect.install`, `remote.install`, `luau.install`, `logging.install`, ...) wire shell hooks, teardown, and dev-only bootstrap in one place. Odin projects own state in app roots; Luau projects own state in the script table behind a thin host (see `docs/app.md`).

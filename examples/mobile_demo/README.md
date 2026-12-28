@@ -5,6 +5,8 @@ Interactive Material 3 mobile widget showcase running on desktop (390×844) or A
 - `chiib:storage`: sandboxed atomic KV persistence
 - `chiib:inspect/remote`: live remote inspector server on port `9229` in dev builds (`CHIIB_INSPECT=true`)
 
+Uses `chiib:app` installers for logging/storage/inspector/remote services (`docs/app.md`).
+
 ## Run
 
 ```sh

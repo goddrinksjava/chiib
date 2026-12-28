@@ -1,5 +1,10 @@
 # Hot reload — host contract
 
+chiib has two app models with distinct reload paths:
+
+- **Odin projects (`lang: "odin"`)** reload the native app through `chiib-hot` DLL swap (`chiib reload`, `chiib run` with hot enabled, or low-level `chiib-rpc hot reload`).
+- **Luau projects (`lang: "luau"`)** keep app state/UI in `scripts/app.luau` behind a thin Odin host; `chiib reload` / `chiib push` sends `script.reload` to the live remote inspector. `chiib run` never launches a Luau project under `chiib-hot`. `chiib.json` records `lang`, and `chiib` / the VS Code extension use it to route the Reload command automatically (legacy manifests fall back to `luau_entry`/source detection).
+
 `chiib-hot` (shell + backend + `hot` package in the host; driven by
 `chiib run --hot` and `chiib-rpc hot ...`) loads the app as a dll exporting `chiib_hot_init/frame/shutdown`. Normal builds
 (`odin build app`) contain no reload code; hot builds add

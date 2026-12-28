@@ -147,7 +147,7 @@ panel_view_from_context :: proc(
 	v.state_diff = ctrl != nil ? ctrl.state_diff[:] : nil
 	v.logs = ctrl != nil ? ctrl.logs : nil
 	v.log_tags = ctrl != nil ? ctrl.log_tags : nil
-	v.log_ring = ctrl != nil ? &ctrl.log_ring : nil
+	v.log_ring = ctrl != nil ? inspect_log_ring(ctrl) : nil
 	v.is_replay = is_replay
 	v.target_frozen = ctrl != nil && ctrl.frozen
 	v.capture_w = app_ctx != nil && app_ctx.avail.x > 0 ? f32(app_ctx.avail.x) : 800

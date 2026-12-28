@@ -127,7 +127,9 @@ Controller :: struct {
 	log_state:       wdg.Log_View_State,
 	log_filter:      wdg.Log_Filter_State,
 	log_ring:        Log_Ring,
+	log_ring_external: ^Log_Ring, // optional shared ring (e.g. chiib:logging app service)
 	logs:            []wdg.Log_Line, // optional caller-supplied log slice (overrides log_ring when non-empty)
+	remote_active:   bool, // remote.Server is attached (keeps instrumentation enabled)
 	log_tags:        []string,
 	extensions:      [dynamic]Extension,
 	timeline_state:   Timeline_State,
@@ -204,7 +206,7 @@ inspect_destroy :: proc(ctrl: ^Controller) {
 	ctrl^ = {}
 }
 
-@(private = "file")
+@(private = "package")
 resolve_hotkeys :: proc(ctrl: ^Controller) {
 	ctrl.shell_hk_len = 0
 	add :: proc(ctrl: ^Controller, hk: Hotkey, action: u32) {
@@ -260,8 +262,10 @@ inspect_set_tick_callback :: proc(
 	ctrl.tick_user = user
 }
 
-// inspect_attach registers `ctrl` with `s` via the public shell.Frame_Hook seam.
-inspect_attach :: proc(ctrl: ^Controller, s: ^sh.Shell) {
+// inspect_bind_shell attaches `ctrl` to a shell without installing a
+// Frame_Hook (chiib:app composes hooks and owns the shell hook).
+@(private = "package")
+inspect_bind_shell :: proc(ctrl: ^Controller, s: ^sh.Shell) {
 	if ctrl == nil || s == nil { return }
 	ctrl.shell = s
 	ctrl.attached = true
@@ -269,6 +273,12 @@ inspect_attach :: proc(ctrl: ^Controller, s: ^sh.Shell) {
 		sh.shell_init_overlay_context(s, &ctrl.overlay_ctx)
 		ctrl.overlay_inited = true
 	}
+}
+
+// inspect_attach registers `ctrl` with `s` via the public shell.Frame_Hook seam.
+inspect_attach :: proc(ctrl: ^Controller, s: ^sh.Shell) {
+	if ctrl == nil || s == nil { return }
+	inspect_bind_shell(ctrl, s)
 	sh.shell_set_frame_hook(s, sh.Frame_Hook{
 		overlay = sh.Overlay_Hook{
 			get_ctx     = hook_get_ctx,
@@ -290,11 +300,32 @@ inspect_attach :: proc(ctrl: ^Controller, s: ^sh.Shell) {
 inspect_detach :: proc(ctrl: ^Controller) {
 	if ctrl == nil || !ctrl.attached { return }
 	thumb_preview_destroy(&ctrl.thumb_preview, ctrl.shell)
-	if ctrl.shell != nil {
+	if ctrl.shell != nil && ctrl.shell.frame_hook.user == rawptr(ctrl) {
 		sh.shell_set_frame_hook(ctrl.shell, {})
 	}
 	ctrl.shell = nil
 	ctrl.attached = false
+}
+
+// inspect_set_remote_active marks that a remote Server is attached so frame
+// instrumentation stays enabled while the overlay is closed.
+inspect_set_remote_active :: proc(ctrl: ^Controller, active: bool) {
+	if ctrl == nil { return }
+	ctrl.remote_active = active
+}
+
+// inspect_controller_frame_hook returns the shell overlay hook provided by
+// `ctrl` (for chiib:app.set_overlay composition).
+@(private = "package")
+inspect_controller_overlay_hook :: proc() -> sh.Overlay_Hook {
+	return sh.Overlay_Hook{
+		get_ctx     = hook_get_ctx,
+		frozen      = hook_frozen,
+		pick_armed  = hook_pick_armed,
+		build       = hook_overlay_build,
+		replay_cmds = hook_replay_cmds,
+		wants_frame = hook_wants_frame,
+	}
 }
 
 @(private = "package")
@@ -389,7 +420,7 @@ inspect_clear_dll_views :: proc(ctrl: ^Controller) {
 
 // --- Shell Frame_Hook callbacks ---------------------------------------------
 
-@(private = "file")
+@(private = "package")
 hook_get_ctx :: proc(s: ^sh.Shell, key: sh.Window_Key, user: rawptr) -> ^ui.Context {
 	_ = s; _ = key
 	ctrl := cast(^Controller)user
@@ -401,21 +432,21 @@ hook_get_ctx :: proc(s: ^sh.Shell, key: sh.Window_Key, user: rawptr) -> ^ui.Cont
 	return nil
 }
 
-@(private = "file")
+@(private = "package")
 hook_frozen :: proc(s: ^sh.Shell, key: sh.Window_Key, user: rawptr) -> bool {
 	_ = s; _ = key
 	ctrl := cast(^Controller)user
 	return ctrl != nil && (ctrl.frozen || ctrl.scrub_index >= 0)
 }
 
-@(private = "file")
+@(private = "package")
 hook_pick_armed :: proc(s: ^sh.Shell, key: sh.Window_Key, user: rawptr) -> bool {
 	_ = s; _ = key
 	ctrl := cast(^Controller)user
 	return ctrl != nil && ctrl.pick_armed
 }
 
-@(private = "file")
+@(private = "package")
 hook_replay_cmds :: proc(s: ^sh.Shell, key: sh.Window_Key, user: rawptr) -> ^r.CmdList {
 	_ = s; _ = key
 	ctrl := cast(^Controller)user
@@ -426,7 +457,7 @@ hook_replay_cmds :: proc(s: ^sh.Shell, key: sh.Window_Key, user: rawptr) -> ^r.C
 	return nil
 }
 
-@(private = "file")
+@(private = "package")
 hook_wants_frame :: proc(s: ^sh.Shell, key: sh.Window_Key, now_ms: i64, user: rawptr) -> bool {
 	_ = s; _ = key; _ = now_ms
 	ctrl := cast(^Controller)user
@@ -478,7 +509,7 @@ controller_step_playback :: proc(ctrl: ^Controller, now_ms: i64) {
 	}
 }
 
-@(private = "file")
+@(private = "package")
 hook_on_hotkey :: proc(s: ^sh.Shell, key: sh.Window_Key, action: u32, user: rawptr) {
 	_ = s; _ = key
 	ctrl := cast(^Controller)user
@@ -514,7 +545,7 @@ hook_on_hotkey :: proc(s: ^sh.Shell, key: sh.Window_Key, action: u32, user: rawp
 	}
 }
 
-@(private = "file")
+@(private = "package")
 hook_on_tick :: proc(s: ^sh.Shell, key: sh.Window_Key, ctx: ^ui.Context, now_ms: i64, user: rawptr) {
 	_ = s; _ = key; _ = now_ms
 	ctrl := cast(^Controller)user
@@ -523,12 +554,12 @@ hook_on_tick :: proc(s: ^sh.Shell, key: sh.Window_Key, ctx: ^ui.Context, now_ms:
 	}
 }
 
-@(private = "file")
+@(private = "package")
 hook_on_frame_start :: proc(s: ^sh.Shell, key: sh.Window_Key, ctx: ^ui.Context, frame_seq: u64, now_ms: i64, user: rawptr) {
 	ctrl := cast(^Controller)user
 	if ctrl == nil { return }
 	// Keep instrumentation flags synced with active inspector/capture/remote host.
-	remote_on := ctrl.tick_cb != nil || ctrl.frozen
+	remote_on := ctrl.remote_active || ctrl.tick_cb != nil || ctrl.frozen
 	ctx.inspect_enabled = ctrl.open || ctrl.capture.enabled || remote_on
 	ctx.profile_enabled = ctrl.open || ctrl.capture.enabled || remote_on
 	if ctrl.capture.enabled {
@@ -539,7 +570,7 @@ hook_on_frame_start :: proc(s: ^sh.Shell, key: sh.Window_Key, ctx: ^ui.Context, 
 	}
 }
 
-@(private = "file")
+@(private = "package")
 hook_on_frame :: proc(s: ^sh.Shell, key: sh.Window_Key, obs: sh.Frame_Observation, user: rawptr) {
 	ctrl := cast(^Controller)user
 	if ctrl == nil { return }
@@ -561,7 +592,7 @@ hook_on_frame :: proc(s: ^sh.Shell, key: sh.Window_Key, obs: sh.Frame_Observatio
 	}
 }
 
-@(private = "file")
+@(private = "package")
 hook_overlay_build :: proc(s: ^sh.Shell, key: sh.Window_Key, overlay_ctx: ^ui.Context, app_ctx: ^ui.Context, user: rawptr) {
 	_ = s; _ = key
 	ctrl := cast(^Controller)user

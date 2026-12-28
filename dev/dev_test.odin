@@ -163,7 +163,7 @@ test_manifest_and_android_xml_and_scaffold :: proc(t: ^testing.T) {
 		name        = "My Cool App",
 		android_pkg = "com.example.cool",
 		chiib_root  = "/opt/chiib",
-		lang        = .Hybrid,
+		lang        = .Luau,
 		platform    = .Both,
 	})
 	defer delete(err_msg)
@@ -180,6 +180,9 @@ test_manifest_and_android_xml_and_scaffold :: proc(t: ^testing.T) {
 	testing.expect(t, mok)
 	testing.expect_value(t, m.schema, DEFAULT_SCHEMA_URL)
 	testing.expect_value(t, m.name, "My Cool App")
+	testing.expect_value(t, m.lang, "luau")
+	testing.expect_value(t, manifest_project_lang(&m), Project_Lang.Luau)
+	testing.expect_value(t, detect_app_project_lang(fmt.tprintf("%s/src", tmp)), Project_Lang.Luau)
 	testing.expect_value(t, m.entry, "src")
 	testing.expect_value(t, m.luau_entry, "scripts/app.luau")
 	testing.expect_value(t, m.android.pkg, "com.example.cool")
@@ -213,8 +216,13 @@ test_manifest_and_android_xml_and_scaffold :: proc(t: ^testing.T) {
 	main_src := string(main_bytes)
 	testing.expect(t, strings.contains(main_src, "on_log"))
 	testing.expect(t, strings.contains(main_src, "log.errorf"))
-	testing.expect(t, strings.contains(main_src, "wake = wake_remote"))
+	testing.expect(t, strings.contains(main_src, "luau.install"))
+	testing.expect(t, strings.contains(main_src, "remote.install"))
+	testing.expect(t, strings.contains(main_src, "app.build_trampoline"))
 	testing.expect(t, strings.contains(main_src, "when ui.CHIIB_INSPECT"))
+	// Luau app host is thin: no Odin app State struct or Odin host toolbar.
+	testing.expect(t, !strings.contains(main_src, "State :: struct"))
+	testing.expect(t, !strings.contains(main_src, "ODIN + LUAU"))
 
 	// Pure desktop Odin project should NOT create an android/ folder.
 	tmp_desk := fmt.tprintf("/tmp/chiib-dev-desk-%d", os.get_pid())
@@ -223,6 +231,38 @@ test_manifest_and_android_xml_and_scaffold :: proc(t: ^testing.T) {
 	defer delete(err_d)
 	testing.expect(t, ok_d)
 	testing.expect(t, !os.exists(fmt.tprintf("%s/android", tmp_desk)))
+	desk_main, desk_err := os.read_entire_file_from_path(fmt.tprintf("%s/src/main.odin", tmp_desk), context.allocator)
+	defer delete(desk_main)
+	testing.expect(t, desk_err == nil)
+	testing.expect(t, strings.contains(string(desk_main), "chiib:hot"))
+	desk_manifest, desk_mpath, desk_ok := find_manifest(tmp_desk, context.temp_allocator)
+	testing.expect(t, desk_ok)
+	dm, dmok := load_manifest(desk_manifest, context.allocator)
+	defer manifest_destroy(&dm)
+	_ = desk_mpath
+	testing.expect(t, dmok)
+	testing.expect_value(t, dm.lang, "odin")
+	testing.expect_value(t, manifest_project_lang(&dm), Project_Lang.Odin)
+}
+
+
+@(test)
+test_project_lang_detection_and_fallback :: proc(t: ^testing.T) {
+	// Explicit lang wins even if legacy luau_entry is present.
+	m := Manifest{lang = "odin", luau_entry = "scripts/app.luau"}
+	testing.expect_value(t, manifest_project_lang(&m), Project_Lang.Odin)
+	m2 := Manifest{lang = "luau"}
+	testing.expect_value(t, manifest_project_lang(&m2), Project_Lang.Luau)
+	m3 := Manifest{luau_entry = "scripts/app.luau"}
+	testing.expect_value(t, manifest_project_lang(&m3), Project_Lang.Luau)
+	testing.expect_value(t, manifest_project_lang(&Manifest{}), Project_Lang.Unknown)
+
+	tmp := fmt.tprintf("/tmp/chiib-lang-fallback-%d", os.get_pid())
+	defer _ = os.remove_all(tmp)
+	testing.expect(t, os.make_directory_all(fmt.tprintf("%s/src", tmp)) == nil)
+	content := `{"name":"legacy","entry":"src","luau_entry":"scripts/app.luau"}`
+	_ = os.write_entire_file(fmt.tprintf("%s/chiib.json", tmp), transmute([]u8)content)
+	testing.expect_value(t, detect_app_project_lang(fmt.tprintf("%s/src", tmp)), Project_Lang.Luau)
 }
 
 @(test)
@@ -230,10 +270,10 @@ test_shim_archive_url_uses_release_tag :: proc(t: ^testing.T) {
 	if v, ok := os.lookup_env("CHIIB_SHIMS_URL", context.temp_allocator); ok && len(v) > 0 {
 		return // explicit environment override takes precedence
 	}
-	url := shim_archive_url("0.4.0", context.temp_allocator)
-	testing.expect(t, strings.contains(url, "/releases/download/v0.4.0/chiib-shims-linux-x86_64.tar.gz"))
-	url_v := shim_archive_url("v0.4.0", context.temp_allocator)
-	testing.expect(t, strings.contains(url_v, "/releases/download/v0.4.0/"))
+	url := shim_archive_url("0.5.0", context.temp_allocator)
+	testing.expect(t, strings.contains(url, "/releases/download/v0.5.0/chiib-shims-linux-x86_64.tar.gz"))
+	url_v := shim_archive_url("v0.5.0", context.temp_allocator)
+	testing.expect(t, strings.contains(url_v, "/releases/download/v0.5.0/"))
 }
 
 @(test)

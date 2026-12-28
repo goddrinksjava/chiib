@@ -38,7 +38,7 @@ let reloadStatus: vscode.StatusBarItem;
 let inspStatus: vscode.StatusBarItem;
 let output: vscode.OutputChannel | undefined;
 let globalVersionsRoot = '';
-let extensionVersion = '0.4.0';
+let extensionVersion = '0.5.0';
 let extensionRoot = '';
 let activeRunExecution: vscode.TaskExecution | undefined;
 let refreshTimer: NodeJS.Timeout | undefined;
@@ -93,16 +93,40 @@ function projectRoot(): string {
   return workspaceFolderRoot();
 }
 
-function readProjectVersion(): string | undefined {
+interface ChiibManifest {
+  chiib_version?: string;
+  name?: string;
+  lang?: string;
+  entry?: string;
+  luau_entry?: string;
+  hot?: boolean;
+  android?: unknown;
+}
+
+function readProjectManifest(): ChiibManifest | undefined {
   const manifestPath = path.join(projectRoot(), 'chiib.json');
   if (!fs.existsSync(manifestPath)) return undefined;
   try {
-    const m = JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as { chiib_version?: string };
-    const v = m.chiib_version?.trim();
-    return v && v.length > 0 ? v : undefined;
+    return JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as ChiibManifest;
   } catch {
     return undefined;
   }
+}
+
+function projectLang(): 'odin' | 'luau' | undefined {
+  const m = readProjectManifest();
+  if (!m) return undefined;
+  const explicit = (m.lang ?? '').trim().toLowerCase();
+  if (explicit === 'luau') return 'luau';
+  if (explicit === 'odin') return 'odin';
+  if (typeof m.luau_entry === 'string' && m.luau_entry.trim().length > 0) return 'luau';
+  return 'odin';
+}
+
+function readProjectVersion(): string | undefined {
+  const m = readProjectManifest();
+  const v = m?.chiib_version?.trim();
+  return v && v.length > 0 ? v : undefined;
 }
 
 function projectHasAndroid(): boolean {
@@ -413,9 +437,8 @@ let currentContext: vscode.ExtensionContext;
 async function cmdNewProject(): Promise<void> {
   const lang = await vscode.window.showQuickPick(
     [
-      { label: 'odin', description: 'Pure Odin app' },
-      { label: 'luau', description: 'Luau-first app (thin Odin host + reloadable scripts/app.luau)' },
-      { label: 'hybrid', description: 'Mixed Odin + Luau app (Odin host UI + embedded Luau applet)' },
+      { label: 'odin', description: 'Odin app (native state/UI; chiib-hot DLL reload on desktop)' },
+      { label: 'luau', description: 'Luau app (thin Odin host + reloadable scripts/app.luau)' },
     ],
     { placeHolder: 'Step 1/2: Select language' },
   );
@@ -530,25 +553,33 @@ function cmdStop(): void {
 }
 
 async function cmdReload(): Promise<void> {
-  const res = await execRpc(['hot', 'reload']);
+  const lang = projectLang();
+  const args = ['reload'];
+  const active = vscode.window.activeTextEditor?.document.uri.fsPath;
+  if (lang === 'luau' && active && active.endsWith('.luau')) args.push(active);
+  const res = await execChiib(args);
   if (res.code === 0) {
-    vscode.window.setStatusBarMessage('$(check) chiib: Hot reloaded', 2500);
+    const label = lang === 'luau' ? 'Luau script reloaded' : 'Hot reloaded';
+    vscode.window.setStatusBarMessage(`$(check) chiib: ${label}`, 2500);
   } else {
-    vscode.window.showErrorMessage(`chiib hot reload failed: ${res.stderr || res.stdout}`);
+    vscode.window.showErrorMessage(`chiib reload failed: ${res.stderr || res.stdout}`);
   }
 }
 
 async function cmdPushLuau(filePath?: string, silent = false): Promise<void> {
   const targetFile = filePath ?? vscode.window.activeTextEditor?.document.uri.fsPath;
-  if (!targetFile || !targetFile.endsWith('.luau')) {
+  const useManifestEntry = (!targetFile || !targetFile.endsWith('.luau')) && projectLang() === 'luau';
+  if (!useManifestEntry && (!targetFile || !targetFile.endsWith('.luau'))) {
     if (!silent) vscode.window.showWarningMessage('Open a .luau file to push.');
     return;
   }
-  const res = await execChiib(['push', targetFile], { quiet: silent });
+  const args = useManifestEntry ? ['push'] : ['push', targetFile as string];
+  const res = await execChiib(args, { quiet: silent });
   if (res.code === 0) {
-    vscode.window.setStatusBarMessage(`$(cloud-upload) chiib: Pushed ${path.basename(targetFile)}`, 2500);
+    const label = useManifestEntry ? 'Luau entry' : path.basename(targetFile as string);
+    vscode.window.setStatusBarMessage(`$(cloud-upload) chiib: Pushed ${label}`, 2500);
   } else if (silent) {
-    logLine(`chiib push on save failed for ${targetFile}: ${res.stderr || res.stdout}`);
+    logLine(`chiib push on save failed for ${targetFile ?? 'luau_entry'}: ${res.stderr || res.stdout}`);
   } else {
     vscode.window.showErrorMessage(`chiib push failed: ${res.stderr || res.stdout}`);
   }
@@ -911,6 +942,15 @@ async function scanManifestRoots(): Promise<string[]> {
   return roots;
 }
 
+function updateReloadStatus(): void {
+  if (!reloadStatus) return;
+  const lang = projectLang();
+  reloadStatus.text = '$(debug-restart)';
+  reloadStatus.tooltip = lang === 'luau'
+    ? 'Reload Luau app (chiib reload → push scripts/app.luau)'
+    : 'Hot Reload Odin app (chiib reload → chiib-hot DLL swap)';
+}
+
 function setupProjectUi(): void {
   if (projectUiReady) {
     if (!projectUiVisible) {
@@ -935,9 +975,8 @@ function setupProjectUi(): void {
   runStatus.show();
 
   reloadStatus = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 98);
-  reloadStatus.text = '$(debug-restart)';
-  reloadStatus.tooltip = 'Hot Reload (Odin)';
   reloadStatus.command = 'chiib.reload';
+  updateReloadStatus();
   reloadStatus.show();
 
   inspStatus = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 97);
@@ -979,7 +1018,10 @@ async function refreshProjectState(): Promise<void> {
   if (seq !== projectScanSeq) return;
   manifestRoots = roots;
   const isProject = roots.length > 0;
+  const lang = isProject ? projectLang() : undefined;
   await vscode.commands.executeCommand('setContext', 'chiib.isProject', isProject);
+  await vscode.commands.executeCommand('setContext', 'chiib.isLuauProject', lang === 'luau');
+  await vscode.commands.executeCommand('setContext', 'chiib.isOdinProject', lang === 'odin');
   await vscode.commands.executeCommand('setContext', 'chiib.hasAndroid', isProject && projectHasAndroid());
   if (!isProject) {
     await vscode.commands.executeCommand('setContext', 'chiib.hasAndroidDevice', false);
@@ -987,6 +1029,7 @@ async function refreshProjectState(): Promise<void> {
     return;
   }
   setupProjectUi();
+  updateReloadStatus();
   startRefreshTimer();
   if (!toolsChecked) {
     toolsChecked = true;

@@ -6,6 +6,7 @@ package inspect
 
 import "core:log"
 import "core:strings"
+import app "chiib:app"
 import lg "chiib:logging"
 import wdg "chiib:widgets"
 
@@ -33,7 +34,24 @@ log_ring_sync_ui :: proc(r: ^Log_Ring) -> ([]wdg.Log_Line, []string) {
 
 // --- Controller convenience & core:log.Logger adapter -----------------------
 
-// inspect_log_push appends a structured log entry to `ctrl.log_ring` and notifies
+// inspect_log_ring returns the ring the controller's Logs tab reads: the
+// shared logging.Log_Ring app service when installed, else ctrl.log_ring.
+inspect_log_ring :: proc(ctrl: ^Controller) -> ^Log_Ring {
+	if ctrl == nil { return nil }
+	if ctrl.log_ring_external != nil { return ctrl.log_ring_external }
+	return &ctrl.log_ring
+}
+
+// inspect_attach_logging binds the shared chiib:logging app service ring to
+// `ctrl` so overlay logs and remote logs observe the same entries.
+inspect_attach_logging :: proc(ctrl: ^Controller, a: ^app.Context) {
+	if ctrl == nil || a == nil { return }
+	if r := app.service_get(a, lg.Log_Ring); r != nil {
+		ctrl.log_ring_external = r
+	}
+}
+
+// inspect_log_push appends a structured log entry to the controller log ring and notifies
 // any registered extension `on_log` observers. Safe to call from any thread.
 inspect_log_push :: proc(
 	ctrl: ^Controller,
@@ -44,7 +62,7 @@ inspect_log_push :: proc(
 	ref: wdg.Log_Ref = {},
 ) {
 	if ctrl == nil { return }
-	log_ring_push(&ctrl.log_ring, level, tag, text, detail, ref)
+	log_ring_push(inspect_log_ring(ctrl), level, tag, text, detail, ref)
 	// Notify extensions (read-only view of the pushed line).
 	ln := wdg.Log_Line{
 		text      = text,

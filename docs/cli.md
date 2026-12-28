@@ -24,7 +24,7 @@ chiib [global flags] <command> [args...]
 ### Project commands
 
 ```sh
-chiib new <dir> [--lang odin|luau|hybrid] [--platform desktop|mobile|both]
+chiib new <dir> [--lang odin|luau] [--platform desktop|mobile|both]
                [--name N] [--package P] [--no-vendor] [--json]
 chiib manifest [<app_dir>] [--json]
 chiib sync-types [<dir>] [--json]
@@ -34,8 +34,8 @@ chiib open <file>[:<line>] [--editor code|zed]
 chiib version [--json]
 ```
 
-- `new` scaffolds `chiib.json`, `ols.json`, `.zed/tasks.json`, starter Odin/Luau sources, and optionally an editable `android/AndroidManifest.xml`. With vendoring enabled it runs `git submodule add` into `vendor/chiib`; pass `--no-vendor` to scaffold against an existing chiib checkout.
-- `manifest` resolves the nearest `chiib.json` and prints its effective fields (or JSON with `--json`).
+- `new` scaffolds `chiib.json` (with an explicit `lang`: `odin` or `luau`), `ols.json`, `.zed/tasks.json`, starter Odin/Luau sources, and optionally an editable `android/AndroidManifest.xml`. With vendoring enabled it runs `git submodule add` into `vendor/chiib`; pass `--no-vendor` to scaffold against an existing chiib checkout. Odin projects own state/UI in Odin; Luau projects use Luau-owned state/UI behind a thin Odin host.
+- `manifest` resolves the nearest `chiib.json` and prints its effective fields (including the resolved app `lang`) or JSON with `--json`.
 - `sync-types` writes `.chiib/chiib.d.luau` from the embedded type definitions used by `luau-lsp`.
 - `config` reads or writes machine-local SDK/NDK/JDK overrides in `$XDG_CONFIG_HOME/chiib/config.json` (or `~/.config/chiib/config.json`). Passing empty values clears an override.
 - `doctor` checks `odin`, chiib tools, Luau shims, Android SDK/NDK, JDK, `ols`, and `luau-lsp`. It exits `1` if a required tool is missing.
@@ -51,7 +51,7 @@ chiib devtools [--app <dir>] [--session <id>] [--host h] [--port p] [--token t]
 chiib debug [<app_dir>] [--target <desktop|adb_serial>] [--abi <abi>] [--inspect] [--json]
 ```
 
-- `run` reads `entry`, `hot`, `backend`, and `android.*` from `chiib.json` when `<app_dir>` is omitted. Desktop launches block until the app exits (except with `--json`, which starts the app in the background and prints its launch info including `pid`); Android builds, installs, and launches the APK. Pass `--inspect` to enable the remote inspector for a dev run (desktop standalone builds compile with `CHIIB_INSPECT=true`; Android APKs build with the same define and forward port `9229`). Release builds without `--inspect` compile out inspector instrumentation and do not start the remote server.
+- `run` reads `lang`, `entry`, `hot`, `backend`, and `android.*` from `chiib.json` when `<app_dir>` is omitted. Desktop launches block until the app exits (except with `--json`, which starts the app in the background and prints its launch info including `pid`); Android builds, installs, and launches the APK. Pass `--inspect` to enable the remote inspector for a dev run (desktop standalone builds compile with `CHIIB_INSPECT=true`; Android APKs build with the same define and forward port `9229`). Release builds without `--inspect` compile out inspector instrumentation and do not start the remote server. On desktop, Odin projects use `chiib-hot` when `hot` is true/detected; Luau projects never launch `chiib-hot` (their script reload path is `chiib reload`/`chiib push`).
 - `stop` terminates a desktop process by `--pid` (e.g. the `pid` printed by `chiib run --json`), stops an Android app with `--target <serial>` (using `android.package`), or sends `quit` to a live `chiib-hot` host.
 - `build-apk` uses `android.abis`, `android.package`, and `android/AndroidManifest.xml` from `chiib.json`, building a release APK through `scripts/build-android-apk.sh` (no inspector listener).
 - `devtools` starts the native `chiib-inspect` window; `chiib-inspect --help` lists its direct connection flags. See [inspector.md](inspector.md) for companion vs in-app overlay capabilities and limitations.
@@ -62,9 +62,12 @@ chiib debug [<app_dir>] [--target <desktop|adb_serial>] [--abi <abi>] [--inspect
 ```sh
 chiib push [<file.luau>] [--watch] [--fresh] [--module <name>]
            [--session <id|pid|app>] [--host h] [--port p] [--token t] [--json]
+chiib reload [<file.luau>] [--fresh] [--session <id|pid|app>] [--json]
 ```
 
 `push` sends the file through the remote inspector's `script.reload` method using the target's live remote session. With no file argument it uses `luau_entry` from `chiib.json`. Normally reload preserves module state via `migrate`/`schema`/`init()` defaults; `--fresh` discards old state and starts from the module's initial state. **Luau is never pushed or reloaded automatically**; `--watch` is an explicit opt-in continuous push loop.
+
+`reload` is the project-aware reload command used by the CLI and VS Code: it resolves the project's `lang` from `chiib.json` (or the `.luau` argument) and either swaps the live `chiib-hot` DLL for **odin** projects or performs a Luau `script.reload` push for **luau** projects. For Luau projects with no file argument it targets `luau_entry`; `--fresh` discards script state.
 
 ### Targets and Android devices
 
@@ -121,7 +124,7 @@ chiib-rpc hot quit
 chiib-rpc hot inspect <toggle|on|off|freeze|unfreeze|pick|capture>
 ```
 
-`hot reload` rebuilds the target app and swaps the DLL into the live `chiib-hot` host; `--so` allows swapping a prebuilt shared library. Discovery files live under `$XDG_RUNTIME_DIR` (or `/tmp`) as `chiib-hot-<pid>.json`.
+`hot reload` rebuilds the target Odin app and swaps the DLL into the live `chiib-hot` host; `--so` allows swapping a prebuilt shared library. For project workflows use `chiib reload`, which detects Odin vs Luau and routes to DLL swap or Luau push. Discovery files live under `$XDG_RUNTIME_DIR` (or `/tmp`) as `chiib-hot-<pid>.json`.
 
 ### Remote inspector commands
 

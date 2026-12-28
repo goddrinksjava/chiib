@@ -11,6 +11,7 @@ package main
 
 import "core:fmt"
 import "core:os"
+import app "chiib:app"
 import inspect "chiib:inspect"
 import logging "chiib:logging"
 import remote "chiib:inspect/remote"
@@ -22,11 +23,6 @@ import wdg "chiib:widgets"
 import mob "chiib:widgets/mobile"
 
 State :: struct {
-	store:        stor.Store,
-	logs:         logging.Log_Ring,
-	inspector:      inspect.Controller,
-	remote_srv:   remote.Server,
-	shell_handle: sh.Shell_Handle,
 	nav:          mob.Nav_Stack,
 	active_tab:  i32,
 	dark_mode:   bool,
@@ -42,23 +38,19 @@ State :: struct {
 	saved_count: i64,
 }
 
-wake_remote :: proc(user: rawptr) {
-	st := cast(^State)user
-	if st != nil { sh.handle_request_frame(st.shell_handle) }
+g_state: State
+g_app: app.Context
+
+persist_prefs :: proc(a: ^app.Context) {
+	st := app.state(a, State)
+	store := stor.store(a)
+	if store == nil { return }
+	_ = stor.kv_set(store, "dark_mode", st.dark_mode)
+	_ = stor.kv_set(store, "saved_count", st.saved_count)
 }
 
-tick_remote :: proc(ctx: ^ui.Context, user: rawptr) {
-	st := cast(^State)user
-	if st != nil { _ = remote.server_poll(&st.remote_srv, ctx, &st.inspector, &st.logs) }
-}
-
-persist_prefs :: proc(st: ^State) {
-	_ = stor.kv_set(&st.store, "dark_mode", st.dark_mode)
-	_ = stor.kv_set(&st.store, "saved_count", st.saved_count)
-}
-
-build :: proc(ctx: ^ui.Context, state_raw: rawptr) {
-	st := cast(^State)state_raw
+build :: proc(a: ^app.Context, ctx: ^ui.Context) {
+	st := app.state(a, State)
 
 	theme := st.dark_mode ? mob.theme_material3_dark() : mob.theme_material3_light()
 	route, _, _ := mob.nav_stack_step(ctx, &st.nav)
@@ -77,8 +69,8 @@ build :: proc(ctx: ^ui.Context, state_raw: rawptr) {
 					wdg.text(ctx, fmt.tprintf("Persisted counter: %d", st.saved_count))
 					if wdg.button(ctx, ui.key(ctx, "inc"), "Increment & Save to chiib:storage", .Primary) {
 						st.saved_count += 1
-						persist_prefs(st)
-						logging.log_ring_push(&st.logs, .Info, "storage", fmt.tprintf("saved_count=%d", st.saved_count))
+						persist_prefs(a)
+						logging.push(a, .Info, "storage", fmt.tprintf("saved_count=%d", st.saved_count))
 						mob.snackbar_show(&st.snackbar, ctx.now_ms, fmt.tprintf("Saved count: %d", st.saved_count), "Undo")
 					}
 					if wdg.button(ctx, ui.key(ctx, "open_dlg"), "Show Alert Dialog", .Danger) {
@@ -86,7 +78,13 @@ build :: proc(ctx: ^ui.Context, state_raw: rawptr) {
 					}
 				}
 			} else {
-				_ = mob.top_bar(ctx, ui.key(ctx, "top"), "chiib Mobile", {subtitle = fmt.tprintf("Remote :%d", st.remote_srv.port)})
+				subtitle := ""
+				when ui.CHIIB_INSPECT {
+					if srv := remote.server(a); srv != nil {
+						subtitle = fmt.tprintf("Remote :%d", srv.port)
+					}
+				}
+				_ = mob.top_bar(ctx, ui.key(ctx, "top"), "chiib Mobile", {subtitle = subtitle})
 				if ui.column_scope(ctx, ui.Options{width = ui.fill(), height = ui.grow(), pad = ui.dp_pad(ctx, 12), gap = ui.dp(ctx, 10)}) {
 					switch st.active_tab {
 					case 0:
@@ -120,9 +118,9 @@ build :: proc(ctx: ^ui.Context, state_raw: rawptr) {
 						wdg.text(ctx, "Reminder Interval", .Title)
 						_ = mob.picker(ctx, ui.key(ctx, "pk"), {"5 min", "15 min", "30 min", "1 hour", "Daily"}, &st.pick_idx, &st.pick_scroll)
 						if wdg.toggle(ctx, ui.key(ctx, "dark"), "Material 3 Dark Theme", &st.dark_mode) {
-							persist_prefs(st)
+							persist_prefs(a)
 						}
-						used, quota := stor.store_usage(&st.store)
+						used, quota := stor.store_usage(stor.store(a))
 						wdg.text(ctx, fmt.tprintf("Storage usage: %d / %d bytes", used, quota), .Caption)
 					}
 				}
@@ -147,71 +145,75 @@ build :: proc(ctx: ^ui.Context, state_raw: rawptr) {
 			}); picked {
 				if idx == 1 {
 					st.saved_count = 0
-					persist_prefs(st)
+					persist_prefs(a)
 					mob.snackbar_show(&st.snackbar, ctx.now_ms, "Counter reset")
 				}
 			}
 			if res := mob.alert_dialog(ctx, ui.key(ctx, "dlg"), &st.dialog_open, "Reset Counter?", "This clears the persisted count in chiib:storage.", "Reset", "Cancel", true); res == .Confirmed {
 				st.saved_count = 0
-				persist_prefs(st)
+				persist_prefs(a)
 			}
 			if mob.snackbar(ctx, ui.key(ctx, "sb"), &st.snackbar, 76) {
-				if st.saved_count > 0 { st.saved_count -= 1; persist_prefs(st) }
+				if st.saved_count > 0 { st.saved_count -= 1; persist_prefs(a) }
 			}
 		}
 	}
 }
 
-main :: proc() {
-	st := State{dark_mode = true}
-	_ = stor.store_open(&st.store, {root_dir = "/tmp/chiib-mobile-demo", namespace = "demo", quota_bytes = 1024 * 1024})
-	defer stor.store_close(&st.store)
+setup :: proc(a: ^app.Context) {
+	st := app.state(a, State)
+	logging.install(a)
+	mob.nav_stack_init(&st.nav, "home", a.allocator)
+	app.on_deinit(a, proc(a: ^app.Context, _: rawptr) {
+		st := app.state(a, State)
+		mob.snackbar_destroy(&st.snackbar)
+		mob.nav_stack_destroy(&st.nav)
+	})
 
-	if v, ok := stor.kv_get(&st.store, "dark_mode"); ok {
-		if b, bok := plug.value_as_bool(v); bok { st.dark_mode = b }
-		plug.value_destroy(v)
+	if _, err := stor.install(a, {
+		root_dir    = "/tmp/chiib-mobile-demo",
+		namespace   = "demo",
+		quota_bytes = 1024 * 1024,
+	}); err != .None {
+		fmt.eprintf("mobile_demo: storage open failed (%v)\n", err)
+	} else if store := stor.store(a); store != nil {
+		if v, ok := stor.kv_get(store, "dark_mode"); ok {
+			if b, bok := plug.value_as_bool(v); bok { st.dark_mode = b }
+			plug.value_destroy(v)
+		}
+		if v, ok := stor.kv_get(store, "saved_count"); ok {
+			if iv, iok := plug.value_as_i64(v); iok { st.saved_count = iv }
+			plug.value_destroy(v)
+		}
 	}
-	if v, ok := stor.kv_get(&st.store, "saved_count"); ok {
-		if iv, iok := plug.value_as_i64(v); iok { st.saved_count = iv }
-		plug.value_destroy(v)
-	}
-
-	logging.log_ring_init(&st.logs)
-	defer logging.log_ring_destroy(&st.logs)
-	mob.nav_stack_init(&st.nav, "home")
-	defer mob.nav_stack_destroy(&st.nav)
-	defer mob.snackbar_destroy(&st.snackbar)
 
 	when ui.CHIIB_INSPECT {
-		inspect.inspect_init(&st.inspector, allocator = context.allocator)
-		inspect.inspect_state_register(&st.inspector, "saved_count", &st.saved_count)
-		inspect.inspect_set_tick_callback(&st.inspector, tick_remote, &st)
-		if remote.server_start(&st.remote_srv, {app_name = "mobile_demo", port = 9229, dev_mode = true, wake = wake_remote, wake_user = &st}) {
-			fmt.printf("mobile_demo: Remote Inspector listening on 127.0.0.1:%d token=%s\n", st.remote_srv.port, st.remote_srv.token)
+		inspect.install(a, {})
+		if srv := remote.install(a, {app_name = "mobile_demo", port = 9229, dev_mode = true}); srv != nil {
+			fmt.printf("mobile_demo: Remote Inspector listening on 127.0.0.1:%d token=%s\n", srv.port, srv.token)
 		}
 	}
-	defer {
-		when ui.CHIIB_INSPECT {
-			remote.server_stop(&st.remote_srv)
-			inspect.inspect_destroy(&st.inspector)
-		}
-	}
+}
+
+main :: proc() {
+	g_state.dark_mode = true
 
 	font_path := ""
 	if env := os.get_env_alloc("CHIIB_FONT", context.allocator); env != "" { font_path = env }
 	pref, ok_pref := sh.backend_from_args(os.args)
 	if !ok_pref { os.exit(1) }
-	s: sh.Shell
-	if err := sh.shell_init_with_config(&s, context.allocator, font_path, sh.Shell_Config{backend = pref}); err != .None {
-		fmt.eprintf("mobile_demo: shell init failed (%v)\n", err)
+
+	app.init(&g_app, {setup = setup, build = build})
+	app.set_state(&g_app, &g_state)
+	if err := app.run(&g_app, {
+		shell = {backend = pref},
+		font_path = font_path,
+		title = "chiib Mobile Demo",
+		app_id = "chiib-mobile-demo",
+		width = 390,
+		height = 844,
+	}); err != .None {
+		fmt.eprintf("mobile_demo: run failed (%v)\n", err)
 		os.exit(1)
 	}
-	st.shell_handle = sh.shell_handle(&s)
-	when ui.CHIIB_INSPECT { inspect.inspect_attach(&st.inspector, &s) }
-	defer sh.shell_deinit(&s)
-	if err := sh.open_window(&s, "chiib Mobile Demo", "chiib-mobile-demo", 390, 844); err != .None {
-		fmt.eprintf("mobile_demo: window failed (%v)\n", err)
-		os.exit(1)
-	}
-	_ = sh.run(&s, build, &st)
 }

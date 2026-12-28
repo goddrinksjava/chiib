@@ -127,6 +127,10 @@ Context :: struct {
 	build_index: u64,
 	in_frame:    bool,
 
+	// Opaque host/app context pointer (chiib:app sets this before build);
+	// never interpreted by ui and not owned by the Context.
+	host: rawptr,
+
 
 
 	// --- interaction state ---
