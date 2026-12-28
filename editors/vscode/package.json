@@ -61,8 +61,13 @@
         "icon": "$(plug)"
       },
       {
+        "command": "chiib.pairAndroidQr",
+        "title": "chiib: Pair Android Device with QR Code (Wi-Fi)",
+        "icon": "$(qrcode)"
+      },
+      {
         "command": "chiib.pairAndroidWifi",
-        "title": "chiib: Pair Android Device over Wi-Fi (ADB)",
+        "title": "chiib: Pair Android Device over Wi-Fi (Pairing Code)",
         "icon": "$(radio-tower)"
       },
       {

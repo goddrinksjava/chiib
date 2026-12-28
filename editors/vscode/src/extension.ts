@@ -1,8 +1,10 @@
 import * as cp from 'child_process';
+import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import * as vscode from 'vscode';
+import { renderQrSvg } from './qr';
 
 interface ChiibTarget {
   id: string;
@@ -466,6 +468,132 @@ function findEmulatorBinary(): string {
   return fs.existsSync(cand) ? cand : 'emulator';
 }
 
+function randomAlnum(len: number): string {
+  const chars = 'abcdefghijklmnopqrstuvwxyz0123456789';
+  const bytes = crypto.randomBytes(len);
+  let out = '';
+  for (let i = 0; i < len; i++) out += chars[bytes[i] % chars.length];
+  return out;
+}
+
+function parseMdnsService(stdout: string, serviceName: string, serviceType: string): string | undefined {
+  for (const line of stdout.split(/\r?\n/)) {
+    const parts = line.trim().split(/\s+/);
+    if (parts.length >= 3 && parts[0] === serviceName && parts[1].includes(serviceType)) {
+      return parts[2];
+    }
+  }
+  return undefined;
+}
+
+async function cmdPairAndroidQr(): Promise<void> {
+  const adb = findAdbBinary();
+  const serviceName = `chiib-${randomAlnum(8)}`;
+  const password = randomAlnum(8);
+  const payload = `WIFI:T:ADB;S:${serviceName};P:${password};;`;
+  const svg = renderQrSvg(payload, 260);
+
+  const panel = vscode.window.createWebviewPanel(
+    'chiibAdbQr',
+    'chiib: Pair Android Device (QR)',
+    vscode.ViewColumn.Beside,
+    { enableScripts: false },
+  );
+
+  const renderHtml = (status: string, isError = false, done = false) => `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <style>
+    body { font-family: var(--vscode-font-family); color: var(--vscode-foreground); background: var(--vscode-editor-background); padding: 24px; text-align: center; }
+    .card { display: inline-block; padding: 20px; border-radius: 12px; background: var(--vscode-sideBar-background); border: 1px solid var(--vscode-panel-border); max-width: 360px; }
+    .qr { display: inline-block; padding: 12px; background: #ffffff; border-radius: 8px; margin: 12px 0; }
+    .status { margin-top: 12px; font-size: 13px; color: ${isError ? 'var(--vscode-errorForeground)' : done ? 'var(--vscode-testing-iconPassed)' : 'var(--vscode-descriptionForeground)'}; }
+    ol { text-align: left; font-size: 12px; line-height: 1.6; color: var(--vscode-descriptionForeground); padding-left: 18px; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h2 style="margin:0 0 8px;">Pair Android Device over Wi-Fi</h2>
+    <div class="qr">${svg}</div>
+    <ol>
+      <li>Connect your phone and PC to the same Wi-Fi network.</li>
+      <li>Open <b>Developer options → Wireless debugging</b>.</li>
+      <li>Tap <b>Pair device with QR code</b> and scan above.</li>
+    </ol>
+    <div class="status">${status}</div>
+  </div>
+</body>
+</html>`;
+
+  panel.webview.html = renderHtml('Waiting for phone to scan QR code...');
+
+  let disposed = false;
+  panel.onDidDispose(() => { disposed = true; });
+
+  // Ensure adb server is running so mDNS discovery is active.
+  await new Promise<void>((resolve) => {
+    cp.execFile(adb, ['start-server'], () => resolve());
+  });
+
+  const deadline = Date.now() + 180_000;
+  let pairedEndpoint: string | undefined;
+
+  while (!disposed && Date.now() < deadline) {
+    const out = await new Promise<string>((resolve) => {
+      cp.execFile(adb, ['mdns', 'services'], (err, stdout) => resolve(err ? '' : stdout));
+    });
+    pairedEndpoint = parseMdnsService(out, serviceName, '_adb-tls-pairing._tcp');
+    if (pairedEndpoint) break;
+    await new Promise((r) => setTimeout(r, 800));
+  }
+
+  if (disposed) return;
+  if (!pairedEndpoint) {
+    panel.webview.html = renderHtml('Timed out waiting for QR scan (3 min). Close and re-run the command to try again.', true);
+    return;
+  }
+
+  panel.webview.html = renderHtml(`Found phone at ${pairedEndpoint} — pairing...`);
+  const pairRes = await new Promise<{ ok: boolean; msg: string }>((resolve) => {
+    cp.execFile(adb, ['pair', pairedEndpoint!, password], (err, stdout, stderr) => {
+      resolve({ ok: !err, msg: (stdout || stderr || String(err)).trim() });
+    });
+  });
+
+  if (disposed) return;
+  if (!pairRes.ok || !pairRes.msg.toLowerCase().includes('successfully paired')) {
+    panel.webview.html = renderHtml(`Pairing failed: ${pairRes.msg}`, true);
+    vscode.window.showErrorMessage(`ADB QR pairing failed: ${pairRes.msg}`);
+    return;
+  }
+
+  panel.webview.html = renderHtml('Paired! Waiting for Wireless Debugging connection...', false, true);
+
+  // Give adb's built-in mDNS auto-connect a moment, then offer target selection.
+  await new Promise((r) => setTimeout(r, 2000));
+  if (!disposed) {
+    const res = await execCtl(['devices', '--json']);
+    if (res.code === 0) {
+      try {
+        const targets = JSON.parse(res.stdout) as ChiibTarget[];
+        const android = targets.find((t) => t.id !== 'desktop' && t.state === 'device');
+        if (android) {
+          selectedTarget = android;
+          updateTargetStatus();
+          panel.webview.html = renderHtml(`Connected and selected: ${android.name} (${android.id})`, false, true);
+          vscode.window.showInformationMessage(`Android paired & selected: ${android.name} (${android.id})`);
+          return;
+        }
+      } catch {
+        // fall through
+      }
+    }
+    panel.webview.html = renderHtml('Paired successfully! Click the status bar target to select your phone.', false, true);
+    vscode.window.showInformationMessage('Android device paired via QR code!');
+  }
+}
+
 async function cmdPairAndroidWifi(): Promise<void> {
   const adb = findAdbBinary();
   const pairAddr = await vscode.window.showInputBox({
@@ -601,6 +729,7 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.commands.registerCommand('chiib.debugLuau', cmdDebugLuau),
     vscode.commands.registerCommand('chiib.debugOdin', cmdDebugOdin),
     vscode.commands.registerCommand('chiib.forwardAndroid', cmdForwardAndroid),
+    vscode.commands.registerCommand('chiib.pairAndroidQr', cmdPairAndroidQr),
     vscode.commands.registerCommand('chiib.pairAndroidWifi', cmdPairAndroidWifi),
     vscode.commands.registerCommand('chiib.connectAndroidWifi', cmdConnectAndroidWifi),
     vscode.commands.registerCommand('chiib.launchEmulator', cmdLaunchEmulator),
