@@ -20,7 +20,7 @@ import "core:net"
 import "core:strings"
 import "core:time"
 
-when ODIN_OS == .Linux && #config(CHIIB_HTTP_TLS, true) {
+when ODIN_OS == .Linux && ODIN_PLATFORM_SUBTARGET != .Android && #config(CHIIB_HTTP_TLS, true) {
 	foreign import libssl    "system:ssl"
 	foreign import libcrypto "system:crypto"
 
