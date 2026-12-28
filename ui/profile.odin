@@ -1,7 +1,6 @@
 package ui
 
-// Frame-local hierarchical profile spans, per-pass timings, and arena telemetry
-// (docs/design/plan-diagnostics-inspector.md §§4.1, 4.4).
+// Frame-local hierarchical profile spans, per-pass timings, and arena telemetry.
 //
 // When CHIIB_INSPECT is false, all span/timer recording compiles out to no-ops.
 // When CHIIB_INSPECT is true, span writes are runtime-gated by ctx.profile_enabled.

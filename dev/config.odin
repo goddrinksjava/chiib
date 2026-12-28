@@ -13,6 +13,7 @@ import "core:strings"
 User_Config :: struct {
 	android_sdk: string `json:"android_sdk,omitempty"`,
 	android_ndk: string `json:"android_ndk,omitempty"`,
+	java_home:   string `json:"java_home,omitempty"`,
 }
 
 // user_config_destroy frees all owned strings in `cfg`.
@@ -20,6 +21,7 @@ user_config_destroy :: proc(cfg: ^User_Config, allocator := context.allocator) {
 	if cfg == nil { return }
 	delete(cfg.android_sdk, allocator)
 	delete(cfg.android_ndk, allocator)
+	delete(cfg.java_home, allocator)
 	cfg^ = {}
 }
 
@@ -46,6 +48,7 @@ load_user_config_from :: proc(path: string, allocator := context.allocator) -> U
 	return User_Config{
 		android_sdk = strings.clone(strings.trim_space(raw.android_sdk), allocator),
 		android_ndk = strings.clone(strings.trim_space(raw.android_ndk), allocator),
+		java_home   = strings.clone(strings.trim_space(raw.java_home), allocator),
 	}
 }
 

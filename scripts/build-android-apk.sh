@@ -119,11 +119,26 @@ fi
 NDK=$(CDPATH= cd -- "$NDK" && pwd)
 export ODIN_ANDROID_NDK="$NDK"
 
+if [ -z "${JAVA_HOME:-}" ] && ! command -v javac >/dev/null 2>&1; then
+	for cand in \
+		"$HOME/android-studio/jbr" \
+		/opt/android-studio/jbr \
+		/usr/local/android-studio/jbr \
+		/snap/android-studio/current/jbr \
+		/var/lib/flatpak/app/com.google.AndroidStudio/current/active/files/extra/android-studio/jbr \
+		"$HOME/.local/share/flatpak/app/com.google.AndroidStudio/current/active/files/extra/android-studio/jbr" \
+		"/Applications/Android Studio.app/Contents/jbr/Contents/Home"; do
+		if [ -x "$cand/bin/javac" ]; then
+			JAVA_HOME=$cand
+			break
+		fi
+	done
+fi
 if [ -n "${JAVA_HOME:-}" ] && [ -x "$JAVA_HOME/bin/javac" ]; then
 	PATH="$JAVA_HOME/bin:$PATH"
 	export JAVA_HOME
 fi
-command -v javac >/dev/null 2>&1 || { echo "javac not found (set JAVA_HOME or PATH)" >&2; exit 1; }
+command -v javac >/dev/null 2>&1 || { echo "javac not found (install JDK 17/21 or set JAVA_HOME / chiib-ctl config --java-home)" >&2; exit 1; }
 command -v keytool >/dev/null 2>&1 || { echo "keytool not found (set JAVA_HOME)" >&2; exit 1; }
 
 ANDROID_JAR=$(ls -d "$SDK"/platforms/android-*/android.jar 2>/dev/null | sort -V | tail -n 1 || true)

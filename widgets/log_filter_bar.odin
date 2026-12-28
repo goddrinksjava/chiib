@@ -2,7 +2,7 @@ package widgets
 
 // Structured log filter bar: severity toggle chips (Debug/Info/Warn/Error),
 // single-select tag pills ([all] + caller tags), and case-insensitive search
-// bound to Log_Filter_State (docs/design/plan-diagnostics-inspector.md §4.3).
+// bound to Log_Filter_State.
 
 import "core:log"
 import ui "chiib:ui"

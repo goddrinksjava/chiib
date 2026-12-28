@@ -50,7 +50,7 @@ sh scripts/install-tools.sh
 Scaffold and run a new project:
 
 ```sh
-chiib-ctl new my_app --template desktop   # or --template mobile | hybrid
+chiib-ctl new my_app --lang odin --platform desktop   # --lang odin|luau|hybrid, --platform desktop|mobile|both
 cd my_app
 chiib-ctl run --inspect
 ```
@@ -73,11 +73,9 @@ Linux desktop system dependencies are listed in [docs/linux-deps.md](docs/linux-
 
 ## Android (API 34+)
 
-Android uses a thin zero-AndroidX Java host (`ChiibActivity` + `ChiibView` + `ChiibBridge`) and bundled static FreeType/HarfBuzz/libpng:
+Android uses a thin zero-AndroidX Java host (`ChiibActivity` + `ChiibView` + `ChiibBridge`) and bundled static FreeType/HarfBuzz/libpng. Android SDK and NDK are auto-detected (or configurable via `chiib-ctl config`):
 
 ```sh
-export ODIN_ANDROID_NDK=/path/to/android-ndk-r30
-sh scripts/build-android-deps.sh
 chiib-ctl build-apk examples/android_demo
 # or deploy & forward remote inspector to a connected device/emulator:
 chiib-ctl run examples/mobile_demo --target <adb_serial>
@@ -91,6 +89,8 @@ chiib-ctl run examples/mobile_demo --target <adb_serial>
 ## Documentation & License
 
 - Architecture: [docs/architecture.md](docs/architecture.md)
-- Design docs: [docs/design/](docs/design/)
-- Decision log: [docs/decisions.md](docs/decisions.md)
+- Roadmap: [docs/roadmap.md](docs/roadmap.md)
+- Hot reload: [docs/hot-reload.md](docs/hot-reload.md)
+- Custom rendering: [docs/custom-rendering.md](docs/custom-rendering.md)
+- Linux dependencies: [docs/linux-deps.md](docs/linux-deps.md)
 - License: **zlib** ([LICENSE](LICENSE)); third-party notices in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

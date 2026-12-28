@@ -1,7 +1,7 @@
 package ui
 
 // Dev-mode debug naming, source-location side-table, and read-only box-model
-// hit picking (docs/design/plan-diagnostics-inspector.md §§2, 3.3).
+// hit picking.
 //
 // When compiled without `-define:CHIIB_INSPECT=true`, all write helpers compile
 // down to no-ops with zero runtime overhead. Struct fields on Frame_Tree and

@@ -12,8 +12,8 @@ change.
   something in the plan; otherwise ensure the implementation is right
   and won't cause later problems, and ask when unsure. Never pick a
   silent default on a blocked decision — surface the question.
-- **Decisions go in `docs/decisions.md`** (append-only). One decision,
-  written once, when made. Superseded text stays (it is a log).
+- **Roadmap lives in `docs/roadmap.md`**, architecture contracts in
+  `docs/architecture.md`. Keep docs concise and public-facing.
 - **Bit by bit.** Every slice compiles, runs, and passes its tests.
   No big-bang rewrites; no slice leaves the tree broken.
 - **Spikes are throwaway.** Labelled (`spikes/odin-*/`), kept out of the
@@ -94,11 +94,10 @@ Mirror `core:` conventions, checked against the standard library:
   no tutorials in API docs (tutorials live in `docs/` and examples).
 - Every `foreign` block: header stating the invariant and why the
   unsafe is contained there.
-- Every non-obvious algorithm: a `docs/design/` note or a block comment
-  naming the invariant, not an implementation diary.
-- **Design docs are authoritative.** When `docs/design/` disagrees with
-  an example or comment, the example/comment is the bug — fix it in the
-  same slice. `scripts/check.sh` fails on dead design-doc references.
+- Every non-obvious algorithm: a block comment naming the invariant, not
+  an implementation diary.
+- **Docs are authoritative.** When `docs/` disagrees with an example or
+  comment, the example/comment is the bug — fix it in the same slice.
 - Examples are documentation and acceptance tests, written fresh
   against the documented API. Workarounds the docs don't mention are
   design defects to record, not demo cleverness.

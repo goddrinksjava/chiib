@@ -68,6 +68,10 @@ find_manifest :: proc(
 		wd, err := os.get_working_directory(context.temp_allocator)
 		if err != nil { return "", "", false }
 		cur = wd
+	} else if !filepath.is_abs(cur) {
+		if abs, err := os.get_absolute_path(cur, context.temp_allocator); err == nil {
+			cur = abs
+		}
 	}
 	for _ in 0 ..< 16 {
 		cand := fmt.tprintf("%s/chiib.json", cur)

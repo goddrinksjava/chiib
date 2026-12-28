@@ -270,7 +270,7 @@ scaffold_project :: proc(
 	}
 
 	// 5. Odin entry source (`src/main.odin`).
-	odin_src := build_odin_starter(app_name, pkg_seg, opts.lang, opts.platform, context.temp_allocator)
+	odin_src := build_odin_starter(app_name, pkg_seg, android_pkg, opts.lang, opts.platform, context.temp_allocator)
 	if !write_text_file(fmt.tprintf("%s/main.odin", src_dir), odin_src) {
 		return false, strings.clone("failed to write src/main.odin", allocator)
 	}
@@ -363,7 +363,7 @@ return M
 
 @(private = "file")
 build_odin_starter :: proc(
-	app_name, pkg_seg: string,
+	app_name, pkg_seg, android_pkg: string,
 	lang: Scaffold_Lang,
 	plat: Scaffold_Platform,
 	al := context.allocator,
@@ -448,6 +448,20 @@ State :: struct {{
 	count:      int,
 }}
 
+g_state: State
+
+app_init :: proc(raw: rawptr) {{
+	st := cast(^State)raw
+	inspect.log_ring_init(&st.logs)
+	_ = remote.server_start(&st.remote_srv, {{app_name = "%s", port = 9229, dev_mode = true}})
+}}
+
+app_deinit :: proc(raw: rawptr) {{
+	st := cast(^State)raw
+	remote.server_stop(&st.remote_srv)
+	inspect.log_ring_destroy(&st.logs)
+}}
+
 build :: proc(ctx: ^ui.Context, raw: rawptr) {{
 	st := cast(^State)raw
 	_ = remote.server_poll(&st.remote_srv, ctx, nil, &st.logs)
@@ -474,18 +488,27 @@ build :: proc(ctx: ^ui.Context, raw: rawptr) {{
 	}}
 }}
 
-main :: proc() {{
-	st: State
-	inspect.log_ring_init(&st.logs)
-	defer inspect.log_ring_destroy(&st.logs)
-	_ = remote.server_start(&st.remote_srv, {{app_name = "%s", port = 9229, dev_mode = true}})
-	defer remote.server_stop(&st.remote_srv)
+when ODIN_PLATFORM_SUBTARGET == .Android {{
+	@(init)
+	android_entry :: proc "contextless" () {{
+		sh.android_register_app_config({{
+			build  = build,
+			init   = app_init,
+			deinit = app_deinit,
+			state  = &g_state,
+		}})
+	}}
+}} else {{
+	main :: proc() {{
+		app_init(&g_state)
+		defer app_deinit(&g_state)
 
-	s: sh.Shell
-	if sh.shell_init(&s, context.allocator, "") != .None {{ return }}
-	defer sh.shell_deinit(&s)
-	if sh.open_window(&s, "%s", "%s", %d, %d) != .None {{ return }}
-	_ = sh.run(&s, build, &st)
+		s: sh.Shell
+		if sh.shell_init(&s, context.allocator, "") != .None {{ return }}
+		defer sh.shell_deinit(&s)
+		if sh.open_window(&s, "%s", "%s", %d, %d) != .None {{ return }}
+		_ = sh.run(&s, build, &g_state)
+	}}
 }}
 `, app_name, app_name, app_name, app_name, pkg_seg, win_w, win_h, allocator = al)
 	}
@@ -504,7 +527,6 @@ main :: proc() {{
 
 import "core:fmt"
 import "core:mem"
-import "core:os"
 import inspect "chiib:inspect"
 import remote "chiib:inspect/remote"
 import luau "chiib:luau"
@@ -514,6 +536,8 @@ import sh "chiib:shell"
 import stor "chiib:storage"
 import ui "chiib:ui"
 import wdg "chiib:widgets"
+
+INITIAL_LUAU :: string(#load("../scripts/app.luau"))
 
 State :: struct {{
 	reg:        plug.Registry,
@@ -526,12 +550,55 @@ State :: struct {{
 	mod_id:     luau.Module_Id,
 }}
 
+g_state: State
+
 on_script_reload :: proc(name, src: string, user: rawptr, al: mem.Allocator) -> (bool, string) {{
 	st := cast(^State)user
 	rerr := luau.reload_module(&st.rt, st.mod_id, src)
 	if rerr.kind != .None {{ return false, rerr.message }}
 	inspect.log_ring_push(&st.logs, .Info, "luau", fmt.tprintf("reloaded %%s", name))
 	return true, ""
+}}
+
+app_init :: proc(raw: rawptr) {{
+	st := cast(^State)raw
+	plug.registry_init(&st.reg)
+	plugins.host_init(&st.host)
+	plugins.register_all(&st.reg, &st.host)
+	when ODIN_PLATFORM_SUBTARGET == .Android {{
+		storage_root := "/data/data/%s/files/chiib-storage"
+	}} else {{
+		storage_root := ".chiib-storage"
+	}}
+	_ = stor.store_open(&st.store, {{root_dir = storage_root, namespace = "%s"}})
+	stor.register_plugin_methods(&st.reg, &st.store)
+	inspect.log_ring_init(&st.logs)
+	if !luau.init(&st.rt, {{plugins = &st.reg}}) {{ return }}
+
+	mod_id, lerr := luau.load_module(&st.rt, "app.luau", INITIAL_LUAU, {{
+		allowed_channels = {{"storage", "device", "clipboard", "haptics", "permissions", "launcher"}},
+	}})
+	if lerr.kind != .None {{
+		inspect.log_ring_push(&st.logs, .Error, "luau", lerr.message)
+		return
+	}}
+	st.mod_id = mod_id
+
+	if remote.server_start(&st.remote_srv, {{app_name = "%s", port = 9229, dev_mode = true}}) {{
+		remote.server_set_script_reloader(&st.remote_srv, on_script_reload, st)
+		luau.debug_attach_remote(&st.rt, &st.remote_srv, &st.dbg_bridge)
+	}}
+}}
+
+app_deinit :: proc(raw: rawptr) {{
+	st := cast(^State)raw
+	luau.debug_detach_remote(&st.rt, &st.remote_srv, &st.dbg_bridge)
+	remote.server_stop(&st.remote_srv)
+	luau.destroy(&st.rt)
+	inspect.log_ring_destroy(&st.logs)
+	stor.store_close(&st.store)
+	plugins.host_destroy(&st.host)
+	plug.registry_destroy(&st.reg)
 }}
 
 build :: proc(ctx: ^ui.Context, raw: rawptr) {{
@@ -549,42 +616,27 @@ build :: proc(ctx: ^ui.Context, raw: rawptr) {{
 	}}
 }}
 
-main :: proc() {{
-	st: State
-	plug.registry_init(&st.reg)
-	defer plug.registry_destroy(&st.reg)
-	plugins.host_init(&st.host)
-	defer plugins.host_destroy(&st.host)
-	plugins.register_all(&st.reg, &st.host)
-	_ = stor.store_init(&st.store, {{root_dir = ".chiib-storage", namespace = "%s"}})
-	defer stor.store_destroy(&st.store)
-	stor.register_plugin_methods(&st.reg, &st.store)
-	inspect.log_ring_init(&st.logs)
-	defer inspect.log_ring_destroy(&st.logs)
-	if !luau.init(&st.rt, {{plugins = &st.reg}}) {{ return }}
-	defer luau.destroy(&st.rt)
-
-	data, rerr := os.read_entire_file_from_path("scripts/app.luau", context.allocator)
-	if rerr != nil {{ return }}
-	defer delete(data)
-	mod_id, lerr := luau.load_module(&st.rt, "app.luau", string(data), {{
-		allowed_channels = {{"storage", "device", "clipboard", "haptics", "permissions", "launcher"}},
-	}})
-	if lerr.kind != .None {{ return }}
-	st.mod_id = mod_id
-
-	if remote.server_start(&st.remote_srv, {{app_name = "%s", port = 9229, dev_mode = true}}) {{
-		remote.server_set_script_reloader(&st.remote_srv, on_script_reload, &st)
-		luau.debug_attach_remote(&st.rt, &st.remote_srv, &st.dbg_bridge)
+when ODIN_PLATFORM_SUBTARGET == .Android {{
+	@(init)
+	android_entry :: proc "contextless" () {{
+		sh.android_register_app_config({{
+			build  = build,
+			init   = app_init,
+			deinit = app_deinit,
+			state  = &g_state,
+		}})
 	}}
-	defer luau.debug_detach_remote(&st.rt, &st.remote_srv, &st.dbg_bridge)
-	defer remote.server_stop(&st.remote_srv)
+}} else {{
+	main :: proc() {{
+		app_init(&g_state)
+		defer app_deinit(&g_state)
 
-	s: sh.Shell
-	if sh.shell_init(&s, context.allocator, "") != .None {{ return }}
-	defer sh.shell_deinit(&s)
-	if sh.open_window(&s, "%s", "%s", %d, %d) != .None {{ return }}
-	_ = sh.run(&s, build, &st)
+		s: sh.Shell
+		if sh.shell_init(&s, context.allocator, "") != .None {{ return }}
+		defer sh.shell_deinit(&s)
+		if sh.open_window(&s, "%s", "%s", %d, %d) != .None {{ return }}
+		_ = sh.run(&s, build, &g_state)
+	}}
 }}
-`, host_bar, pkg_seg, app_name, app_name, pkg_seg, win_w, win_h, allocator = al)
+`, android_pkg, pkg_seg, app_name, host_bar, app_name, pkg_seg, win_w, win_h, allocator = al)
 }

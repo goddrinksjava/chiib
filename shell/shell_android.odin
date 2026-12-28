@@ -52,6 +52,12 @@ handle_request_frame :: proc(h: Shell_Handle) {
 	and.android_request_frame_any_thread()
 }
 
+// shell_mark_all_dirty wakes the Android render loop for the next frame.
+shell_mark_all_dirty :: proc(s: ^Shell) {
+	if s == nil { return }
+	handle_request_frame(shell_handle(s))
+}
+
 @(private = "file")
 ANDROID_WINDOW_KEY :: Window_Key(1)
 

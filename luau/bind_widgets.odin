@@ -169,7 +169,15 @@ l_text :: proc "c" (L: ^Lua_State) -> c.int {
 	txt := lua_to_str(L, 1)
 	opts: wdg.Text_Opts
 	role := wdg.Text_Role.Body
-	if gettop(L) >= 2 && type(L, 2) == LUA_TTABLE {
+	if gettop(L) >= 2 && type(L, 2) == LUA_TSTRING {
+		switch lua_to_str(L, 2) {
+		case "title":   role = .Title
+		case "body":    role = .Body
+		case "small":   role = .Small
+		case "caption": role = .Caption
+		case "field":   role = .Field
+		}
+	} else if gettop(L) >= 2 && type(L, 2) == LUA_TTABLE {
 		fill_from_luau(L, 2, ctx, &opts)
 		if getfield(L, 2, "size") == LUA_TNUMBER { opts.font_size = ui.dp(ctx, f32(tonumber(L, -1))) }
 		lua_pop(L, 1)

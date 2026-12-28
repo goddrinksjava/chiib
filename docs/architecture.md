@@ -4,23 +4,28 @@
 
 | Package | Owns | Never contains |
 |---|---|---|
-| `ui` | Frame tree (entity cores + component streams), declaration, four-pass layout, input routing, focus, scroll/vlist, selection, find, anim store, draw-list walk, semantic emission | Platform types, GPU types, foreign imports |
-| `widgets` | Menu/sash/palette/combo/tooltip/chip/modal/toggle/titlebar/text_input/editor on top of `ui` only | Window/GPU state |
+| `ui` | Frame tree (32-byte `#align(8)` entity cores + component streams), declaration, four-pass layout, input routing, focus, scroll/vlist/vgrid, selection, find, anim store, draw-list walk, semantic emission | Platform types, GPU types, foreign imports |
+| `widgets` | Desktop widget kit (buttons, inputs, rich editor, tables, trees, charts, log viewer, combobox, command palette, modals, toasts) on top of `ui` only | Window/GPU state, foreign imports |
+| `widgets/mobile` | Material 3 mobile widgets (`top_bar`, `bottom_bar`, `nav_rail`, `Nav_Stack`, `bottom_sheet`, `action_sheet`, `swipe_row`, `pull_to_refresh`, `fab`, `snackbar`, `search_bar`, `filter_chip`, `dialog`) | Window/GPU state, foreign imports |
 | `render` | 32-byte tagged `Cmd` wire format + side tables, clip entries, mailbox types | GPU calls, handles |
-| `text` | Shaping, glyph atlas, caches, measure | Platform types in `api.odin` |
+| `text` | HarfBuzz/FreeType shaping, glyph atlas, caches, measure, line breaking, Linux Fontconfig & Android `ASystemFontIterator` font discovery | Platform types in `api.odin` |
 | `buffer` | Rope `Document` for the editor | Rendering |
-| `images` | Decode (sync pure procs), color conversion point, mip generation | GPU types |
+| `images` | Sync image decode, color conversion, mip generation, optional SVG/Lottie (`vector_shim`) | GPU types |
 | `platform` | Shared vocabulary (`Window_Key`, `Event`, `Capabilities`) | OS calls |
 | `platform/wayland` | libwayland client, commit-time protocol, CSD/libdecor, DnD, clipboard, IME, tray, AT-SPI2 | UI logic |
 | `platform/dbus` | D-Bus client/server helpers (SNI tray, dbusmenu, portal appearance/shortcuts, AT-SPI2) | UI logic |
-| `platform/android` | Android NDK / NativeActivity / ANativeWindow / Choreographer / IME bridge | UI logic |
-| `platform/win32` | Native Win32 host (slice 10, spike-gated) | UI logic |
+| `platform/android` | Android NDK / NativeActivity / ANativeWindow / Choreographer / IME & JNI bridge (`ChiibBridge`) | UI logic |
 | `backends/vulkan` | Wayland/Android surface + scene renderer + cached partial present + canvas host | UI logic |
-| `backends/dx12` | DComp + scene renderer + canvas host (slice 10) | UI logic |
 | `backends/software` | CPU rasterizer over `render.Cmd` (headless conformance & fallback) | UI logic |
-| `shell` | Main loop, multi-window lifecycle, tray/shortcuts/drag/clipboard/IME/SVG cache | Layout logic |
-| `audio` / `video` | Optional PipeWire audio & FFmpeg/MediaCodec video playback | UI logic |
-| `hot` | Reload host library (dll swap, keep-migration, supervisor — planned slice 11) | — |
+| `shell` | Main loop, multi-window lifecycle, tray/shortcuts/drag/clipboard/IME/SVG cache, `Frame_Hook` | Layout logic |
+| `audio` / `video` | Optional PipeWire/AAudio audio & FFmpeg/MediaCodec video playback | UI logic |
+| `http` / `storage` | HTTP/1.1 + WebSockets client, sandboxed atomic KV/file storage | UI logic |
+| `plugin` / `plugins` | Policy-gated `MethodChannel`/`EventChannel` native bridge + desktop/Android plugins | Scripting VM internals |
+| `bindings` | Flat C-ABI / language-neutral UI & plugin binding surface | Scripting VM internals |
+| `luau` / `luau/analysis` | Sandboxed Luau 0.660 scripting runtime, state-preserving reload, remote step debugger, optional `--!strict` static analysis | Platform windowing |
+| `hot` | DLL hot-reload host library (swap, keep-migration, IPC supervisor) | — |
+| `inspect` / `inspect/remote` | Dev overlay, tree/state/logs/profile inspection, JSON-RPC remote server (`script.reload`, `debug.*`) | — |
+| `dev` | Shared DX orchestration (devices, sessions, manifest, scaffolding, launcher, doctor, machine-local config) used by `chiib-ctl` and `chiib-inspect` | — |
 
 Collections: build with `-collection:chiib=.`; import as `chiib:ui`.
 
@@ -43,10 +48,10 @@ every cross-boundary resource has one owner and a pinned minimum
 lifetime; glyph/texture caches are generation-pinned while slots
 reference them.
 
-## Units
+## Key design choices
 
-Physical pixels (`Px :: distinct f32`) everywhere across `ui`, `widgets`,
-and `render` (including `Options.font_size` and widget styles; no
-`Logical` type). Callers scale explicitly via `ui.dp(ctx, v)` /
-`ui.dp_inset(...)`, and widget `*_style_default(ctx)` constructors return
-pre-scaled `Px` structs.
+- **32-byte `#align(8)` `ui.Node` + pass-major streams:** Only fields read for nearly every box live in the core node; rare and per-pass data sit in sparse/per-pass streams. Steady-state frames perform zero heap allocations, and idle windows drop to 0 Hz.
+- **Physical pixels (`Px :: distinct f32`):** Used everywhere across `ui`, `widgets`, and `render` (no separate `Logical` type). Callers scale explicitly via `ui.dp(ctx, v)` / `ui.dp_inset(...)`, and widget `*_style_default(ctx)` constructors return pre-scaled `Px` structs.
+- **Static FreeType + HarfBuzz on Android:** Android's public NDK blocks private system `libfreetype.so`/`libharfbuzz.so`, and Java-side `StaticLayout` adds JNI and bitmap-upload overhead. Bundling minimal static FreeType + HarfBuzz paired with NDK `ASystemFontIterator` keeps shaping zero-JNI and cross-platform consistent.
+- **Luau + language-agnostic `chiib:plugin`:** Luau provides fast sandboxed `--!strict` scripting with frame CPU/memory budgets and coroutines; native capabilities sit behind a tagged-value `MethodChannel`/`EventChannel` registry shared across Odin, Luau, and C-ABI (`chiib:bindings`).
+- **Shared `chiib:dev` + ultra-thin IDE extensions:** Target discovery, session management, launching, Luau live-push, and DAP debugging live in `chiib:dev` / `chiib-ctl` so CLI, native `chiib-inspect`, VS Code, and Zed never diverge.

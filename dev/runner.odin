@@ -40,6 +40,10 @@ find_chiib_root :: proc(start_dir: string = "", allocator := context.allocator) 
 		wd, err := os.get_working_directory(context.temp_allocator)
 		if err != nil { return "", false }
 		cur = wd
+	} else if !filepath.is_abs(cur) {
+		if abs, err := os.get_absolute_path(cur, context.temp_allocator); err == nil {
+			cur = abs
+		}
 	}
 	for _ in 0 ..< 16 {
 		// 1. Project-vendored chiib (`vendor/chiib`).
@@ -143,6 +147,50 @@ find_android_ndk :: proc(allocator := context.allocator) -> (string, bool) {
 	return "", false
 }
 
+// find_java_home locates a JDK containing `bin/javac` from `chiib-ctl config`,
+// `$JAVA_HOME`, `javac` on `$PATH`, or Android Studio's bundled JBR.
+find_java_home :: proc(allocator := context.allocator) -> (string, bool) {
+	cfg := load_user_config(context.temp_allocator)
+	if len(cfg.java_home) > 0 && os.exists(fmt.tprintf("%s/bin/javac", cfg.java_home)) {
+		return strings.clone(cfg.java_home, allocator), true
+	}
+	if v, ok := os.lookup_env("JAVA_HOME", context.temp_allocator); ok && len(v) > 0 {
+		if os.exists(fmt.tprintf("%s/bin/javac", v)) {
+			return strings.clone(v, allocator), true
+		}
+	}
+	if jc, ok := find_tool_binary("javac", context.temp_allocator); ok {
+		bin_dir := filepath.dir(jc)
+		home_dir := filepath.dir(bin_dir)
+		if len(home_dir) > 0 && os.exists(fmt.tprintf("%s/bin/javac", home_dir)) {
+			return strings.clone(home_dir, allocator), true
+		}
+	}
+	if home, ok := os.lookup_env("HOME", context.temp_allocator); ok && len(home) > 0 {
+		for rel in ([?]string{
+			"android-studio/jbr",
+			".local/share/flatpak/app/com.google.AndroidStudio/current/active/files/extra/android-studio/jbr",
+		}) {
+			cand := fmt.tprintf("%s/%s", home, rel)
+			if os.exists(fmt.tprintf("%s/bin/javac", cand)) {
+				return strings.clone(cand, allocator), true
+			}
+		}
+	}
+	for abs in ([?]string{
+		"/opt/android-studio/jbr",
+		"/usr/local/android-studio/jbr",
+		"/snap/android-studio/current/jbr",
+		"/var/lib/flatpak/app/com.google.AndroidStudio/current/active/files/extra/android-studio/jbr",
+		"/Applications/Android Studio.app/Contents/jbr/Contents/Home",
+	}) {
+		if os.exists(fmt.tprintf("%s/bin/javac", abs)) {
+			return strings.clone(abs, allocator), true
+		}
+	}
+	return "", false
+}
+
 // detect_app_uses_luau reports whether any `.odin` file in `app_dir` imports `chiib:luau`.
 detect_app_uses_luau :: proc(app_dir: string) -> bool {
 	f, oerr := os.open(app_dir)
@@ -195,23 +243,26 @@ ensure_desktop_shims :: proc(chiib_root: string, uses_luau: bool, allocator := c
 }
 
 // android_script_env builds a child environment inheriting the current process
-// environment and propagating resolved `ANDROID_HOME` / `ANDROID_NDK_HOME`
-// (including overrides from `chiib-ctl config`).
+// environment and propagating resolved `ANDROID_HOME` / `ANDROID_NDK_HOME` /
+// `JAVA_HOME` (including overrides from `chiib-ctl config` and Android Studio JBR).
 @(private = "file")
 android_script_env :: proc(allocator := context.temp_allocator) -> []string {
 	sdk, has_sdk := find_android_sdk(allocator)
 	ndk, has_ndk := find_android_ndk(allocator)
-	if !has_sdk && !has_ndk { return nil }
+	jdk, has_jdk := find_java_home(allocator)
+	if !has_sdk && !has_ndk && !has_jdk { return nil }
 	base, err := os.environ(allocator)
 	if err != nil { return nil }
-	out := make([dynamic]string, 0, len(base) + 2, allocator)
+	out := make([dynamic]string, 0, len(base) + 3, allocator)
 	for kv in base {
 		if has_sdk && strings.has_prefix(kv, "ANDROID_HOME=") { continue }
 		if has_ndk && strings.has_prefix(kv, "ANDROID_NDK_HOME=") { continue }
+		if has_jdk && strings.has_prefix(kv, "JAVA_HOME=") { continue }
 		append(&out, kv)
 	}
 	if has_sdk { append(&out, fmt.aprintf("ANDROID_HOME=%s", sdk, allocator = allocator)) }
 	if has_ndk { append(&out, fmt.aprintf("ANDROID_NDK_HOME=%s", ndk, allocator = allocator)) }
+	if has_jdk { append(&out, fmt.aprintf("JAVA_HOME=%s", jdk, allocator = allocator)) }
 	return out[:]
 }
 

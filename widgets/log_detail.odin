@@ -2,8 +2,7 @@ package widgets
 
 // Sibling detail pane for widgets.log_view: displays the selected Log_Line's
 // multi-line detail payload (HTTP headers/body, stack trace, JSON) without
-// breaking log_view's fixed-height ui.vlist rows
-// (docs/design/plan-diagnostics-inspector.md §4.3).
+// breaking log_view's fixed-height ui.vlist rows.
 
 import "core:fmt"
 import "core:log"

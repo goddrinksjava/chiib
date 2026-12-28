@@ -84,6 +84,16 @@ run_doctor :: proc(allocator := context.allocator) -> [dynamic]Doctor_Check {
 			hint   = strings.clone("Install NDK (Side by side) in Android Studio SDK Manager", allocator),
 		})
 	}
+	if jdk, ok := find_java_home(allocator); ok {
+		append(&out, Doctor_Check{name = strings.clone("Java JDK (javac)", allocator), status = .Ok, detail = jdk})
+	} else {
+		append(&out, Doctor_Check{
+			name   = strings.clone("Java JDK (javac)", allocator),
+			status = .Warn,
+			detail = strings.clone("not found", allocator),
+			hint   = strings.clone("Install JDK 17/21 or set JAVA_HOME / chiib-ctl config --java-home <path>", allocator),
+		})
+	}
 	check_bin(&out, "ols", false, "Install Odin Language Server (ols) for VS Code / Zed", allocator)
 	check_bin(&out, "luau-lsp", false, "Install luau-lsp for --!strict Luau completion against luau/chiib.d.luau", allocator)
 

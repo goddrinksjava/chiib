@@ -1,7 +1,6 @@
 package widgets
 
-// Interactive hierarchical flame graph widget consuming ui.Frame_Tree.profile_spans
-// (docs/design/plan-diagnostics-inspector.md §4.4.2).
+// Interactive hierarchical flame graph widget consuming ui.Frame_Tree.profile_spans.
 //
 // Design:
 // - Continuous f64 microsecond viewport [dom_lo, dom_hi] for 1:1 sub-pixel pan & zoom.

@@ -38,11 +38,13 @@ export type ScrollOptions = {
 	height: (Sizing | number)?,
 }
 
+export type TextRole = "title" | "body" | "small" | "caption" | "field"
+
 export type TextOptions = {
 	size: number?,
 	color: PackedColor?,
 	weight: number?,
-	role: ("title" | "body" | "small" | "caption" | "field")?,
+	role: TextRole?,
 }
 
 export type BadgeTone = "neutral" | "accent" | "ok" | "warn" | "error" | "info"
@@ -93,7 +95,7 @@ declare wdg: {
 	slider: (key: string, value: number, min: number, max: number, opts: { [string]: any }?) -> (number, boolean),
 	number_input: (key: string, value: number, opts: { [string]: any }?) -> (number, boolean),
 	text_input: (key: string, value: string, placeholder_or_opts: (string | { [string]: any })?) -> (string, boolean, boolean),
-	text: (content: string, opts: TextOptions?) -> (),
+	text: (content: string, opts: (TextRole | TextOptions)?) -> (),
 	badge: (content: string, tone: BadgeTone?) -> (),
 	kbd: (shortcut: string) -> (),
 	kv_row: (key: string, label: string, value: string, opts: { [string]: any }?) -> (),

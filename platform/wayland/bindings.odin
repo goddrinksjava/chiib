@@ -9,8 +9,8 @@
 // slot order == signature order (what scanner-generated C passes).
 // Interface descriptors: core interfaces come from libwayland's
 // exported *_interface symbols; xdg/viewporter descriptors are
-// hand-built tables identical to scanner output (decision recorded
-// in docs/decisions.md: no scanner at build).
+// hand-built tables identical to scanner output (no wayland-scanner
+// needed at build time).
 //
 // Link: foreign import "libwayland-client.so.0" (soname form; the
 // unversioned -dev symlink is absent on this distro class).

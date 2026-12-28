@@ -145,6 +145,11 @@ test_doctor_and_hot_detect :: proc(t: ^testing.T) {
 		defer delete(root)
 		testing.expect(t, detect_app_uses_hot("examples/workbench"))
 		testing.expect(t, !detect_app_uses_hot("examples/mobile_demo"))
+
+		// Relative start_dir (like `chiib-ctl run src`) must still walk up to root.
+		rel_root, rel_ok := find_chiib_root("dev")
+		defer delete(rel_root)
+		testing.expect(t, rel_ok && rel_root == root)
 	}
 }
 

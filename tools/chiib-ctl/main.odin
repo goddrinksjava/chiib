@@ -41,6 +41,7 @@ Opts :: struct {
 	android_pkg: string,
 	android_sdk: Maybe(string),
 	android_ndk: Maybe(string),
+	java_home:   Maybe(string),
 	module_name: string,
 	tag:         string,
 	editor:      string,
@@ -75,8 +76,8 @@ Orchestration:
   open <file>[:<line>]              Open source location in VS Code or Zed
   manifest                          Show resolved chiib.json project manifest
   sync-types [<dir>]                Write/update .chiib/chiib.d.luau for luau-lsp
-  config [--android-sdk P] [--android-ndk P]
-                                    View or set machine-local SDK/NDK overrides
+  config [--android-sdk P] [--android-ndk P] [--java-home P]
+                                    View or set machine-local SDK/NDK/JDK overrides
   doctor                            Check Odin, chiib tools, Luau, Android & LSP setup
   version                           Print chiib-ctl version (--version / -v)
 
@@ -623,6 +624,10 @@ cmd_config :: proc(o: ^Opts) -> int {
 		cfg.android_ndk = ndk
 		changed = true
 	}
+	if jdk, ok := o.java_home.?; ok {
+		cfg.java_home = jdk
+		changed = true
+	}
 	if changed {
 		if !dev.save_user_config(cfg) {
 			fmt.eprintln("chiib-ctl config: failed to write config file")
@@ -632,26 +637,32 @@ cmd_config :: proc(o: ^Opts) -> int {
 	cfg_path, _ := dev.user_config_path(context.temp_allocator)
 	eff_sdk, _ := dev.find_android_sdk(context.temp_allocator)
 	eff_ndk, _ := dev.find_android_ndk(context.temp_allocator)
+	eff_jdk, _ := dev.find_java_home(context.temp_allocator)
 	if o.as_json {
 		Out :: struct {
 			config_path:           string `json:"config_path"`,
 			android_sdk:           string `json:"android_sdk"`,
 			android_ndk:           string `json:"android_ndk"`,
+			java_home:             string `json:"java_home"`,
 			effective_android_sdk: string `json:"effective_android_sdk"`,
 			effective_android_ndk: string `json:"effective_android_ndk"`,
+			effective_java_home:   string `json:"effective_java_home"`,
 		}
 		print_json(Out{
 			config_path           = cfg_path,
 			android_sdk           = cfg.android_sdk,
 			android_ndk           = cfg.android_ndk,
+			java_home             = cfg.java_home,
 			effective_android_sdk = eff_sdk,
 			effective_android_ndk = eff_ndk,
+			effective_java_home   = eff_jdk,
 		})
 		return 0
 	}
 	fmt.printf("config file : %s\n", cfg_path)
 	fmt.printf("android_sdk : %s (effective: %s)\n", len(cfg.android_sdk) > 0 ? cfg.android_sdk : "(auto)", len(eff_sdk) > 0 ? eff_sdk : "not found")
 	fmt.printf("android_ndk : %s (effective: %s)\n", len(cfg.android_ndk) > 0 ? cfg.android_ndk : "(auto)", len(eff_ndk) > 0 ? eff_ndk : "not found")
+	fmt.printf("java_home   : %s (effective: %s)\n", len(cfg.java_home) > 0 ? cfg.java_home : "(auto)", len(eff_jdk) > 0 ? eff_jdk : "not found")
 	return 0
 }
 
@@ -736,6 +747,8 @@ run :: proc() -> int {
 			o.android_sdk = args[i + 1]; i += 2
 		case a == "--android-ndk" && i + 1 < len(args):
 			o.android_ndk = args[i + 1]; i += 2
+		case a == "--java-home" && i + 1 < len(args):
+			o.java_home = args[i + 1]; i += 2
 		case a == "--module" && i + 1 < len(args):
 			o.module_name = args[i + 1]; i += 2
 		case a == "--tag" && i + 1 < len(args):

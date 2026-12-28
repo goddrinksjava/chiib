@@ -6,5 +6,4 @@
 // session discovery (`chiib-hot` IPC and `chiib:inspect/remote` JSON-RPC),
 // app launching and stopping, Luau live-push (`script.reload`), editor
 // navigation (`code --goto` / `zed`), and environment health checks (`doctor`).
-// See `docs/design/plan-dx-tooling.md`.
 package dev

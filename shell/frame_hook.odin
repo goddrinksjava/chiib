@@ -1,8 +1,7 @@
 package shell
 
 // Public Frame_Hook, compositor-style separate overlay routing, global hotkey
-// interception, and non-stalling pre-overlay thumbnail capture seam
-// (docs/design/plan-diagnostics-inspector.md §§3.1, 5.4).
+// interception, and non-stalling pre-overlay thumbnail capture seam.
 //
 // `shell` never imports `inspect`; hosts/inspect register proc pointers via
 // `shell_set_frame_hook`.
