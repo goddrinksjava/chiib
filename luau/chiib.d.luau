@@ -57,6 +57,9 @@ declare ui: {
 	label: (text: string, opts: Options?) -> (),
 	spacer: (weight: number?) -> (),
 	scroll: ((key: string, body: () -> ()) -> ()) & ((key: string, opts: ScrollOptions, body: () -> ()) -> ()),
+	vlist: (key: string, count: number, est_item_h_dp: number, render_item: (index: number) -> (), opts: Options?) -> (),
+	vgrid: (key: string, count: number, cols: number, cell_h_dp: number, render_item: (index: number) -> (), opts: Options?) -> (),
+	image: (key: string, src: string, opts: Options?) -> (),
 	key_scope: (name: string, body: () -> ()) -> (),
 	alpha_scope: (alpha: number, body: () -> ()) -> (),
 	disabled_scope: (disabled: boolean, body: () -> ()) -> (),
@@ -72,6 +75,7 @@ declare ui: {
 	hex: (rgb24: number, a: number?) -> PackedColor,
 	now_ms: () -> number,
 	scale: () -> number,
+	avail: () -> (number, number),
 }
 
 export type ButtonVariant = "primary" | "secondary" | "ghost" | "danger"
@@ -80,6 +84,8 @@ export type TabVariant = "underline" | "segmented"
 
 declare wdg: {
 	button: (key: string, label: string, variant_or_style: (ButtonVariant | { [string]: any })?, style: { [string]: any }?) -> boolean,
+	icon: (name: string, size_dp: number?, color: PackedColor?) -> (),
+	icon_button: (key: string, icon_name: string, active: boolean?) -> boolean,
 	checkbox: (key: string, label: string, value: boolean, style: { [string]: any }?) -> (boolean, boolean),
 	toggle: ((key: string, value: boolean) -> (boolean, boolean)) & ((key: string, label: string, value: boolean, style: { [string]: any }?) -> (boolean, boolean)),
 	radio: (key: string, label: string, selected: boolean, style: { [string]: any }?) -> boolean,
@@ -93,6 +99,7 @@ declare wdg: {
 	kv_row: (key: string, label: string, value: string, opts: { [string]: any }?) -> (),
 	divider: (vertical: boolean?) -> (),
 	progress: ((fraction: number) -> ()) & ((key: string, fraction: number) -> ()),
+	spinner: (key: string, size_dp: number?) -> (),
 	list_row: (key: string, title_or_opts: (string | { [string]: any }), selected: boolean?, subtitle: string?) -> boolean,
 	segmented: (key: string, items: { any }, selected: number) -> (number, boolean),
 	tabs: (key: string, items: { any }, active: number, variant: TabVariant?) -> (number, boolean),
@@ -108,16 +115,25 @@ declare wdg: {
 
 declare mobile: {
 	safe_area: (body: () -> ()) -> (),
-	top_bar: (key: string, title: string, opts: { subtitle: string?, show_back: boolean?, back_text: string?, bg: PackedColor? }?) -> boolean,
+	theme_scope: (mode: "dark" | "light", accent_or_body: any, body: (() -> ())?) -> (),
+	top_bar: (key: string, title: string, opts: { subtitle: string?, show_back: boolean?, back_text: string?, actions: { string }?, bg: PackedColor? }?) -> (boolean, number),
 	bottom_bar: (key: string, items: { any }, active: number) -> (number, boolean),
 	nav_rail: (key: string, items: { any }, active: number) -> (number, boolean),
+	nav_step: () -> (string, number, boolean),
+	nav_push: (route: string) -> boolean,
+	nav_pop: () -> boolean,
 	fab: (key: string, opts: { icon: string?, label: string?, bg: PackedColor?, fg: PackedColor? }?) -> boolean,
 	list_tile: (key: string, opts: { title: string, subtitle: string?, leading_badge: string?, trailing_text: string?, selected: boolean?, show_divider: boolean? }) -> boolean,
+	search_bar: (key: string, placeholder: string, value: string?) -> (string, boolean, boolean),
+	filter_chip: (key: string, label: string, selected: boolean) -> boolean,
 	segmented: (key: string, labels: { string }, selected: number) -> (number, boolean),
 	picker: (key: string, options: { string }, selected: number, visible_rows: number?) -> (number, boolean),
+	dialog: (key: string, open: boolean, title: string, body: () -> (), width_dp: number?) -> boolean,
 	bottom_sheet: (key: string, open: boolean, body: () -> ()) -> (boolean, boolean),
 	action_sheet: (key: string, open: boolean, title: string, items: { any }) -> (boolean, number, boolean),
 	alert_dialog: (key: string, open: boolean, title: string, message: string, confirm: string?, cancel: string?, destructive: boolean?) -> (boolean, "none" | "confirmed" | "cancelled"),
+	swipe_row: (key: string, title: string, action_label: string, subtitle: string?) -> (boolean, boolean),
+	pull_to_refresh: (key: string, refreshing: boolean, body: () -> ()) -> boolean,
 	snackbar_show: (message: string, action_label: string?, ttl_ms: number?) -> (),
 	snackbar: (key: string?, bottom_offset_dp: number?) -> boolean,
 }

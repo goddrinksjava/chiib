@@ -36,6 +36,8 @@ Rpc_Request :: struct {
 	ev_btn:        int    `json:"ev_btn,omitempty"`,
 	script_name:   string `json:"script_name,omitempty"`,
 	script_source: string `json:"script_source,omitempty"`,
+	bp_lines:      []i32  `json:"bp_lines,omitempty"`,
+	frame_id:      i32    `json:"frame_id,omitempty"`,
 }
 
 // Hello_Info summarizes the remote target app and current frame state.
@@ -112,19 +114,28 @@ Pick_Result :: struct {
 	key: u64 `json:"key"`,
 }
 
+// Debug_Status_Dto reports whether the target script VM is paused at a breakpoint.
+Debug_Status_Dto :: struct {
+	paused: bool   `json:"paused"`,
+	source: string `json:"source,omitempty"`,
+	line:   i32    `json:"line,omitempty"`,
+}
+
 // Rpc_Response is the wire envelope returned by the target server.
 Rpc_Response :: struct {
-	id:      u64              `json:"id"`,
-	ok:      bool             `json:"ok"`,
-	error:   string           `json:"error,omitempty"`,
-	hello:   Hello_Info       `json:"hello,omitempty"`,
-	tree:    []Tree_Node_Dto  `json:"tree,omitempty"`,
-	state:   []State_Node_Dto `json:"state,omitempty"`,
-	logs:    []Log_Line_Dto   `json:"logs,omitempty"`,
-	profile: Profile_Dto      `json:"profile,omitempty"`,
-	pick:    Pick_Result      `json:"pick,omitempty"`,
-	frozen:  bool             `json:"frozen,omitempty"`,
-	ext_out: string           `json:"ext_out,omitempty"`,
+	id:         u64              `json:"id"`,
+	ok:         bool             `json:"ok"`,
+	error:      string           `json:"error,omitempty"`,
+	hello:      Hello_Info       `json:"hello,omitempty"`,
+	tree:       []Tree_Node_Dto  `json:"tree,omitempty"`,
+	state:      []State_Node_Dto `json:"state,omitempty"`,
+	logs:       []Log_Line_Dto   `json:"logs,omitempty"`,
+	profile:    Profile_Dto      `json:"profile,omitempty"`,
+	pick:       Pick_Result      `json:"pick,omitempty"`,
+	frozen:     bool             `json:"frozen,omitempty"`,
+	ext_out:    string           `json:"ext_out,omitempty"`,
+	debug:      Debug_Status_Dto `json:"debug,omitempty"`,
+	debug_json: string           `json:"debug_json,omitempty"`,
 }
 
 @(private)

@@ -499,10 +499,172 @@ l_scale :: proc "c" (L: ^Lua_State) -> c.int {
 	return 1
 }
 
+@(private = "file")
+l_avail :: proc "c" (L: ^Lua_State) -> c.int {
+	context = odin_ctx_for_c(L)
+	_, ctx := require_active_ctx(L)
+	s := ctx.scale > 0 ? ctx.scale : 1.0
+	pushnumber(L, f64(f32(ctx.avail.x) / s))
+	pushnumber(L, f64(f32(ctx.avail.y) / s))
+	return 2
+}
+
+@(private = "file")
+vlist_identity_id :: proc(i: i32, _: rawptr) -> u64 {
+	return u64(i) + 1
+}
+
+// ui.vlist(key, count, est_item_h_dp, render_item_fn, opts?)
+@(private = "file")
+l_vlist :: proc "c" (L: ^Lua_State) -> c.int {
+	context = odin_ctx_for_c(L)
+	rt, ctx := require_active_ctx(L)
+	k := ui.key(ctx, lua_to_str(L, 1))
+	count := i32(tonumber(L, 2))
+	est_h := ui.dp(ctx, f32(tonumber(L, 3)))
+	if est_h <= 0 { est_h = ui.dp(ctx, 48) }
+	if type(L, 4) != LUA_TFUNCTION { lua_raise(L, "ui.vlist expects render function as arg 4") }
+
+	sopts := ui.Scroll_Opts{
+		key    = k,
+		width  = ui.fill(),
+		height = ui.grow(),
+		thumbs = {.Y},
+	}
+	if gettop(L) >= 5 && type(L, 5) == LUA_TTABLE {
+		o := parse_options(L, 5, ctx)
+		if o.width.kind != .Fit || o.width.value != 0 { sopts.width = o.width }
+		if o.height.kind != .Fit || o.height.value != 0 { sopts.height = o.height }
+	}
+	sc := bind.scroll_state(&rt.states, k)
+	if _, ok := rt.vlists[k]; !ok { rt.vlists[k] = {} }
+	vl := &rt.vlists[k]
+	vp_h := ctx.avail.y
+	if r, ok := ui.last_rect(ctx, k); ok && r.h > 0 { vp_h = r.h }
+
+	if ui.scroll_scope(ctx, sopts, sc) {
+		first, last := ui.vlist_begin(ctx, vl, sc, vp_h, count, vlist_identity_id, u64(count), est_h, nil)
+		for i in first ..< last {
+			rk := ui.vlist_row_key(vl, u64(i) + 1)
+			if ui.column_scope(ctx, ui.Options{key = rk, width = ui.fill(), height = ui.fit()}) {
+				pushvalue(L, 4)
+				pushinteger(L, i64(i + 1)) // 1-indexed in Luau
+				st := pcall(L, 1, 0)
+				if st != LUA_OK {
+					msg := strings.clone(lua_to_str(L, -1), context.temp_allocator)
+					lua_pop(L, 1)
+					ui.vlist_end(ctx, vl, sc)
+					lua_raise(L, msg)
+				}
+			}
+		}
+		ui.vlist_end(ctx, vl, sc)
+	}
+	return 0
+}
+
+// ui.vgrid(key, count, cols, cell_h_dp, render_item_fn, opts?)
+@(private = "file")
+l_vgrid :: proc "c" (L: ^Lua_State) -> c.int {
+	context = odin_ctx_for_c(L)
+	rt, ctx := require_active_ctx(L)
+	k := ui.key(ctx, lua_to_str(L, 1))
+	count := i32(tonumber(L, 2))
+	cols := i32(tonumber(L, 3))
+	cell_h := ui.dp(ctx, f32(tonumber(L, 4)))
+	if cell_h <= 0 { cell_h = ui.dp(ctx, 80) }
+	if type(L, 5) != LUA_TFUNCTION { lua_raise(L, "ui.vgrid expects render function as arg 5") }
+
+	sopts := ui.Scroll_Opts{
+		key    = k,
+		width  = ui.fill(),
+		height = ui.grow(),
+		thumbs = {.Y},
+	}
+	gap := ui.dp(ctx, 8)
+	if gettop(L) >= 6 && type(L, 6) == LUA_TTABLE {
+		o := parse_options(L, 6, ctx)
+		if o.width.kind != .Fit || o.width.value != 0 { sopts.width = o.width }
+		if o.height.kind != .Fit || o.height.value != 0 { sopts.height = o.height }
+		if o.gap > 0 { gap = o.gap }
+	}
+	sc := bind.scroll_state(&rt.states, k)
+	if _, ok := rt.vgrids[k]; !ok { rt.vgrids[k] = {} }
+	vg := &rt.vgrids[k]
+	vp_w := ctx.avail.x
+	vp_h := ctx.avail.y
+	if r, ok := ui.last_rect(ctx, k); ok && r.w > 0 && r.h > 0 { vp_w = r.w; vp_h = r.h }
+
+	if ui.scroll_scope(ctx, sopts, sc) {
+		first, last := ui.vgrid_begin(ctx, vg, sc, vp_w, vp_h, {
+			count  = count,
+			cols   = max(cols, 1),
+			cell_h = cell_h,
+			gap_x  = gap,
+			gap_y  = gap,
+		})
+		eff_cols := max(vg.cols, 1)
+		for row_start := first; row_start < last; row_start += eff_cols {
+			if ui.row_scope(ctx, ui.Options{width = ui.fill(), height = ui.fixed(cell_h), gap = gap}) {
+				for c_i in 0 ..< eff_cols {
+					idx := row_start + c_i
+					if idx >= last {
+						ui.box(ctx, ui.Options{width = ui.grow(), height = ui.fill()})
+						continue
+					}
+					ck := ui.vgrid_cell_key(vg, u64(idx) + 1)
+					if ui.column_scope(ctx, ui.Options{key = ck, width = ui.grow(), height = ui.fill()}) {
+						pushvalue(L, 5)
+						pushinteger(L, i64(idx + 1))
+						st := pcall(L, 1, 0)
+						if st != LUA_OK {
+							msg := strings.clone(lua_to_str(L, -1), context.temp_allocator)
+							lua_pop(L, 1)
+							ui.vgrid_end(ctx, vg, sc)
+							lua_raise(L, msg)
+						}
+					}
+				}
+			}
+		}
+		ui.vgrid_end(ctx, vg, sc)
+	}
+	return 0
+}
+
+// ui.image(key, src, opts?)
+@(private = "file")
+l_image :: proc "c" (L: ^Lua_State) -> c.int {
+	context = odin_ctx_for_c(L)
+	rt, ctx := require_active_ctx(L)
+	k := ui.key(ctx, lua_to_str(L, 1))
+	src := lua_to_str(L, 2)
+	opts := ui.Options{
+		key    = k,
+		width  = ui.fill(),
+		height = ui.fixed(ui.dp(ctx, 160)),
+		radius = ui.dp(ctx, 8),
+	}
+	if gettop(L) >= 3 && type(L, 3) == LUA_TTABLE {
+		parsed := parse_options(L, 3, ctx)
+		parsed.key = k
+		opts = parsed
+	}
+	if rt.resolve_image != nil {
+		if tex, w, h, ok := rt.resolve_image(src, rt.image_user); ok && tex != {} {
+			ui.texture(ctx, opts, tex.idx, tex.gen, ui.Px(w), ui.Px(h))
+			return 0
+		}
+	}
+	if opts.bg == 0 { opts.bg = ui.rgba(128, 128, 128, 36) }
+	ui.box(ctx, opts)
+	return 0
+}
+
 @(private)
 register_ui_bindings :: proc(rt: ^Runtime) {
 	L := rt.L
-	createtable(L, 0, 24)
+	createtable(L, 0, 28)
 	register_fn(L, "column", l_column)
 	register_fn(L, "row", l_row)
 	register_fn(L, "open_column", l_open_column)
@@ -512,6 +674,9 @@ register_ui_bindings :: proc(rt: ^Runtime) {
 	register_fn(L, "label", l_label)
 	register_fn(L, "spacer", l_spacer)
 	register_fn(L, "scroll", l_scroll)
+	register_fn(L, "vlist", l_vlist)
+	register_fn(L, "vgrid", l_vgrid)
+	register_fn(L, "image", l_image)
 	register_fn(L, "key_scope", l_key_scope)
 	register_fn(L, "alpha_scope", l_alpha_scope)
 	register_fn(L, "disabled_scope", l_disabled_scope)
@@ -527,5 +692,6 @@ register_ui_bindings :: proc(rt: ^Runtime) {
 	register_fn(L, "hex", l_hex)
 	register_fn(L, "now_ms", l_now_ms)
 	register_fn(L, "scale", l_scale)
+	register_fn(L, "avail", l_avail)
 	setglobal(L, "ui")
 }

@@ -3,6 +3,7 @@ package luau
 import "core:c"
 import "core:strings"
 import bind "chiib:bindings"
+import ic "chiib:icons"
 import ui "chiib:ui"
 import wdg "chiib:widgets"
 
@@ -515,11 +516,72 @@ l_toasts :: proc "c" (L: ^Lua_State) -> c.int {
 	return 0
 }
 
+@(private = "file")
+l_spinner :: proc "c" (L: ^Lua_State) -> c.int {
+	context = odin_ctx_for_c(L)
+	_, ctx := require_active_ctx(L)
+	k := ui.key(ctx, lua_to_str(L, 1))
+	sz := gettop(L) >= 2 && type(L, 2) == LUA_TNUMBER ? ui.dp(ctx, f32(tonumber(L, 2))) : ui.dp(ctx, 24)
+	wdg.spinner(ctx, k, sz)
+	return 0
+}
+
+@(private = "file")
+Luau_Icon_Draw :: struct {
+	icon:  ic.Icon,
+	color: ui.Packed_Color,
+}
+
+@(private = "file")
+luau_icon_draw_cb :: proc(dl: ^ui.Draw_List, box: ui.Rect, user: rawptr) {
+	d := cast(^Luau_Icon_Draw)user
+	if d == nil { return }
+	ic.dl_draw(dl, box, d.icon, ui.linear(d.color))
+}
+
+@(private = "file")
+l_icon :: proc "c" (L: ^Lua_State) -> c.int {
+	context = odin_ctx_for_c(L)
+	_, ctx := require_active_ctx(L)
+	name := lua_to_str(L, 1)
+	sz_dp := gettop(L) >= 2 && type(L, 2) == LUA_TNUMBER ? f32(tonumber(L, 2)) : f32(18)
+	col := gettop(L) >= 3 && type(L, 3) == LUA_TNUMBER ? ui.Packed_Color(u32(tonumber(L, 3))) : wdg.current_theme(ctx).colors.on_surface
+	if icon_id, ok := ic.by_name(name); ok {
+		sz := ui.dp(ctx, sz_dp)
+		ui.custom_draw_val(ctx, ui.Options{width = ui.fixed(sz), height = ui.fixed(sz)}, luau_icon_draw_cb, Luau_Icon_Draw{
+			icon  = icon_id,
+			color = col,
+		})
+	} else {
+		ui.label(ctx, name, ui.Options{font_size = ui.dp(ctx, sz_dp), text_color = col})
+	}
+	return 0
+}
+
+@(private = "file")
+l_icon_button :: proc "c" (L: ^Lua_State) -> c.int {
+	context = odin_ctx_for_c(L)
+	_, ctx := require_active_ctx(L)
+	k := ui.key(ctx, lua_to_str(L, 1))
+	name := lua_to_str(L, 2)
+	active := gettop(L) >= 3 && toboolean(L, 3) != 0
+	if icon_id, ok := ic.by_name(name); ok {
+		out := wdg.icon_button(ctx, k, ic.draw_user, rawptr(uintptr(icon_id)), name, wdg.Icon_Button_Opts{active = active})
+		pushboolean(L, out.clicked ? 1 : 0)
+		return 1
+	}
+	clicked := wdg.icon_button(ctx, k, name, name)
+	pushboolean(L, clicked ? 1 : 0)
+	return 1
+}
+
 @(private)
 register_widget_bindings :: proc(rt: ^Runtime) {
 	L := rt.L
-	createtable(L, 0, 24)
+	createtable(L, 0, 30)
 	register_fn(L, "button", l_button)
+	register_fn(L, "icon", l_icon)
+	register_fn(L, "icon_button", l_icon_button)
 	register_fn(L, "checkbox", l_checkbox)
 	register_fn(L, "toggle", l_toggle)
 	register_fn(L, "radio", l_radio)
@@ -533,6 +595,7 @@ register_widget_bindings :: proc(rt: ^Runtime) {
 	register_fn(L, "kv_row", l_kv_row)
 	register_fn(L, "divider", l_divider)
 	register_fn(L, "progress", l_progress)
+	register_fn(L, "spinner", l_spinner)
 	register_fn(L, "list_row", l_list_row)
 	register_fn(L, "segmented", l_segmented)
 	register_fn(L, "tabs", l_tabs)

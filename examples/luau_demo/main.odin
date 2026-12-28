@@ -24,6 +24,7 @@ State :: struct {
 	rt:             luau.Runtime,
 	logs:           inspect.Log_Ring,
 	remote_srv:     remote.Server,
+	dbg_bridge:     rawptr,
 	mod_id:         luau.Module_Id,
 	last_mtime:     time.Time,
 	last_check_ms:  i64,
@@ -184,10 +185,12 @@ main :: proc() {
 	defer luau.destroy(&st.rt)
 	defer delete(st.last_err_owned)
 
-	if remote.server_start(&st.remote_srv, {app_name = "luau_demo", port = 0}) {
+	if remote.server_start(&st.remote_srv, {app_name = "luau_demo", port = 0, dev_mode = true}) {
 		remote.server_set_script_reloader(&st.remote_srv, remote_script_reloader, &st)
+		luau.debug_attach_remote(&st.rt, &st.remote_srv, &st.dbg_bridge)
 		fmt.printf("luau_demo: remote inspector listening on 127.0.0.1:%d\n", st.remote_srv.port)
 	}
+	defer luau.debug_detach_remote(&st.rt, &st.remote_srv, &st.dbg_bridge)
 	defer remote.server_stop(&st.remote_srv)
 
 	luau.register_proc(&st.rt, "odin_status_pill", odin_status_pill)

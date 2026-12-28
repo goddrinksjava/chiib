@@ -11,7 +11,21 @@ package luau
 
 import "core:c"
 
-when ODIN_OS == .Linux && ODIN_ARCH == .amd64 {
+when ODIN_PLATFORM_SUBTARGET == .Android && ODIN_ARCH == .arm64 {
+	foreign import chiib_luau {
+		"shim/lib/android_arm64/libchiib_luau.a",
+		"system:c++_static",
+		"system:c++abi",
+		"system:m",
+	}
+} else when ODIN_PLATFORM_SUBTARGET == .Android && ODIN_ARCH == .amd64 {
+	foreign import chiib_luau {
+		"shim/lib/android_x86_64/libchiib_luau.a",
+		"system:c++_static",
+		"system:c++abi",
+		"system:m",
+	}
+} else when ODIN_OS == .Linux && ODIN_ARCH == .amd64 {
 	foreign import chiib_luau {
 		"shim/lib/linux_amd64/libchiib_luau.a",
 		"system:stdc++",
@@ -21,6 +35,7 @@ when ODIN_OS == .Linux && ODIN_ARCH == .amd64 {
 
 Lua_State :: struct {}
 Lua_CFunction :: #type proc "c" (L: ^Lua_State) -> c.int
+Debug_Pause_CProc :: #type proc "c" (L: ^Lua_State, user: rawptr)
 
 // Luau type tags (from lua.h).
 LUA_TNONE          :: c.int(-1)
@@ -108,9 +123,22 @@ foreign chiib_luau {
 	getref            :: proc(L: ^Lua_State, ref_id: c.int) -> c.int ---
 	upvalueindex      :: proc(i: c.int) -> c.int ---
 
-	error_str         :: proc(L: ^Lua_State, msg: [^]u8, len: c.size_t) -> ! ---
-	gc_collect        :: proc(L: ^Lua_State) ---
-	gc_step           :: proc(L: ^Lua_State, step_kb: c.int) ---
+	error_str             :: proc(L: ^Lua_State, msg: [^]u8, len: c.size_t) -> ! ---
+	gc_collect            :: proc(L: ^Lua_State) ---
+	gc_step               :: proc(L: ^Lua_State, step_kb: c.int) ---
+
+	@(link_name = "chiib_luau_debug_set_pause_cb")
+	c_debug_set_pause_cb    :: proc(L: ^Lua_State, cb: Debug_Pause_CProc, user: rawptr) ---
+	@(link_name = "chiib_luau_debug_set_breakpoints")
+	c_debug_set_breakpoints :: proc(L: ^Lua_State, source: cstring, lines: [^]c.int, count: c.int) ---
+	@(link_name = "chiib_luau_debug_resume")
+	c_debug_resume          :: proc(L: ^Lua_State, step_mode: c.int) ---
+	@(link_name = "chiib_luau_debug_is_paused")
+	c_debug_is_paused       :: proc(L: ^Lua_State, src_buf: [^]u8, src_cap: c.size_t, out_line: ^c.int) -> c.int ---
+	@(link_name = "chiib_luau_debug_get_stack_json")
+	c_debug_get_stack_json  :: proc(L: ^Lua_State, out_buf: [^]u8, out_cap: c.size_t) -> c.size_t ---
+	@(link_name = "chiib_luau_debug_get_locals_json")
+	c_debug_get_locals_json :: proc(L: ^Lua_State, level: c.int, out_buf: [^]u8, out_cap: c.size_t) -> c.size_t ---
 }
 
 @(private)

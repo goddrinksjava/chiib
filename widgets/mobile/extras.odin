@@ -389,7 +389,7 @@ nav_rail :: proc(ctx: ^ui.Context, key: u64, items: []Bottom_Nav_Item, active: ^
 						cross   = .Center,
 					}) {
 						glyph := len(item.icon) > 0 ? item.icon : (len(item.label) > 0 ? item.label[:1] : "")
-						ui.label(ctx, glyph, ui.Options{font_size = ui.dp(ctx, 14), text_color = ink})
+						draw_icon_or_glyph(ctx, item.draw_icon, item.icon_user, glyph, 16, ink)
 					}
 					ui.label(ctx, item.label, ui.Options{font_size = ui.dp(ctx, 11), text_color = ink})
 				}
@@ -398,4 +398,145 @@ nav_rail :: proc(ctx: ^ui.Context, key: u64, items: []Bottom_Nav_Item, active: ^
 		wdg.divider(ctx, true)
 	}
 	return changed
+}
+
+// search_bar declares a Material 3 pill search bar (48 dp height) with an
+// optional leading search icon, embedded `wdg.text_input`, and a clear button
+// when non-empty. Returns `(changed, submitted)`.
+search_bar :: proc(
+	ctx: ^ui.Context,
+	key: u64,
+	placeholder: string,
+	st: ^wdg.Text_Input_State,
+	search_icon: wdg.Icon_Draw_Proc = nil,
+	search_user: rawptr = nil,
+	clear_icon: wdg.Icon_Draw_Proc = nil,
+	clear_user: rawptr = nil,
+) -> (changed, submitted: bool) {
+	if st == nil { return false, false }
+	th := wdg.current_theme(ctx)
+	if ui.row_scope(ctx, ui.Options{
+		key      = key,
+		width    = ui.fill(),
+		height   = ui.fixed(ui.dp(ctx, 48)),
+		bg       = th.colors.field,
+		border   = th.colors.border,
+		border_w = ui.dp(ctx, 1),
+		radius   = ui.dp(ctx, 24),
+		pad      = ui.dp_pad_xy(ctx, 14, 0),
+		gap      = ui.dp(ctx, 8),
+		cross    = .Center,
+	}) {
+		draw_icon_or_glyph(ctx, search_icon, search_user, "Q", 16, th.colors.on_surface_dim)
+		res := wdg.text_input(
+			ctx, ui.key_from(key, "in"),
+			{width = ui.grow(), height = ui.fill()},
+			{placeholder = placeholder},
+			st,
+			wdg.Text_Input_Style{bg = 0, no_border = true},
+		)
+		changed = res.changed
+		submitted = res.committed
+		if len(st.text) > 0 {
+			ckey := ui.key_from(key, "clr")
+			if ui.signal(ctx, ckey).left_clicked {
+				clear(&st.text)
+				st.head = 0
+				st.anchor = 0
+				changed = true
+			}
+			if ui.row_scope(ctx, ui.Options{
+				key       = ckey,
+				width     = ui.fixed(ui.dp(ctx, 32)),
+				height    = ui.fixed(ui.dp(ctx, 32)),
+				radius    = ui.dp(ctx, 16),
+				justify   = .Center,
+				cross     = .Center,
+				clickable = true,
+			}) {
+				draw_icon_or_glyph(ctx, clear_icon, clear_user, "x", 14, th.colors.on_surface_dim)
+			}
+		}
+	}
+	return changed, submitted
+}
+
+// filter_chip declares a Material 3 filter chip pill (36 dp height, >=44 dp
+// touch width) with tonal selection highlight. Returns true when tapped.
+filter_chip :: proc(ctx: ^ui.Context, key: u64, label: string, selected: bool) -> bool {
+	th := wdg.current_theme(ctx)
+	sig := ui.signal(ctx, key)
+	bg := selected ? th.colors.surface_selected : th.colors.surface
+	bdr := selected ? th.colors.accent : th.colors.border
+	ink := selected ? th.colors.accent : th.colors.on_surface
+	if ui.row_scope(ctx, ui.Options{
+		key       = key,
+		width     = ui.fit(),
+		height    = ui.fixed(ui.dp(ctx, 36)),
+		bg        = bg,
+		border    = bdr,
+		border_w  = ui.dp(ctx, 1),
+		radius    = ui.dp(ctx, 18),
+		pad       = ui.dp_pad_xy(ctx, 14, 0),
+		gap       = ui.dp(ctx, 6),
+		cross     = .Center,
+		clickable = true,
+		focusable = true,
+	}) {
+		if selected {
+			ui.label(ctx, "✓", ui.Options{font_size = ui.dp(ctx, 13), text_color = ink})
+		}
+		ui.label(ctx, label, ui.Options{font_size = ui.dp(ctx, 13), text_color = ink})
+	}
+	return sig.left_clicked
+}
+
+// dialog_scope opens a Material 3 custom-body dialog on `.Modal` layer with
+// scrim and Back-key dismissal. Caller declares arbitrary body content inside
+// the `if dialog_scope(...)` block.
+@(deferred_in_out = dialog_scope_end)
+dialog_scope :: proc(ctx: ^ui.Context, key: u64, open: ^bool, title: string, width_dp: f32 = 320) -> bool {
+	if open == nil || !open^ { return false }
+	th := wdg.current_theme(ctx)
+	scrim_key := ui.key_from(key, "scrim")
+	card_key := ui.key_from(key, "card")
+
+	if ui.signal(ctx, scrim_key).left_clicked || ui.back_take(ctx) {
+		open^ = false
+		return false
+	}
+
+	ui.column(ctx, ui.Options{
+		key       = scrim_key,
+		width     = ui.fixed(ctx.avail.x),
+		height    = ui.fixed(ctx.avail.y),
+		layer     = .Modal,
+		bg        = ui.rgba(0, 0, 0, 145),
+		justify   = .Center,
+		cross     = .Center,
+		pad       = ui.dp_pad(ctx, 20),
+		clickable = true,
+	})
+	ui.column(ctx, ui.Options{
+		key       = card_key,
+		width     = ui.fixed(min(ui.dp(ctx, width_dp), ctx.avail.x - ui.dp(ctx, 32))),
+		height    = ui.fit(),
+		bg        = th.colors.surface_raised,
+		border    = th.colors.border_raised,
+		border_w  = ui.dp(ctx, 1),
+		radius    = ui.dp(ctx, 20),
+		pad       = ui.dp_pad(ctx, 20),
+		gap       = ui.dp(ctx, 12),
+		clickable = true,
+	})
+	if len(title) > 0 {
+		wdg.text(ctx, title, .Title)
+	}
+	return true
+}
+
+dialog_scope_end :: proc(ctx: ^ui.Context, key: u64, open: ^bool, title: string, width_dp: f32, entered: bool) {
+	if !entered { return }
+	ui.end(ctx) // card
+	ui.end(ctx) // scrim
 }

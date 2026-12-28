@@ -172,6 +172,17 @@ public final class ChiibBridge {
         return "Android " + Build.VERSION.RELEASE + " (API " + Build.VERSION.SDK_INT + ")";
     }
 
+    // Returns the Material You dynamic accent color (0xAARRGGBB) on Android 12+
+    // (API 31+), or 0 if unavailable.
+    public static int getDynamicAccentColor(Activity act) {
+        if (act == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return 0;
+        try {
+            return act.getResources().getColor(android.R.color.system_accent1_500, act.getTheme());
+        } catch (Throwable t) {
+            return 0;
+        }
+    }
+
     public static int getBatteryPercent(Activity act) {
         if (act == null) return -1;
         Intent st = act.registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));

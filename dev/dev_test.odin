@@ -158,12 +158,13 @@ test_manifest_and_android_xml_and_scaffold :: proc(t: ^testing.T) {
 		name        = "My Cool App",
 		android_pkg = "com.example.cool",
 		chiib_root  = "/opt/chiib",
-		template    = .Hybrid,
+		lang        = .Hybrid,
+		platform    = .Both,
 	})
 	defer delete(err_msg)
 	testing.expect(t, ok)
 
-	// Manifest exists, loads cleanly, has abis list & permissions, and no template field.
+	// Manifest exists, loads cleanly, has abis list & android.manifest.
 	mp, pdir, found := find_manifest(fmt.tprintf("%s/scripts", tmp))
 	defer delete(mp)
 	defer delete(pdir)
@@ -175,7 +176,7 @@ test_manifest_and_android_xml_and_scaffold :: proc(t: ^testing.T) {
 	testing.expect_value(t, m.schema, DEFAULT_SCHEMA_URL)
 	testing.expect_value(t, m.name, "My Cool App")
 	testing.expect_value(t, m.entry, "src")
-	testing.expect_value(t, m.luau_entry, "scripts/applet.luau")
+	testing.expect_value(t, m.luau_entry, "scripts/app.luau")
 	testing.expect_value(t, m.android.pkg, "com.example.cool")
 	testing.expect_value(t, m.android.manifest, "android/AndroidManifest.xml")
 	testing.expect_value(t, len(m.android.abis), 2)
@@ -189,4 +190,12 @@ test_manifest_and_android_xml_and_scaffold :: proc(t: ^testing.T) {
 	testing.expect(t, strings.contains(xml, `android:label="My Cool App"`))
 	testing.expect(t, strings.contains(xml, `<uses-permission android:name="android.permission.INTERNET"/>`))
 	testing.expect(t, strings.contains(xml, `android:name="org.chiib.ChiibActivity"`))
+
+	// Pure desktop Odin project should NOT create an android/ folder.
+	tmp_desk := fmt.tprintf("/tmp/chiib-dev-desk-%d", os.get_pid())
+	defer _ = os.remove_all(tmp_desk)
+	ok_d, err_d := scaffold_project({dir = tmp_desk, name = "DeskApp", lang = .Odin, platform = .Desktop})
+	defer delete(err_d)
+	testing.expect(t, ok_d)
+	testing.expect(t, !os.exists(fmt.tprintf("%s/android", tmp_desk)))
 }

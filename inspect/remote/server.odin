@@ -22,6 +22,17 @@ Ext_Handler :: proc(cmd, arg: string, user: rawptr, allocator: mem.Allocator) ->
 // hot reload from `chiib-ctl push`).
 Script_Reload_Handler :: proc(name, source: string, user: rawptr, allocator: mem.Allocator) -> (ok: bool, err: string)
 
+// Debug_Hooks connects a scripting VM debugger (such as `chiib:luau`) to
+// `debug.*` remote RPC calls without coupling `inspect/remote` to any VM.
+Debug_Hooks :: struct {
+	user:            rawptr,
+	set_breakpoints: proc(source: string, lines: []i32, user: rawptr),
+	resume:          proc(mode: int, user: rawptr),
+	is_paused:       proc(user: rawptr, allocator: mem.Allocator) -> (paused: bool, source: string, line: i32),
+	get_stack_json:  proc(user: rawptr, allocator: mem.Allocator) -> string,
+	get_locals_json: proc(level: i32, user: rawptr, allocator: mem.Allocator) -> string,
+}
+
 @(private = "file")
 Pending_Rpc :: struct {
 	req:       Rpc_Request,
@@ -38,11 +49,16 @@ Ext_Entry :: struct {
 	user:    rawptr,
 }
 
+// DEV_TOKEN is used when `Server_Config.dev_mode` is true and no custom token
+// is supplied, enabling zero-ceremony discovery over `adb forward tcp:9229`.
+DEV_TOKEN :: "chiib-dev"
+
 // Server_Config configures a Remote Inspector target `Server`.
 Server_Config :: struct {
 	app_name:     string,
 	port:         int,    // 0 = ephemeral 127.0.0.1 port
-	token:        string, // empty = generate random 32-char hex token
+	token:        string, // empty = generate random 32-char hex token (or DEV_TOKEN when dev_mode=true)
+	dev_mode:     bool,   // true uses DEV_TOKEN when token is empty (convenient for Android adb forward)
 	no_discovery: bool,   // true suppresses writing `<runtime_dir>/chiib-inspect-*.json`
 }
 
@@ -63,6 +79,7 @@ Server :: struct {
 	exts:               map[string]Ext_Entry,
 	script_reload:      Script_Reload_Handler,
 	script_reload_user: rawptr,
+	debugger:           Debug_Hooks,
 	frozen:             bool,
 }
 
@@ -142,6 +159,7 @@ free_rpc_request :: proc(r: ^Rpc_Request, al: mem.Allocator) {
 	delete(r.ev_text, al)
 	delete(r.script_name, al)
 	delete(r.script_source, al)
+	delete(r.bp_lines, al)
 }
 
 @(private = "file")
@@ -177,7 +195,13 @@ server_start :: proc(srv: ^Server, cfg: Server_Config = {}, allocator := context
 	srv^ = {}
 	srv.allocator = allocator
 	srv.app_name = strings.clone(len(cfg.app_name) > 0 ? cfg.app_name : "chiib", allocator)
-	srv.token = len(cfg.token) > 0 ? strings.clone(cfg.token, allocator) : generate_token(allocator)
+	if len(cfg.token) > 0 {
+		srv.token = strings.clone(cfg.token, allocator)
+	} else if cfg.dev_mode {
+		srv.token = strings.clone(DEV_TOKEN, allocator)
+	} else {
+		srv.token = generate_token(allocator)
+	}
 	srv.inbox = make([dynamic]^Pending_Rpc, 0, 8, allocator)
 	srv.exts = make(map[string]Ext_Entry, 4, allocator)
 
@@ -276,6 +300,14 @@ server_set_script_reloader :: proc(srv: ^Server, handler: Script_Reload_Handler,
 	sync.mutex_lock(&srv.mu)
 	srv.script_reload = handler
 	srv.script_reload_user = user
+	sync.mutex_unlock(&srv.mu)
+}
+
+// server_set_debugger attaches scripting debugger callbacks for `debug.*` RPCs.
+server_set_debugger :: proc(srv: ^Server, hooks: Debug_Hooks) {
+	if srv == nil { return }
+	sync.mutex_lock(&srv.mu)
+	srv.debugger = hooks
 	sync.mutex_unlock(&srv.mu)
 }
 
@@ -516,6 +548,63 @@ dispatch_request :: proc(
 			if !ok {
 				resp.error = len(err_s) > 0 ? err_s : "script reload failed"
 			}
+		}
+
+	case "debug.set_breakpoints":
+		sync.mutex_lock(&srv.mu)
+		dbg := srv.debugger
+		sync.mutex_unlock(&srv.mu)
+		if dbg.set_breakpoints == nil {
+			resp.ok = false; resp.error = "debugger not attached"
+		} else {
+			dbg.set_breakpoints(req.script_name, req.bp_lines, dbg.user)
+		}
+
+	case "debug.continue", "debug.step_in", "debug.step_over", "debug.step_out":
+		sync.mutex_lock(&srv.mu)
+		dbg := srv.debugger
+		sync.mutex_unlock(&srv.mu)
+		if dbg.resume == nil {
+			resp.ok = false; resp.error = "debugger not attached"
+		} else {
+			mode := 0
+			switch req.method {
+			case "debug.step_in":   mode = 1
+			case "debug.step_over": mode = 2
+			case "debug.step_out":  mode = 3
+			}
+			dbg.resume(mode, dbg.user)
+		}
+
+	case "debug.status":
+		sync.mutex_lock(&srv.mu)
+		dbg := srv.debugger
+		sync.mutex_unlock(&srv.mu)
+		if dbg.is_paused == nil {
+			resp.ok = false; resp.error = "debugger not attached"
+		} else {
+			p, s, l := dbg.is_paused(dbg.user, al)
+			resp.debug = {paused = p, source = s, line = l}
+		}
+
+	case "debug.stack":
+		sync.mutex_lock(&srv.mu)
+		dbg := srv.debugger
+		sync.mutex_unlock(&srv.mu)
+		if dbg.get_stack_json == nil {
+			resp.ok = false; resp.error = "debugger not attached"
+		} else {
+			resp.debug_json = dbg.get_stack_json(dbg.user, al)
+		}
+
+	case "debug.locals":
+		sync.mutex_lock(&srv.mu)
+		dbg := srv.debugger
+		sync.mutex_unlock(&srv.mu)
+		if dbg.get_locals_json == nil {
+			resp.ok = false; resp.error = "debugger not attached"
+		} else {
+			resp.debug_json = dbg.get_locals_json(req.frame_id, dbg.user, al)
 		}
 
 	case "ext.call":

@@ -3,8 +3,10 @@ package luau
 import "core:mem"
 import "core:strings"
 import "core:testing"
+import "core:thread"
 import "core:time"
 import http "chiib:http"
+import remote "chiib:inspect/remote"
 import plug "chiib:plugin"
 import ui "chiib:ui"
 
@@ -459,6 +461,150 @@ return {
 	ui.begin_frame(&ctx, {800, 600}, 1, 0)
 	ui.column(&ctx, ui.Options{key = ui.key_from(0, "host"), width = ui.fill(), height = ui.fill()})
 	testing.expect_value(t, render(&rt, &ctx, mod_id).kind, Error_Kind.None)
+	ui.end(&ctx)
+	testing.expect_value(t, ui.end_frame(&ctx), ui.Error.None)
+}
+
+@(test)
+test_remote_luau_debugger_breakpoint_and_locals :: proc(t: ^testing.T) {
+	rt: Runtime
+	testing.expect(t, init(&rt))
+	defer destroy(&rt)
+
+	srv: remote.Server
+	testing.expect(t, remote.server_start(&srv, {app_name = "dbg-test", port = 0, dev_mode = true, no_discovery = true}))
+	defer remote.server_stop(&srv)
+
+	bridge: rawptr
+	debug_attach_remote(&rt, &srv, &bridge)
+	defer debug_detach_remote(&rt, &srv, &bridge)
+
+	src := `return {
+	frame = function(st)
+		local answer = 42
+		local greeting = "chiib"
+		local total = answer + 1
+		return total
+	end,
+}
+`
+	mod_id, lerr := load_module(&rt, "dbg_app.luau", src)
+	testing.expect_value(t, lerr.kind, Error_Kind.None)
+
+	// Set breakpoint on line 5 (`local total = answer + 1`).
+	debug_set_breakpoints(&rt, "dbg_app.luau", []i32{5})
+
+	Client_Res :: struct {
+		port:       int,
+		hit_line:   i32,
+		stack_ok:   bool,
+		locals_ok:  bool,
+		resumed_ok: bool,
+	}
+	cres := Client_Res{port = srv.port}
+	cth := thread.create_and_start_with_poly_data(&cres, proc(cr: ^Client_Res) {
+		c: remote.Client
+		if !remote.client_connect(&c, "127.0.0.1", cr.port, remote.DEV_TOKEN) { return }
+		defer remote.client_close(&c)
+
+		for _ in 0 ..< 100 {
+			r, ok := remote.client_call(&c, {method = "debug.status"})
+			if ok && r.ok && r.debug.paused {
+				cr.hit_line = r.debug.line
+				remote.response_destroy(&r)
+				break
+			}
+			remote.response_destroy(&r)
+			time.sleep(2 * time.Millisecond)
+		}
+		if r_st, ok := remote.client_call(&c, {method = "debug.stack"}); ok {
+			cr.stack_ok = r_st.ok && strings.contains(r_st.debug_json, "dbg_app.luau")
+			remote.response_destroy(&r_st)
+		}
+		if r_loc, ok := remote.client_call(&c, {method = "debug.locals", frame_id = 0}); ok {
+			cr.locals_ok = r_loc.ok && strings.contains(r_loc.debug_json, "42") && strings.contains(r_loc.debug_json, "chiib")
+			remote.response_destroy(&r_loc)
+		}
+		if r_cont, ok := remote.client_call(&c, {method = "debug.continue"}); ok {
+			cr.resumed_ok = r_cont.ok
+			remote.response_destroy(&r_cont)
+		}
+	})
+
+	ctx: ui.Context
+	ui.keymap_init(&ctx)
+	defer ui.destroy_context(&ctx)
+	ui.begin_frame(&ctx, {400, 300}, 1, 0)
+	testing.expect_value(t, render(&rt, &ctx, mod_id).kind, Error_Kind.None)
+	testing.expect_value(t, ui.end_frame(&ctx), ui.Error.None)
+
+	thread.destroy(cth)
+	debug_set_breakpoints(&rt, "dbg_app.luau", nil)
+
+	testing.expect_value(t, cres.hit_line, i32(5))
+	testing.expect(t, cres.stack_ok, "debug.stack contains dbg_app.luau")
+	testing.expect(t, cres.locals_ok, "debug.locals contains answer=42 and greeting=chiib")
+	testing.expect(t, cres.resumed_ok, "debug.continue succeeded")
+}
+
+@(test)
+test_luau_vlist_vgrid_icons_and_material3_parity :: proc(t: ^testing.T) {
+	rt: Runtime
+	testing.expect(t, init(&rt))
+	defer destroy(&rt)
+
+	src := `
+--!strict
+return {
+	init = function()
+		return { rendered_rows = 0, query = "", tab = 1, dlg_open = true }
+	end,
+	frame = function(st: any)
+		st.rendered_rows = 0
+		local w, h = ui.avail()
+		assert(w == 390 and h == 844)
+		mobile.theme_scope("dark", function()
+			local route, depth, can_pop = mobile.nav_step()
+			assert(type(route) == "string" and depth >= 0 and can_pop == false)
+			local back, act = mobile.top_bar("tb", "Now in Chiib", { actions = { "search", "settings" } })
+			assert(back == false and act == 0)
+			st.query = mobile.search_bar("sb", "Search topics...", st.query)
+			_ = mobile.filter_chip("fc1", "Compose", true)
+			wdg.icon("sparkles", 18)
+			_ = wdg.icon_button("ib1", "settings", false)
+			wdg.spinner("sp", 24)
+			ui.image("hero", "asset://cover.png", { height = ui.fixed(120) })
+			-- 10,000-row virtualized list must only invoke callback for visible window!
+			ui.vlist("vl", 10000, 48, function(i: number)
+				st.rendered_rows += 1
+				wdg.text("Item " .. tostring(i))
+			end)
+			assert(st.rendered_rows > 0 and st.rendered_rows < 60)
+			ui.vgrid("vg", 100, 2, 64, function(i: number)
+				wdg.text("Topic " .. tostring(i))
+			end)
+			st.dlg_open = mobile.dialog("dlg", st.dlg_open, "Settings", function()
+				wdg.text("Theme options")
+			end)
+			st.tab = mobile.bottom_bar("bb", {
+				{ label = "For You", icon = "sparkles" },
+				{ label = "Saved", icon = "check" },
+				{ label = "Interests", icon = "globe" },
+			}, st.tab)
+		end)
+	end,
+}
+`
+	mod_id, lerr := load_module(&rt, "m3_parity.luau", src)
+	testing.expect_value(t, lerr.kind, Error_Kind.None)
+
+	ctx: ui.Context
+	ui.keymap_init(&ctx)
+	defer ui.destroy_context(&ctx)
+	ui.begin_frame(&ctx, {390, 844}, 1.0, 100)
+	ui.column(&ctx, ui.Options{key = ui.key_from(0, "root"), width = ui.fill(), height = ui.fill()})
+	rerr := render(&rt, &ctx, mod_id, .Return)
+	testing.expect_value(t, rerr.kind, Error_Kind.None)
 	ui.end(&ctx)
 	testing.expect_value(t, ui.end_frame(&ctx), ui.Error.None)
 }

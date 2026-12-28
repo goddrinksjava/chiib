@@ -6,12 +6,18 @@ import "core:os"
 import "core:path/filepath"
 import "core:strings"
 
-// Scaffold_Template chooses the starter layout created by `scaffold_project`.
-// This is only used at generation time; it is not stored in `chiib.json`.
-Scaffold_Template :: enum {
+// Scaffold_Lang selects the primary language(s) of a newly scaffolded project.
+Scaffold_Lang :: enum {
+	Odin,
+	Luau,
+	Hybrid,
+}
+
+// Scaffold_Platform selects the target form factor(s) of a newly scaffolded project.
+Scaffold_Platform :: enum {
 	Desktop,
 	Mobile,
-	Hybrid,
+	Both,
 }
 
 // Scaffold_Options configures `scaffold_project`.
@@ -20,7 +26,8 @@ Scaffold_Options :: struct {
 	name:        string, // defaults to directory basename
 	android_pkg: string, // defaults to org.chiib.<sanitized_name>
 	chiib_root:  string, // optional absolute path for ols.json collection
-	template:    Scaffold_Template,
+	lang:        Scaffold_Lang,
+	platform:    Scaffold_Platform,
 }
 
 @(private = "file")
@@ -51,9 +58,11 @@ write_text_file :: proc(path, content: string) -> bool {
 	return os.write_entire_file(path, transmute([]u8)content) == nil
 }
 
-// scaffold_project generates a new chiib project directory containing
-// `chiib.json`, `ols.json`, `.zed/tasks.json`, and starter Odin / Luau source
-// files for the chosen `Scaffold_Template`.
+// scaffold_project generates a new chiib project directory combining
+// `opts.lang` (`Odin`, `Luau`, `Hybrid`) and `opts.platform` (`Desktop`,
+// `Mobile`, `Both`), writing `chiib.json`, `ols.json`, `.zed/tasks.json`,
+// editable `android/AndroidManifest.xml` (for Mobile / Both), and compilable
+// starter source files.
 scaffold_project :: proc(
 	opts: Scaffold_Options,
 	allocator := context.allocator,
@@ -64,21 +73,28 @@ scaffold_project :: proc(
 	app_name := len(opts.name) > 0 ? opts.name : filepath.base(opts.dir)
 	pkg_seg := sanitize_pkg_segment(app_name, context.temp_allocator)
 	android_pkg := len(opts.android_pkg) > 0 ? opts.android_pkg : fmt.tprintf("org.chiib.%s", pkg_seg)
+	has_android := opts.platform == .Mobile || opts.platform == .Both
+	uses_luau := opts.lang == .Luau || opts.lang == .Hybrid
 
 	src_dir := fmt.tprintf("%s/src", opts.dir)
 	zed_dir := fmt.tprintf("%s/.zed", opts.dir)
-	android_dir := fmt.tprintf("%s/android", opts.dir)
-	if !ensure_dir(src_dir) || !ensure_dir(zed_dir) || !ensure_dir(android_dir) {
+	if !ensure_dir(src_dir) || !ensure_dir(zed_dir) {
 		return false, fmt.aprintf("failed to create directories under %s", opts.dir, allocator = allocator)
 	}
 
-	// 1. chiib.json manifest (no template field; abis as list; points to editable AndroidManifest.xml).
+	// 1. chiib.json manifest.
 	m := Manifest{
 		schema  = DEFAULT_SCHEMA_URL,
 		name    = app_name,
 		entry   = "src",
 		backend = "auto",
-		android = Android_Config{
+		hot     = opts.lang == .Odin && opts.platform == .Desktop,
+	}
+	if uses_luau {
+		m.luau_entry = "scripts/app.luau"
+	}
+	if has_android {
+		m.android = Android_Config{
 			pkg          = android_pkg,
 			manifest     = "android/AndroidManifest.xml",
 			version_code = 1,
@@ -86,24 +102,20 @@ scaffold_project :: proc(
 			min_sdk      = 34,
 			target_sdk   = 34,
 			abis         = {"arm64", "x86_64"},
-		},
-	}
-	switch opts.template {
-	case .Desktop:
-		m.hot = true
-	case .Mobile:
-		m.hot = false
-	case .Hybrid:
-		m.hot = false
-		m.luau_entry = "scripts/applet.luau"
+		}
 	}
 	m_bytes, merr := json.marshal(m, {pretty = true}, context.temp_allocator)
 	if merr != nil || !write_text_file(fmt.tprintf("%s/chiib.json", opts.dir), string(m_bytes)) {
 		return false, strings.clone("failed to write chiib.json", allocator)
 	}
 
-	// 1b. Editable AndroidManifest.xml with sane Android Studio-like defaults.
-	android_xml := fmt.tprintf(
+	// 1b. Editable AndroidManifest.xml (only for Mobile / Both).
+	if has_android {
+		android_dir := fmt.tprintf("%s/android", opts.dir)
+		if !ensure_dir(android_dir) {
+			return false, strings.clone("failed to create android/", allocator)
+		}
+		android_xml := fmt.tprintf(
 `<?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="%s">
 	<!-- Add or remove Android permissions directly here. -->
@@ -129,8 +141,9 @@ scaffold_project :: proc(
 	</application>
 </manifest>
 `, android_pkg, app_name)
-	if !write_text_file(fmt.tprintf("%s/AndroidManifest.xml", android_dir), android_xml) {
-		return false, strings.clone("failed to write android/AndroidManifest.xml", allocator)
+		if !write_text_file(fmt.tprintf("%s/AndroidManifest.xml", android_dir), android_xml) {
+			return false, strings.clone("failed to write android/AndroidManifest.xml", allocator)
+		}
 	}
 
 	// 2. ols.json so Odin Language Server resolves `chiib:*`.
@@ -184,10 +197,122 @@ scaffold_project :: proc(
 `
 	_ = write_text_file(fmt.tprintf("%s/tasks.json", zed_dir), zed_tasks)
 
-	// 4. Template starter source.
-	switch opts.template {
+	// 4. Luau script (when lang is Luau or Hybrid).
+	if uses_luau {
+		scripts_dir := fmt.tprintf("%s/scripts", opts.dir)
+		if !ensure_dir(scripts_dir) {
+			return false, strings.clone("failed to create scripts/", allocator)
+		}
+		luau_src := build_luau_starter(app_name, opts.platform, context.temp_allocator)
+		if !write_text_file(fmt.tprintf("%s/app.luau", scripts_dir), luau_src) {
+			return false, strings.clone("failed to write scripts/app.luau", allocator)
+		}
+	}
+
+	// 5. Odin entry source (`src/main.odin`).
+	odin_src := build_odin_starter(app_name, pkg_seg, opts.lang, opts.platform, context.temp_allocator)
+	if !write_text_file(fmt.tprintf("%s/main.odin", src_dir), odin_src) {
+		return false, strings.clone("failed to write src/main.odin", allocator)
+	}
+	return true, ""
+}
+
+@(private = "file")
+build_luau_starter :: proc(app_name: string, plat: Scaffold_Platform, al := context.allocator) -> string {
+	switch plat {
+	case .Mobile:
+		return fmt.aprintf(
+`--!strict
+-- Live-reloadable mobile Luau app. Push edits with: chiib-ctl push
+
+local M = {{}}
+
+M.schema = {{
+	count = chiib.schema.number(0),
+}}
+
+function M.frame(state: any)
+	mobile.top_bar("top", "%s")
+	ui.column({{ pad = 16, gap = 12 }}, function()
+		wdg.text("Taps: " .. tostring(state.count), "title")
+		if wdg.button("inc", "Tap me", "primary") then
+			state.count += 1
+			chiib.log("count=" .. tostring(state.count))
+		end
+	end)
+end
+
+return M
+`, app_name, allocator = al)
+
+	case .Both:
+		return fmt.aprintf(
+`--!strict
+-- Adaptive Desktop + Mobile Luau app. Push edits with: chiib-ctl push
+
+local M = {{}}
+
+M.schema = {{
+	count = chiib.schema.number(0),
+}}
+
+function M.frame(state: any)
+	if chiib.platform == "android" then
+		mobile.top_bar("top", "%s")
+	end
+	ui.column({{ pad = 20, gap = 12 }}, function()
+		wdg.text("%s (" .. chiib.platform .. ")", "title")
+		wdg.text("Count: " .. tostring(state.count))
+		if wdg.button("inc", "Increment", "primary") then
+			state.count += 1
+			chiib.log("count=" .. tostring(state.count))
+		end
+	end)
+end
+
+return M
+`, app_name, app_name, allocator = al)
+
 	case .Desktop:
-		src := fmt.tprintf(
+		return fmt.aprintf(
+`--!strict
+-- Live-reloadable Desktop Luau app. Push edits with: chiib-ctl push
+
+local M = {{}}
+
+M.schema = {{
+	count = chiib.schema.number(0),
+}}
+
+function M.frame(state: any)
+	ui.column({{ pad = 20, gap = 12 }}, function()
+		wdg.text("%s (Luau)", "title")
+		wdg.text("Count: " .. tostring(state.count))
+		if wdg.button("inc", "Increment", "primary") then
+			state.count += 1
+			chiib.log("count=" .. tostring(state.count))
+		end
+	end)
+end
+
+return M
+`, app_name, allocator = al)
+	}
+	return ""
+}
+
+@(private = "file")
+build_odin_starter :: proc(
+	app_name, pkg_seg: string,
+	lang: Scaffold_Lang,
+	plat: Scaffold_Platform,
+	al := context.allocator,
+) -> string {
+	win_w: i32 = plat == .Mobile ? 390 : 800
+	win_h: i32 = plat == .Mobile ? 844 : 560
+
+	if lang == .Odin && plat == .Desktop {
+		return fmt.aprintf(
 `package main
 
 import "core:fmt"
@@ -224,7 +349,7 @@ when hot.CHIIB_HOT {{
 	hot_init :: proc(api: ^hot.Host_Api) -> bool {{
 		hot.bind(api)
 		hot.keep("state", &g_state)
-		_, err := hot.open_window("%s", "%s", 800, 560)
+		_, err := hot.open_window("%s", "%s", %d, %d)
 		return err == .None
 	}}
 
@@ -237,17 +362,16 @@ when hot.CHIIB_HOT {{
 		s: sh.Shell
 		if sh.shell_init(&s, context.allocator, "") != .None {{ return }}
 		defer sh.shell_deinit(&s)
-		if sh.open_window(&s, "%s", "%s", 800, 560) != .None {{ return }}
+		if sh.open_window(&s, "%s", "%s", %d, %d) != .None {{ return }}
 		_ = sh.run(&s, proc(ctx: ^ui.Context, u: rawptr) {{ build(ctx, cast(^State)u) }}, &g_state)
 	}}
 }}
-`, app_name, app_name, pkg_seg, app_name, pkg_seg)
-		if !write_text_file(fmt.tprintf("%s/main.odin", src_dir), src) {
-			return false, strings.clone("failed to write src/main.odin", allocator)
-		}
+`, app_name, app_name, pkg_seg, win_w, win_h, app_name, pkg_seg, win_w, win_h, allocator = al)
+	}
 
-	case .Mobile:
-		src := fmt.tprintf(
+	if lang == .Odin {
+		// Mobile or Both (adaptive Material 3 + desktop).
+		return fmt.aprintf(
 `package main
 
 import "core:fmt"
@@ -267,16 +391,21 @@ State :: struct {{
 build :: proc(ctx: ^ui.Context, raw: rawptr) {{
 	st := cast(^State)raw
 	_ = remote.server_poll(&st.remote_srv, ctx, nil, &st.logs)
+	compact := f32(ctx.avail.x) < 600
 	theme := mob.theme_material3_dark()
 	if wdg.theme_scope(ctx, &theme) {{
 		if ui.column_scope(ctx, ui.Options{{
 			key = ui.key_from(0, "root"), width = ui.fill(), height = ui.fill(),
 			bg = theme.colors.background,
 		}}) {{
-			_ = mob.top_bar(ctx, ui.key(ctx, "top"), "%s")
+			if compact {{
+				_ = mob.top_bar(ctx, ui.key(ctx, "top"), "%s")
+			}} else if wdg.toolbar_scope(ctx, ui.key(ctx, "bar")) {{
+				wdg.text(ctx, "%s", .Title)
+			}}
 			if ui.column_scope(ctx, ui.Options{{width = ui.fill(), height = ui.grow(), pad = ui.dp_pad(ctx, 16), gap = ui.dp(ctx, 12)}}) {{
-				wdg.text(ctx, fmt.tprintf("Taps: %%d", st.count), .Title)
-				if wdg.button(ctx, ui.key(ctx, "tap"), "Tap me", .Primary) {{
+				wdg.text(ctx, fmt.tprintf("Count: %%d", st.count), .Title)
+				if wdg.button(ctx, ui.key(ctx, "tap"), "Increment", .Primary) {{
 					st.count += 1
 					inspect.log_ring_push(&st.logs, .Info, "app", fmt.tprintf("count=%%d", st.count))
 				}}
@@ -289,53 +418,28 @@ main :: proc() {{
 	st: State
 	inspect.log_ring_init(&st.logs)
 	defer inspect.log_ring_destroy(&st.logs)
-	_ = remote.server_start(&st.remote_srv, {{app_name = "%s", port = 9229}})
+	_ = remote.server_start(&st.remote_srv, {{app_name = "%s", port = 9229, dev_mode = true}})
 	defer remote.server_stop(&st.remote_srv)
 
 	s: sh.Shell
 	if sh.shell_init(&s, context.allocator, "") != .None {{ return }}
 	defer sh.shell_deinit(&s)
-	if sh.open_window(&s, "%s", "%s", 390, 844) != .None {{ return }}
+	if sh.open_window(&s, "%s", "%s", %d, %d) != .None {{ return }}
 	_ = sh.run(&s, build, &st)
 }}
-`, app_name, app_name, app_name, pkg_seg)
-		if !write_text_file(fmt.tprintf("%s/main.odin", src_dir), src) {
-			return false, strings.clone("failed to write src/main.odin", allocator)
-		}
+`, app_name, app_name, app_name, app_name, pkg_seg, win_w, win_h, allocator = al)
+	}
 
-	case .Hybrid:
-		scripts_dir := fmt.tprintf("%s/scripts", opts.dir)
-		if !ensure_dir(scripts_dir) {
-			return false, strings.clone("failed to create scripts/", allocator)
-		}
-		luau_src := fmt.tprintf(
-`--!strict
--- Live-reloadable Luau applet. Push changes with: chiib-ctl push
-
-local M = {{}}
-
-M.schema = {{
-	count = {{ kind = "number", default = 0 }},
-}}
-
-function M.frame(state: any)
-	chiib.column({{ pad = 20, gap = 12 }}, function()
-		chiib.text("%s (Luau)", "title")
-		chiib.text("Count: " .. tostring(state.count))
-		if chiib.button("inc", "Increment", "primary") then
-			state.count += 1
-			chiib.log("count=" .. tostring(state.count))
-		end
-	end)
-end
-
-return M
-`, app_name)
-		if !write_text_file(fmt.tprintf("%s/applet.luau", scripts_dir), luau_src) {
-			return false, strings.clone("failed to write scripts/applet.luau", allocator)
-		}
-
-		src := fmt.tprintf(
+	// Luau or Hybrid host shell (Hybrid includes an Odin host toolbar).
+	host_bar := ""
+	if lang == .Hybrid {
+		host_bar = fmt.tprintf(`
+		if wdg.toolbar_scope(ctx, ui.key(ctx, "host_bar")) {{
+			wdg.badge(ctx, "ODIN + LUAU", .Accent)
+			wdg.text(ctx, "%s", .Caption)
+		}}`, app_name)
+	}
+	return fmt.aprintf(
 `package main
 
 import "core:fmt"
@@ -345,15 +449,20 @@ import inspect "chiib:inspect"
 import remote "chiib:inspect/remote"
 import luau "chiib:luau"
 import plug "chiib:plugin"
+import plugins "chiib:plugins"
 import sh "chiib:shell"
+import stor "chiib:storage"
 import ui "chiib:ui"
 import wdg "chiib:widgets"
 
 State :: struct {{
 	reg:        plug.Registry,
+	host:       plugins.Host,
+	store:      stor.Store,
 	rt:         luau.Runtime,
 	logs:       inspect.Log_Ring,
 	remote_srv: remote.Server,
+	dbg_bridge: rawptr,
 	mod_id:     luau.Module_Id,
 }}
 
@@ -371,7 +480,7 @@ build :: proc(ctx: ^ui.Context, raw: rawptr) {{
 	if ui.column_scope(ctx, ui.Options{{
 		key = ui.key_from(0, "root"), width = ui.fill(), height = ui.fill(),
 		bg = wdg.current_theme(ctx).colors.background,
-	}}) {{
+	}}) {{%s
 		rerr := luau.render(&st.rt, ctx, st.mod_id, .Return)
 		if rerr.kind != .None {{
 			wdg.badge(ctx, "LUAU ERROR", .Error)
@@ -384,34 +493,38 @@ main :: proc() {{
 	st: State
 	plug.registry_init(&st.reg)
 	defer plug.registry_destroy(&st.reg)
+	plugins.host_init(&st.host)
+	defer plugins.host_destroy(&st.host)
+	plugins.register_all(&st.reg, &st.host)
+	_ = stor.store_init(&st.store, {{root_dir = ".chiib-storage", namespace = "%s"}})
+	defer stor.store_destroy(&st.store)
+	stor.register_plugin_methods(&st.reg, &st.store)
 	inspect.log_ring_init(&st.logs)
 	defer inspect.log_ring_destroy(&st.logs)
 	if !luau.init(&st.rt, {{plugins = &st.reg}}) {{ return }}
 	defer luau.destroy(&st.rt)
 
-	data, rerr := os.read_entire_file_from_path("scripts/applet.luau", context.allocator)
+	data, rerr := os.read_entire_file_from_path("scripts/app.luau", context.allocator)
 	if rerr != nil {{ return }}
 	defer delete(data)
-	mod_id, lerr := luau.load_module(&st.rt, "applet.luau", string(data), {{}})
+	mod_id, lerr := luau.load_module(&st.rt, "app.luau", string(data), {{
+		allowed_channels = {{"storage", "device", "clipboard", "haptics", "permissions", "launcher"}},
+	}})
 	if lerr.kind != .None {{ return }}
 	st.mod_id = mod_id
 
-	if remote.server_start(&st.remote_srv, {{app_name = "%s", port = 9229}}) {{
+	if remote.server_start(&st.remote_srv, {{app_name = "%s", port = 9229, dev_mode = true}}) {{
 		remote.server_set_script_reloader(&st.remote_srv, on_script_reload, &st)
+		luau.debug_attach_remote(&st.rt, &st.remote_srv, &st.dbg_bridge)
 	}}
+	defer luau.debug_detach_remote(&st.rt, &st.remote_srv, &st.dbg_bridge)
 	defer remote.server_stop(&st.remote_srv)
 
 	s: sh.Shell
 	if sh.shell_init(&s, context.allocator, "") != .None {{ return }}
 	defer sh.shell_deinit(&s)
-	if sh.open_window(&s, "%s", "%s", 680, 480) != .None {{ return }}
+	if sh.open_window(&s, "%s", "%s", %d, %d) != .None {{ return }}
 	_ = sh.run(&s, build, &st)
 }}
-`, app_name, app_name, pkg_seg)
-		if !write_text_file(fmt.tprintf("%s/main.odin", src_dir), src) {
-			return false, strings.clone("failed to write src/main.odin", allocator)
-		}
-	}
-
-	return true, ""
+`, host_bar, pkg_seg, app_name, app_name, pkg_seg, win_w, win_h, allocator = al)
 }

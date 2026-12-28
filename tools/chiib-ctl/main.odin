@@ -34,6 +34,8 @@ Opts :: struct {
 	backend:     string,
 	abi:         string,
 	out_path:    string,
+	lang:        string,
+	platform:    string,
 	template:    string,
 	app_name:    string,
 	android_pkg: string,
@@ -56,7 +58,7 @@ Usage:
   chiib-ctl [global flags] <command> [args...]
 
 Orchestration:
-  new <dir> [--template desktop|mobile|hybrid] [--name N] [--package P]
+  new <dir> [--lang odin|luau|hybrid] [--platform desktop|mobile|both] [--name N] [--package P]
                                     Scaffold a new chiib project with chiib.json
   devices                           List desktop and connected Android targets
   sessions                          List live chiib-hot and remote-inspector sessions
@@ -64,6 +66,9 @@ Orchestration:
   build-apk [<app_dir>] [flags]     Build Android APK using chiib.json (abis/permissions)
   push [<file.luau>] [--watch]      Push Luau source (reads luau_entry from chiib.json)
   inspect [--app <dir>]             Launch native chiib-inspect companion window
+  dap                               Run Luau Debug Adapter Protocol bridge (for VS Code)
+  debug [<app_dir>] [--target ID]   Prepare Odin LLDB debug binary (desktop) or lldb-server (Android)
+  forward --target <adb_serial>     Forward Android remote inspector port (tcp:9229)
   open <file>[:<line>]              Open source location in VS Code or Zed
   manifest                          Show resolved chiib.json project manifest
   doctor                            Check Odin, chiib tools, Luau, Android & LSP setup
@@ -198,26 +203,52 @@ cmd_new :: proc(o: ^Opts) -> int {
 		fmt.eprintln("chiib-ctl new: missing <dir>")
 		return 2
 	}
-	tmpl := dev.Scaffold_Template.Desktop
+	lang := dev.Scaffold_Lang.Odin
+	plat := dev.Scaffold_Platform.Desktop
+
+	// Legacy --template alias (desktop|mobile|hybrid).
 	switch strings.to_lower(o.template, context.temp_allocator) {
-	case "", "desktop": tmpl = .Desktop
-	case "mobile":      tmpl = .Mobile
-	case "hybrid":      tmpl = .Hybrid
+	case "":
+	case "desktop": lang = .Odin; plat = .Desktop
+	case "mobile":  lang = .Odin; plat = .Mobile
+	case "hybrid":  lang = .Hybrid; plat = .Both
 	case:
-		fmt.eprintf("chiib-ctl new: unknown --template '%s' (expected desktop|mobile|hybrid)\n", o.template)
+		fmt.eprintf("chiib-ctl new: unknown --template '%s'\n", o.template)
 		return 2
 	}
+
+	switch strings.to_lower(o.lang, context.temp_allocator) {
+	case "":
+	case "odin":   lang = .Odin
+	case "luau":   lang = .Luau
+	case "hybrid": lang = .Hybrid
+	case:
+		fmt.eprintf("chiib-ctl new: unknown --lang '%s' (expected odin|luau|hybrid)\n", o.lang)
+		return 2
+	}
+
+	switch strings.to_lower(o.platform, context.temp_allocator) {
+	case "":
+	case "desktop":         plat = .Desktop
+	case "mobile":          plat = .Mobile
+	case "both", "hybrid":  plat = .Both
+	case:
+		fmt.eprintf("chiib-ctl new: unknown --platform '%s' (expected desktop|mobile|both)\n", o.platform)
+		return 2
+	}
+
 	ok, err_msg := dev.scaffold_project({
 		dir         = o.pos[0],
 		name        = o.app_name,
 		android_pkg = o.android_pkg,
-		template    = tmpl,
+		lang        = lang,
+		platform    = plat,
 	}, context.temp_allocator)
 	if !ok {
 		fmt.eprintf("chiib-ctl new: %s\n", err_msg)
 		return 1
 	}
-	fmt.printf("Created chiib project at %s\n", o.pos[0])
+	fmt.printf("Created chiib project at %s (%v / %v)\n", o.pos[0], lang, plat)
 	return 0
 }
 
@@ -476,6 +507,87 @@ cmd_remote_rpc :: proc(o: ^Opts, req: remote.Rpc_Request) -> int {
 	return 1
 }
 
+cmd_forward :: proc(o: ^Opts) -> int {
+	if len(o.target) == 0 || o.target == "desktop" {
+		fmt.eprintln("chiib-ctl forward: pass --target <adb_serial>")
+		return 2
+	}
+	port := o.port > 0 ? o.port : 9229
+	if !dev.adb_forward(o.target, port, 9229) {
+		fmt.eprintf("chiib-ctl forward: adb forward failed for %s\n", o.target)
+		return 1
+	}
+	fmt.printf("Forwarded 127.0.0.1:%d -> %s:9229\n", port, o.target)
+	return 0
+}
+
+cmd_debug :: proc(o: ^Opts) -> int {
+	m, pdir, has_m := resolve_manifest_defaults(o)
+	app_dir := len(o.pos) > 0 ? o.pos[0] : ""
+	if len(app_dir) == 0 && has_m {
+		entry := len(m.entry) > 0 ? m.entry : "src"
+		app_dir = fmt.tprintf("%s/%s", pdir, entry)
+	}
+	if len(app_dir) == 0 {
+		fmt.eprintln("chiib-ctl debug: missing <app_dir> (and no chiib.json found)")
+		return 2
+	}
+	target := len(o.target) > 0 ? o.target : "desktop"
+	if target != "desktop" {
+		ndk, ok_ndk := os.lookup_env("ODIN_ANDROID_NDK", context.temp_allocator)
+		if !ok_ndk || len(ndk) == 0 {
+			fmt.eprintln("chiib-ctl debug: set ODIN_ANDROID_NDK to push lldb-server to Android")
+			return 1
+		}
+		abi_dir := o.abi == "x86_64" ? "x86_64" : "aarch64"
+		// Locate lldb-server under NDK llvm clang resource dir.
+		find_st, find_out, _, ferr := os.process_exec(os.Process_Desc{
+			command = {"find", ndk, "-path", fmt.tprintf("*/%s/lldb-server", abi_dir), "-type", "f"},
+		}, context.temp_allocator)
+		srv_path := strings.trim_space(string(find_out))
+		if ferr != nil || find_st.exit_code != 0 || len(srv_path) == 0 {
+			fmt.eprintf("chiib-ctl debug: lldb-server (%s) not found under %s\n", abi_dir, ndk)
+			return 1
+		}
+		if nl := strings.index_byte(srv_path, '\n'); nl >= 0 { srv_path = srv_path[:nl] }
+		adb_bin, adb_ok := dev.find_tool_binary("adb", context.temp_allocator)
+		if !adb_ok { fmt.eprintln("chiib-ctl debug: adb not found"); return 1 }
+		_, _, _, _ = os.process_exec(os.Process_Desc{command = {adb_bin, "-s", target, "push", srv_path, "/data/local/tmp/lldb-server"}}, context.temp_allocator)
+		_, _, _, _ = os.process_exec(os.Process_Desc{command = {adb_bin, "-s", target, "shell", "chmod", "+x", "/data/local/tmp/lldb-server"}}, context.temp_allocator)
+		_ = dev.adb_forward(target, 5039, 5039)
+		_, _ = os.process_start(os.Process_Desc{command = {adb_bin, "-s", target, "shell", "/data/local/tmp/lldb-server", "platform", "--listen", "*:5039"}})
+		if o.as_json {
+			Info :: struct { mode: string `json:"mode"`, connect: string `json:"connect"`, target: string `json:"target"` }
+			print_json(Info{mode = "android", connect = "connect://127.0.0.1:5039", target = target})
+		} else {
+			fmt.printf("lldb-server listening on %s -> connect://127.0.0.1:5039\n", target)
+		}
+		return 0
+	}
+
+	root, _ := dev.find_chiib_root(app_dir, context.temp_allocator)
+	odin_bin, ok_odin := dev.find_tool_binary("odin", context.temp_allocator)
+	if !ok_odin { fmt.eprintln("chiib-ctl debug: odin not found"); return 1 }
+	out_bin := fmt.tprintf("%s/chiib-debug-bin", os.temp_dir(context.temp_allocator))
+	cmd := make([dynamic]string, 0, 8, context.temp_allocator)
+	append(&cmd, odin_bin, "build", app_dir, "-debug", "-o:none", fmt.tprintf("-out:%s", out_bin))
+	if len(root) > 0 { append(&cmd, fmt.tprintf("-collection:chiib=%s", root)) }
+	if o.inspect_def { append(&cmd, "-define:CHIIB_INSPECT=true") }
+	st, out_b, err_b, perr := os.process_exec(os.Process_Desc{command = cmd[:]}, context.temp_allocator)
+	if perr != nil || st.exit_code != 0 {
+		msg := len(err_b) > 0 ? string(err_b) : string(out_b)
+		fmt.eprintf("chiib-ctl debug: build failed: %s\n", strings.trim_space(msg))
+		return 1
+	}
+	if o.as_json {
+		Info :: struct { mode: string `json:"mode"`, program: string `json:"program"` }
+		print_json(Info{mode = "desktop", program = out_bin})
+	} else {
+		fmt.printf("Built debug binary: %s\nRun with: lldb %s\n", out_bin, out_bin)
+	}
+	return 0
+}
+
 cmd_version :: proc(o: ^Opts) -> int {
 	if o.as_json {
 		Ver :: struct {
@@ -541,6 +653,10 @@ run :: proc() -> int {
 			o.abi = args[i + 1]; i += 2
 		case a == "--out" && i + 1 < len(args):
 			o.out_path = args[i + 1]; i += 2
+		case a == "--lang" && i + 1 < len(args):
+			o.lang = args[i + 1]; i += 2
+		case a == "--platform" && i + 1 < len(args):
+			o.platform = args[i + 1]; i += 2
 		case a == "--template" && i + 1 < len(args):
 			o.template = args[i + 1]; i += 2
 		case a == "--name" && i + 1 < len(args):
@@ -567,6 +683,9 @@ run :: proc() -> int {
 
 	switch o.cmd {
 	case "version":   return cmd_version(&o)
+	case "dap":       return cmd_dap(&o)
+	case "debug":     return cmd_debug(&o)
+	case "forward":   return cmd_forward(&o)
 	case "new":       return cmd_new(&o)
 	case "manifest":  return cmd_manifest(&o)
 	case "build-apk": return cmd_build_apk(&o)

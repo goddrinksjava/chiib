@@ -104,5 +104,7 @@ response_destroy :: proc(r: ^Rpc_Response, allocator := context.allocator) {
 	}
 	delete(r.profile.spans, allocator)
 	delete(r.ext_out, allocator)
+	delete(r.debug.source, allocator)
+	delete(r.debug_json, allocator)
 	r^ = {}
 }

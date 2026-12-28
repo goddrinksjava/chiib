@@ -255,15 +255,25 @@ async function cmdSelectTarget(): Promise<void> {
 }
 
 async function cmdNewProject(): Promise<void> {
-  const tmpl = await vscode.window.showQuickPick(
+  const lang = await vscode.window.showQuickPick(
     [
-      { label: 'desktop', description: 'Odin desktop app with chiib-hot hot reload' },
-      { label: 'mobile', description: 'Odin mobile app (widgets/mobile + storage + remote inspector)' },
-      { label: 'hybrid', description: 'Odin + Luau app with live script.reload' },
+      { label: 'odin', description: 'Pure Odin app' },
+      { label: 'luau', description: 'Luau-first app (thin Odin host + live-reloading scripts/app.luau)' },
+      { label: 'hybrid', description: 'Mixed Odin + Luau app (Odin host UI + embedded Luau applet)' },
     ],
-    { placeHolder: 'Select chiib project template' },
+    { placeHolder: 'Step 1/2: Select language' },
   );
-  if (!tmpl) return;
+  if (!lang) return;
+
+  const platform = await vscode.window.showQuickPick(
+    [
+      { label: 'desktop', description: 'Desktop (Linux/Wayland + Vulkan, chiib-hot for Odin)' },
+      { label: 'mobile', description: 'Mobile (Material 3 widgets + AndroidManifest.xml + remote inspector)' },
+      { label: 'both', description: 'Desktop + Mobile (adaptive layout + AndroidManifest.xml)' },
+    ],
+    { placeHolder: 'Step 2/2: Select target platform(s)' },
+  );
+  if (!platform) return;
 
   const name = await vscode.window.showInputBox({
     prompt: 'Project name',
@@ -280,7 +290,12 @@ async function cmdNewProject(): Promise<void> {
   if (!parentUris || parentUris.length === 0) return;
 
   const targetDir = path.join(parentUris[0].fsPath, name);
-  const res = await execCtl(['new', targetDir, '--template', tmpl.label, '--name', name]);
+  const res = await execCtl([
+    'new', targetDir,
+    '--lang', lang.label,
+    '--platform', platform.label,
+    '--name', name,
+  ]);
   if (res.code !== 0) {
     vscode.window.showErrorMessage(`chiib-ctl new failed: ${res.stderr || res.stdout}`);
     return;
@@ -360,6 +375,83 @@ async function cmdOpenInspector(): Promise<void> {
   }
 }
 
+async function cmdDebugLuau(): Promise<void> {
+  const folder = vscode.workspace.workspaceFolders?.[0];
+  await vscode.debug.startDebugging(folder, {
+    type: 'chiib-luau',
+    name: `chiib Luau (${selectedTarget.id})`,
+    request: 'attach',
+    target: selectedTarget.id,
+    workspace: workspaceRoot(),
+  });
+}
+
+async function cmdDebugOdin(): Promise<void> {
+  const appDir = resolveAppDir();
+  const args = ['debug', '--json', '--target', selectedTarget.id];
+  if (appDir) args.push(appDir);
+  if (selectedTarget.id !== 'desktop' && selectedTarget.abi) {
+    args.push('--abi', selectedTarget.abi);
+  }
+  const res = await vscode.window.withProgress(
+    { location: vscode.ProgressLocation.Notification, title: `Preparing Odin debug (${selectedTarget.id})...` },
+    () => execCtl(args),
+  );
+  if (res.code !== 0) {
+    vscode.window.showErrorMessage(`chiib-ctl debug failed: ${res.stderr || res.stdout}`);
+    return;
+  }
+  let info: { mode?: string; program?: string; connect?: string } = {};
+  try {
+    info = JSON.parse(res.stdout) as typeof info;
+  } catch {
+    vscode.window.showInformationMessage(res.stdout);
+    return;
+  }
+
+  const hasCodeLldb = vscode.extensions.getExtension('vadimcn.vscode-lldb') !== undefined;
+  const folder = vscode.workspace.workspaceFolders?.[0];
+  if (info.mode === 'desktop' && info.program) {
+    if (hasCodeLldb) {
+      await vscode.debug.startDebugging(folder, {
+        type: 'lldb',
+        request: 'launch',
+        name: 'chiib Odin (Desktop)',
+        program: info.program,
+        cwd: workspaceRoot(),
+      });
+    } else {
+      const term = vscode.window.createTerminal({ name: 'chiib: LLDB', cwd: workspaceRoot() });
+      term.show(true);
+      term.sendText(`lldb "${info.program}"`);
+    }
+  } else if (info.mode === 'android' && info.connect) {
+    if (hasCodeLldb) {
+      await vscode.debug.startDebugging(folder, {
+        type: 'lldb',
+        request: 'attach',
+        name: `chiib Odin (${selectedTarget.id})`,
+        initCommands: [`platform select remote-android`, `platform connect ${info.connect}`],
+      });
+    } else {
+      vscode.window.showInformationMessage(`Android lldb-server ready at ${info.connect} (install CodeLLDB or attach with lldb).`);
+    }
+  }
+}
+
+async function cmdForwardAndroid(): Promise<void> {
+  if (selectedTarget.id === 'desktop') {
+    vscode.window.showWarningMessage('Select an Android device from the status bar first.');
+    return;
+  }
+  const res = await execCtl(['forward', '--target', selectedTarget.id]);
+  if (res.code === 0) {
+    vscode.window.setStatusBarMessage(`$(plug) ${res.stdout}`, 3500);
+  } else {
+    vscode.window.showErrorMessage(`chiib-ctl forward failed: ${res.stderr || res.stdout}`);
+  }
+}
+
 async function cmdDoctor(): Promise<void> {
   const out = vscode.window.createOutputChannel('chiib Doctor');
   out.clear();
@@ -394,6 +486,9 @@ export function activate(context: vscode.ExtensionContext): void {
   context.subscriptions.push(
     vscode.commands.registerCommand('chiib.newProject', cmdNewProject),
     vscode.commands.registerCommand('chiib.run', cmdRun),
+    vscode.commands.registerCommand('chiib.debugLuau', cmdDebugLuau),
+    vscode.commands.registerCommand('chiib.debugOdin', cmdDebugOdin),
+    vscode.commands.registerCommand('chiib.forwardAndroid', cmdForwardAndroid),
     vscode.commands.registerCommand('chiib.buildApk', cmdBuildApk),
     vscode.commands.registerCommand('chiib.reload', cmdReload),
     vscode.commands.registerCommand('chiib.pushLuau', () => cmdPushLuau()),
@@ -401,6 +496,13 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.commands.registerCommand('chiib.openInspector', cmdOpenInspector),
     vscode.commands.registerCommand('chiib.doctor', cmdDoctor),
     vscode.commands.registerCommand('chiib.configureLuauLsp', cmdConfigureLuauLsp),
+    vscode.debug.registerDebugAdapterDescriptorFactory('chiib-luau', {
+      createDebugAdapterDescriptor: () =>
+        new vscode.DebugAdapterExecutable(ctlPath(), ['dap'], {
+          cwd: workspaceRoot(),
+          env: toolsEnv() as { [key: string]: string },
+        }),
+    }),
   );
 
   if (!isProject) {
@@ -420,6 +522,12 @@ export function activate(context: vscode.ExtensionContext): void {
   runBtn.command = 'chiib.run';
   runBtn.show();
 
+  const dbgBtn = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 98.5);
+  dbgBtn.text = '$(debug-alt)';
+  dbgBtn.tooltip = 'Attach chiib Luau Remote Debugger';
+  dbgBtn.command = 'chiib.debugLuau';
+  dbgBtn.show();
+
   const reloadBtn = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 98);
   reloadBtn.text = '$(debug-restart)';
   reloadBtn.tooltip = 'Hot Reload (Odin) / Push (Luau)';
@@ -435,6 +543,7 @@ export function activate(context: vscode.ExtensionContext): void {
   context.subscriptions.push(
     targetStatus,
     runBtn,
+    dbgBtn,
     reloadBtn,
     inspBtn,
     vscode.workspace.onDidSaveTextDocument((doc) => {

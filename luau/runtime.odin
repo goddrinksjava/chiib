@@ -76,6 +76,10 @@ Module_Slot :: struct {
 	last_error:     Error,
 }
 
+// Image_Resolve_Proc resolves an image path or URL to a GPU `ui.Texture_Id`
+// for `ui.image(key, src, opts)` in Luau. Returns `ok = false` while loading.
+Image_Resolve_Proc :: proc(src: string, user: rawptr) -> (tex: ui.Texture_Id, w, h: i32, ok: bool)
+
 // Config configures a Luau `Runtime`. Zero values pick safe defaults
 // (16 MiB memory cap, 16 ms default per-frame CPU budget).
 Config :: struct {
@@ -85,6 +89,8 @@ Config :: struct {
 	http_client:             ^http.Client,
 	on_log:                  Log_Proc,
 	log_user:                rawptr,
+	resolve_image:           Image_Resolve_Proc,
+	image_user:              rawptr,
 }
 
 // Runtime owns a Luau VM, loaded modules, registered Odin procs, and timers.
@@ -96,6 +102,8 @@ Runtime :: struct {
 	http_client:             ^http.Client,
 	on_log:                  Log_Proc,
 	log_user:                rawptr,
+	resolve_image:           Image_Resolve_Proc,
+	image_user:              rawptr,
 
 	modules:      [dynamic]Module_Slot,
 	next_mod_id:  u32,
@@ -108,7 +116,12 @@ Runtime :: struct {
 
 	// Transient widget states owned per-key via shared chiib:bindings.State_Store.
 	states:       bind.State_Store,
+	vlists:       map[u64]ui.VList_State,
+	vgrids:       map[u64]ui.VGrid_State,
 	mob_sheets:   map[u64]mob.Bottom_Sheet_State,
+	mob_swipes:   map[u64]mob.Swipe_Row_State,
+	mob_refresh:  map[u64]mob.Pull_Refresh_State,
+	mob_nav:      mob.Nav_Stack,
 	mob_snackbar: mob.Snackbar_State,
 
 	// Bound only during render / module load so C callbacks can reach context.
@@ -231,13 +244,20 @@ init :: proc(rt: ^Runtime, cfg: Config = {}, allocator := context.allocator) -> 
 	rt.http_client = cfg.http_client
 	rt.on_log = cfg.on_log
 	rt.log_user = cfg.log_user
+	rt.resolve_image = cfg.resolve_image
+	rt.image_user = cfg.image_user
 	rt.next_mod_id = 1
 	rt.modules = make([dynamic]Module_Slot, 0, 8, allocator)
 	rt.custom_procs = make(map[string]Custom_Proc_Entry, 8, allocator)
 	rt.timers = make([dynamic]Timer_Entry, 0, 8, allocator)
 	rt.http_done = make([dynamic]Http_Completion, 0, 8, allocator)
 	bind.state_store_init(&rt.states, allocator)
+	rt.vlists = make(map[u64]ui.VList_State, 4, allocator)
+	rt.vgrids = make(map[u64]ui.VGrid_State, 4, allocator)
 	rt.mob_sheets = make(map[u64]mob.Bottom_Sheet_State, 4, allocator)
+	rt.mob_swipes = make(map[u64]mob.Swipe_Row_State, 8, allocator)
+	rt.mob_refresh = make(map[u64]mob.Pull_Refresh_State, 4, allocator)
+	mob.nav_stack_init(&rt.mob_nav, "home", allocator)
 
 	max_mem := cfg.max_memory_bytes > 0 ? cfg.max_memory_bytes : 16 * 1024 * 1024
 	rt.L = open(c.size_t(max_mem))
@@ -279,7 +299,13 @@ destroy :: proc(rt: ^Runtime) {
 	for k in rt.custom_procs { delete(k, rt.allocator) }
 	delete(rt.custom_procs)
 	bind.state_store_destroy(&rt.states)
+	for _, &vl in rt.vlists { ui.vlist_free(&vl) }
+	delete(rt.vlists)
+	delete(rt.vgrids)
 	delete(rt.mob_sheets)
+	delete(rt.mob_swipes)
+	delete(rt.mob_refresh)
+	mob.nav_stack_destroy(&rt.mob_nav)
 	mob.snackbar_destroy(&rt.mob_snackbar)
 	if rt.L != nil {
 		close(rt.L)

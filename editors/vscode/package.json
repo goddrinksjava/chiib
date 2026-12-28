@@ -2,7 +2,7 @@
   "name": "chiib-vscode",
   "displayName": "chiib DevTools",
   "description": "Ultra-thin VS Code integration for chiib (Odin + Luau UI): target picker, Run/Reload, Luau live-push, native DevTools Companion, and luau-lsp wiring.",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "publisher": "chiib",
   "license": "Zlib",
   "repository": {
@@ -23,7 +23,7 @@
   ],
   "main": "./out/extension.js",
   "scripts": {
-    "precompile": "cp ../../schemas/chiib.schema.json ./chiib.schema.json",
+    "precompile": "cp ../../schemas/chiib.schema.json ./chiib.schema.json && cp ../../LICENSE ./LICENSE",
     "compile": "tsc -p ./",
     "watch": "tsc -watch -p ./"
   },
@@ -44,6 +44,21 @@
         "command": "chiib.run",
         "title": "chiib: Run App",
         "icon": "$(play)"
+      },
+      {
+        "command": "chiib.debugLuau",
+        "title": "chiib: Debug Luau (Attach)",
+        "icon": "$(debug-alt)"
+      },
+      {
+        "command": "chiib.debugOdin",
+        "title": "chiib: Debug Odin (LLDB)",
+        "icon": "$(bug)"
+      },
+      {
+        "command": "chiib.forwardAndroid",
+        "title": "chiib: Forward Android Inspector (tcp:9229)",
+        "icon": "$(plug)"
       },
       {
         "command": "chiib.buildApk",
@@ -79,12 +94,58 @@
         "title": "chiib: Configure luau-lsp Definitions"
       }
     ],
+    "debuggers": [
+      {
+        "type": "chiib-luau",
+        "label": "chiib Luau Remote Debugger",
+        "languages": ["luau"],
+        "configurationAttributes": {
+          "attach": {
+            "properties": {
+              "target": {
+                "type": "string",
+                "default": "desktop",
+                "description": "Target device ID (`desktop` or Android adb serial)."
+              },
+              "host": {
+                "type": "string",
+                "default": "127.0.0.1",
+                "description": "Remote inspector host."
+              },
+              "port": {
+                "type": "number",
+                "default": 0,
+                "description": "Remote inspector port (0 = auto-discover)."
+              },
+              "token": {
+                "type": "string",
+                "default": "",
+                "description": "Optional remote inspector token."
+              }
+            }
+          }
+        },
+        "initialConfigurations": [
+          {
+            "type": "chiib-luau",
+            "request": "attach",
+            "name": "chiib: Attach Luau Debugger",
+            "target": "desktop"
+          }
+        ]
+      }
+    ],
     "menus": {
       "editor/title": [
         {
           "command": "chiib.run",
           "when": "chiib.isProject && (resourceExtname == .odin || resourceExtname == .luau)",
           "group": "navigation@1"
+        },
+        {
+          "command": "chiib.debugLuau",
+          "when": "chiib.isProject && resourceExtname == .luau",
+          "group": "navigation@2"
         },
         {
           "command": "chiib.reload",
@@ -94,12 +155,12 @@
         {
           "command": "chiib.pushLuau",
           "when": "chiib.isProject && resourceExtname == .luau",
-          "group": "navigation@2"
+          "group": "navigation@3"
         },
         {
           "command": "chiib.openInspector",
           "when": "chiib.isProject && (resourceExtname == .odin || resourceExtname == .luau)",
-          "group": "navigation@3"
+          "group": "navigation@4"
         }
       ]
     },

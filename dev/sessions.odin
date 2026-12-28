@@ -72,9 +72,11 @@ discover_sessions :: proc(allocator := context.allocator) -> [dynamic]Session {
 		})
 	}
 
-	// 2. Live inspect/remote servers.
+	// 2. Live inspect/remote servers discovered on disk.
+	has_9229 := false
 	rem_discs := remote.find_live_discoveries(context.temp_allocator)
 	for d in rem_discs {
+		if d.port == 9229 { has_9229 = true }
 		append(&out, Session{
 			id       = fmt.aprintf("inspect:%d:%d", d.pid, d.port, allocator = allocator),
 			kind     = .Remote_Inspect,
@@ -85,6 +87,26 @@ discover_sessions :: proc(allocator := context.allocator) -> [dynamic]Session {
 			port     = d.port,
 			token    = strings.clone(d.token, allocator),
 		})
+	}
+
+	// 3. Auto-probe forwarded Android dev inspector on 127.0.0.1:9229 (via `adb forward`).
+	if !has_9229 {
+		c: remote.Client
+		if remote.client_connect(&c, "127.0.0.1", 9229, remote.DEV_TOKEN, context.temp_allocator) {
+			defer remote.client_close(&c)
+			if r, ok := remote.client_call(&c, {method = "hello"}, context.temp_allocator); ok && r.ok {
+				append(&out, Session{
+					id       = strings.clone("inspect:forwarded:9229", allocator),
+					kind     = .Remote_Inspect,
+					pid      = 0,
+					app      = strings.clone(len(r.hello.app) > 0 ? r.hello.app : "android", allocator),
+					platform = strings.clone(len(r.hello.platform) > 0 ? r.hello.platform : "android", allocator),
+					host     = strings.clone("127.0.0.1", allocator),
+					port     = 9229,
+					token    = strings.clone(remote.DEV_TOKEN, allocator),
+				})
+			}
+		}
 	}
 	return out
 }
