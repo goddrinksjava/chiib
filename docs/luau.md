@@ -292,7 +292,9 @@ varargs APIs, and `^T` in/out pointer parameters still opt out with
 `register_bindings` hook, or via `add_proc_module`/`Proc_Overrides` with the
 desired signature. Struct field docs can be provided with `bind:"doc=..."`;
 source doc comments on procs/types/fields are carried into generated
-definitions.
+definitions. Luau doc comments are emitted as Moonwave-style `---` lines so
+`luau-lsp` shows them on hover (`--` comments are not treated as documentation
+by `luau-lsp`).
 
 ### Runtime namespaces and sandboxing
 

@@ -95,7 +95,7 @@ write_doc_comment :: proc(sb: ^strings.Builder, doc: string, indent: string, lan
 		rest := doc
 		for line in strings.split_lines_iterator(&rest) {
 			strings.write_string(sb, indent)
-			strings.write_string(sb, "-- ")
+			strings.write_string(sb, "--- ")
 			strings.write_string(sb, line)
 			strings.write_byte(sb, '\n')
 		}
