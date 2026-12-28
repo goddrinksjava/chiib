@@ -492,10 +492,11 @@ when ODIN_PLATFORM_SUBTARGET == .Android {{
 	@(init)
 	android_entry :: proc "contextless" () {{
 		sh.android_register_app_config({{
-			build  = build,
-			init   = app_init,
-			deinit = app_deinit,
-			state  = &g_state,
+			build          = build,
+			init           = app_init,
+			deinit         = app_deinit,
+			state          = &g_state,
+			opaque_surface = true,
 		}})
 	}}
 }} else {{
@@ -620,10 +621,11 @@ when ODIN_PLATFORM_SUBTARGET == .Android {{
 	@(init)
 	android_entry :: proc "contextless" () {{
 		sh.android_register_app_config({{
-			build  = build,
-			init   = app_init,
-			deinit = app_deinit,
-			state  = &g_state,
+			build          = build,
+			init           = app_init,
+			deinit         = app_deinit,
+			state          = &g_state,
+			opaque_surface = true,
 		}})
 	}}
 }} else {{

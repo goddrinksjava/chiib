@@ -705,7 +705,10 @@ device_create_with_config :: proc(b: ^Backend, allocator: mem.Allocator, with_su
 			best_qcount = cand_qcount
 		}
 	}
-	if best == nil { return .No_Device }
+	if best == nil {
+		log.errorf("[chiib/vk] no suitable physical device (enumerated %d, min_ver=0x%x)", n, min_ver)
+		return .No_Device
+	}
 	b.physical = best
 	b.api_version = min(instance_ver, best_props.apiVersion)
 	b.device_name_len = 0
@@ -805,6 +808,7 @@ device_create_with_config :: proc(b: ^Backend, allocator: mem.Allocator, with_su
 		ppEnabledExtensionNames = raw_data(dexts),
 	}
 	if res := b.disp.CreateDevice(best, &dci, nil, &b.device); res != .SUCCESS {
+		log.errorf("[chiib/vk] vkCreateDevice failed: %v (exts=%d)", res, len(dexts))
 		return .No_Device
 	}
 	vk_dispatch_load_device(&b.disp, b.device)
@@ -817,7 +821,10 @@ device_create_with_config :: proc(b: ^Backend, allocator: mem.Allocator, with_su
 		b.sub_queue_shared = true
 	}
 
-	if err := backend_resources(b); err != .None { return err }
+	if err := backend_resources(b); err != .None {
+		log.errorf("[chiib/vk] backend_resources failed: %v", err)
+		return err
+	}
 	return .None
 }
 
@@ -1282,18 +1289,30 @@ backend_resources :: proc(b: ^Backend) -> Error {
 		flags = {.FREE_DESCRIPTOR_SET},
 	}
 	if b.has_update_after_bind { pci.flags += {.UPDATE_AFTER_BIND} }
-	if b.disp.CreateDescriptorPool(b.device, &pci, nil, &b.desc_pool) != .SUCCESS { return .Out_Of_Memory }
+	if b.disp.CreateDescriptorPool(b.device, &pci, nil, &b.desc_pool) != .SUCCESS {
+		log.errorf("[chiib/vk] CreateDescriptorPool(main) failed")
+		return .Out_Of_Memory
+	}
 	b.desc_pools.allocator = b.allocator
 	b.retire_queue.allocator = b.allocator
 	append(&b.desc_pools, b.desc_pool)
-	if err := effect_init_sets(b); err != .None { return err }
+	if err := effect_init_sets(b); err != .None {
+		log.errorf("[chiib/vk] effect_init_sets failed: %v", err)
+		return err
+	}
 
-	if err := staging_ring_init(b); err != .None { return err }
+	if err := staging_ring_init(b); err != .None {
+		log.errorf("[chiib/vk] staging_ring_init failed: %v", err)
+		return err
+	}
 
 	// dummy 1x1 texture (all unused tex slots point here)
 	{
 		dummy, derr := tex_image_create(b, 1, 1, .R8G8B8A8_UNORM, {.TRANSFER_DST, .SAMPLED}, 1)
-		if derr != .None { return .Out_Of_Memory }
+		if derr != .None {
+			log.errorf("[chiib/vk] dummy tex_image_create failed: %v", derr)
+			return .Out_Of_Memory
+		}
 		b.dummy_img = dummy
 		white := [4]u8{255, 255, 255, 255}
 		upload_image_bytes(b, &b.dummy_img, white[:], 1, 1, 1, 4)
@@ -1312,11 +1331,17 @@ backend_resources :: proc(b: ^Backend) -> Error {
 	for i in 0..<4 {
 		if i == 2 { continue }
 		ai := vk.DescriptorSetAllocateInfo{sType = .DESCRIPTOR_SET_ALLOCATE_INFO, descriptorPool = b.desc_pool, descriptorSetCount = 1, pSetLayouts = &b.desc_layouts[i]}
-		if b.disp.AllocateDescriptorSets(b.device, &ai, &b.inst_sets[i]) != .SUCCESS { return .Out_Of_Memory }
+		if res := b.disp.AllocateDescriptorSets(b.device, &ai, &b.inst_sets[i]); res != .SUCCESS {
+			log.errorf("[chiib/vk] AllocateDescriptorSets(inst_sets[%d]) failed: %v", i, res)
+			return .Out_Of_Memory
+		}
 	}
 	{
 		image_set, image_pool, image_err := tex_desc_set_alloc(b, b.tex_capacity)
-		if image_err != .None { return image_err }
+		if image_err != .None {
+			log.errorf("[chiib/vk] tex_desc_set_alloc(cap=%d, uab=%v, var=%v) failed: %v", b.tex_capacity, b.has_update_after_bind, b.has_variable_descriptor_count, image_err)
+			return image_err
+		}
 		b.inst_sets[2] = image_set
 		b.tex_desc_pool = image_pool
 	}

@@ -204,6 +204,7 @@ shell_android_init :: proc(s: ^Shell, allocator: mem.Allocator) -> Error {
 
 	validation := #config(CHIIB_ANDROID_VALIDATION, false)
 	if berr := vk_backend.device_create(&s.backend, alloc, true, validation); berr != .None {
+		log.errorf("[chiib/shell] vk_backend.device_create failed: %v", berr)
 		ui.destroy_context(&s.ctx)
 		t.deinit(&s.tcache)
 		return .Device_Failed

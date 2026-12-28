@@ -2,6 +2,7 @@ package vk_backend
 
 // Texture registry + glyph/clip atlas uploads (plan §5/§8).
 
+import "core:log"
 import "core:mem"
 import vk "vendor:vulkan"
 import r "chiib:render"
@@ -98,42 +99,66 @@ texture_next_capacity :: proc(capacity, limit: u32) -> u32 {
 // without variable descriptor count support). The layout's binding 2 (image
 // array) keeps its device-limit maximum so `desc_layouts[2]` stays stable
 // across growth; binding 2 must be the highest binding number.
+// tex_desc_set_alloc allocates a dedicated pool and texture descriptor set for
+// `capacity` sampled images. Some mobile drivers (notably Qualcomm Adreno)
+// charge the full layout binding count (`b.tex_limit`) against the descriptor
+// pool even when `VARIABLE_DESCRIPTOR_COUNT` requests a smaller `capacity`;
+// when that returns `ERROR_OUT_OF_POOL_MEMORY`, retry with a pool sized for
+// `b.tex_limit`.
 tex_desc_set_alloc :: proc(b: ^Backend, capacity: u32) -> (vk.DescriptorSet, vk.DescriptorPool, Error) {
-	if b == nil || b.device == nil || b.desc_layouts[2] == 0 || capacity == 0 { return 0, 0, .Out_Of_Memory }
-	sizes := [3]vk.DescriptorPoolSize{
-		{type = .COMBINED_IMAGE_SAMPLER, descriptorCount = 1},
-		{type = .SAMPLED_IMAGE, descriptorCount = capacity},
-		{type = .SAMPLER, descriptorCount = 6},
+	if b == nil || b.device == nil || b.desc_layouts[2] == 0 || capacity == 0 {
+		log.errorf("[chiib/vk] tex_desc_set_alloc invalid args: layout=%v cap=%d tex_limit=%d", b != nil ? b.desc_layouts[2] : 0, capacity, b != nil ? b.tex_limit : 0)
+		return 0, 0, .Out_Of_Memory
 	}
-	pci := vk.DescriptorPoolCreateInfo{
-		sType = .DESCRIPTOR_POOL_CREATE_INFO,
-		maxSets = 1,
-		poolSizeCount = 3,
-		pPoolSizes = &sizes[0],
-	}
-	if b.has_update_after_bind { pci.flags += {.UPDATE_AFTER_BIND} }
-	pool: vk.DescriptorPool
-	if b.disp.CreateDescriptorPool(b.device, &pci, nil, &pool) != .SUCCESS { return 0, 0, .Out_Of_Memory }
-	layout := b.desc_layouts[2]
-	ai := vk.DescriptorSetAllocateInfo{
-		sType = .DESCRIPTOR_SET_ALLOCATE_INFO,
-		descriptorPool = pool,
-		descriptorSetCount = 1,
-		pSetLayouts = &layout,
-	}
-	var_alloc: vk.DescriptorSetVariableDescriptorCountAllocateInfo
-	if texture_variable_count_enabled(b) {
-		count := capacity
-		var_alloc = vk.DescriptorSetVariableDescriptorCountAllocateInfo{
-			sType = .DESCRIPTOR_SET_VARIABLE_DESCRIPTOR_COUNT_ALLOCATE_INFO,
-			descriptorSetCount = 1,
-			pDescriptorCounts = &count,
+	try_alloc :: proc(b: ^Backend, pool_sampled_count, set_capacity: u32) -> (vk.DescriptorSet, vk.DescriptorPool, vk.Result) {
+		sizes := [3]vk.DescriptorPoolSize{
+			{type = .COMBINED_IMAGE_SAMPLER, descriptorCount = 1},
+			{type = .SAMPLED_IMAGE, descriptorCount = pool_sampled_count},
+			{type = .SAMPLER, descriptorCount = 6},
 		}
-		ai.pNext = &var_alloc
+		pci := vk.DescriptorPoolCreateInfo{
+			sType = .DESCRIPTOR_POOL_CREATE_INFO,
+			maxSets = 1,
+			poolSizeCount = 3,
+			pPoolSizes = &sizes[0],
+		}
+		if b.has_update_after_bind { pci.flags += {.UPDATE_AFTER_BIND} }
+		pool: vk.DescriptorPool
+		if res := b.disp.CreateDescriptorPool(b.device, &pci, nil, &pool); res != .SUCCESS {
+			return 0, 0, res
+		}
+		layout := b.desc_layouts[2]
+		ai := vk.DescriptorSetAllocateInfo{
+			sType = .DESCRIPTOR_SET_ALLOCATE_INFO,
+			descriptorPool = pool,
+			descriptorSetCount = 1,
+			pSetLayouts = &layout,
+		}
+		count := set_capacity
+		var_alloc: vk.DescriptorSetVariableDescriptorCountAllocateInfo
+		if texture_variable_count_enabled(b) {
+			var_alloc = vk.DescriptorSetVariableDescriptorCountAllocateInfo{
+				sType = .DESCRIPTOR_SET_VARIABLE_DESCRIPTOR_COUNT_ALLOCATE_INFO,
+				descriptorSetCount = 1,
+				pDescriptorCounts = &count,
+			}
+			ai.pNext = &var_alloc
+		}
+		ds: vk.DescriptorSet
+		res := b.disp.AllocateDescriptorSets(b.device, &ai, &ds)
+		if res != .SUCCESS {
+			b.disp.DestroyDescriptorPool(b.device, pool, nil)
+			return 0, 0, res
+		}
+		return ds, pool, .SUCCESS
 	}
-	ds: vk.DescriptorSet
-	if b.disp.AllocateDescriptorSets(b.device, &ai, &ds) != .SUCCESS {
-		b.disp.DestroyDescriptorPool(b.device, pool, nil)
+
+	ds, pool, res := try_alloc(b, capacity, capacity)
+	if res == .ERROR_OUT_OF_POOL_MEMORY && capacity < b.tex_limit {
+		ds, pool, res = try_alloc(b, b.tex_limit, capacity)
+	}
+	if res != .SUCCESS {
+		log.errorf("[chiib/vk] tex_desc_set_alloc failed: %v (cap=%d tex_limit=%d)", res, capacity, b.tex_limit)
 		return 0, 0, .Out_Of_Memory
 	}
 	return ds, pool, .None
