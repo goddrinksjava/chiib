@@ -91,6 +91,7 @@ chiib-ctl run examples/mobile_demo --target <adb_serial>
 - Architecture: [docs/architecture.md](docs/architecture.md)
 - Roadmap: [docs/roadmap.md](docs/roadmap.md)
 - Hot reload: [docs/hot-reload.md](docs/hot-reload.md)
+- Luau scripting: [docs/luau.md](docs/luau.md)
 - Custom rendering: [docs/custom-rendering.md](docs/custom-rendering.md)
 - Linux dependencies: [docs/linux-deps.md](docs/linux-deps.md)
 - License: **zlib** ([LICENSE](LICENSE)); third-party notices in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

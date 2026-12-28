@@ -220,6 +220,160 @@ return {
 }
 
 @(test)
+test_invalid_schema_fails_load_with_clear_error :: proc(t: ^testing.T) {
+	rt: Runtime
+	testing.expect(t, init(&rt))
+	defer destroy(&rt)
+
+	bad := `
+local M = {}
+M.schema = { count = chiib.schema.number(0) }
+M.frame = function(_state: any) end
+return M
+`
+	_, err := load_module(&rt, "bad_schema.luau", bad)
+	testing.expect_value(t, err.kind, Error_Kind.Runtime)
+	testing.expect(t, strings.contains(err.message, "chiib.schema"), "error names chiib.schema")
+	testing.expect(t, strings.contains(err.message, "chiib.schema.object"), "error shows how to wrap object fields")
+}
+
+@(test)
+test_failed_schema_migration_rolls_back_to_live_module :: proc(t: ^testing.T) {
+	rt: Runtime
+	testing.expect(t, init(&rt))
+	defer destroy(&rt)
+
+	logged: string
+	rt.on_log = proc(mod, msg: string, user: rawptr) {
+		out := (^string)(user)
+		delete(out^)
+		out^ = strings.clone(msg)
+	}
+	rt.log_user = &logged
+	defer delete(logged)
+
+	v1 := `
+local s = chiib.schema
+local schema = s.object({ count = s.number(0) })
+return {
+	schema = schema,
+	init = function() return { count = 5 } end,
+	frame = function(st) chiib.log("v1:" .. tostring(st.count)) end,
+}
+`
+	mod_id, lerr := load_module(&rt, "rollback.luau", v1)
+	testing.expect_value(t, lerr.kind, Error_Kind.None)
+
+	ctx: ui.Context
+	ui.keymap_init(&ctx)
+	defer ui.destroy_context(&ctx)
+
+	run_frame :: proc(rt: ^Runtime, ctx: ^ui.Context, id: Module_Id) -> Error {
+		ui.begin_frame(ctx, {400, 300}, 1, 0)
+		ui.column(ctx, ui.Options{key = ui.key_from(0, "host"), width = ui.fill(), height = ui.fill()})
+		e := render(rt, ctx, id)
+		ui.end(ctx)
+		_ = ui.end_frame(ctx)
+		return e
+	}
+
+	testing.expect_value(t, run_frame(&rt, &ctx, mod_id).kind, Error_Kind.None)
+	testing.expect_value(t, logged, "v1:5")
+
+	// Invalid schema on reload is rejected and the old module/state stay live.
+	bad_schema := `
+local s = chiib.schema
+local schema = { count = s.number(0) }
+return {
+	schema = schema,
+	frame = function(st) chiib.log("bad:" .. tostring(st.count)) end,
+}
+`
+	rerr := reload_module(&rt, mod_id, bad_schema)
+	testing.expect_value(t, rerr.kind, Error_Kind.Runtime)
+	testing.expect(t, strings.contains(rerr.message, "chiib.schema.object"), "schema error preserved")
+	testing.expect_value(t, run_frame(&rt, &ctx, mod_id).kind, Error_Kind.None)
+	testing.expect_value(t, logged, "v1:5")
+
+	// A throwing custom migrate() also rolls back atomically.
+	bad_migrate := `
+return {
+	migrate = function(_old, _defaults) error("migrate boom") end,
+	frame = function(st) chiib.log("bad:" .. tostring(st.count)) end,
+}
+`
+	rerr = reload_module(&rt, mod_id, bad_migrate)
+	testing.expect_value(t, rerr.kind, Error_Kind.Runtime)
+	testing.expect(t, strings.contains(rerr.message, "migrate boom"), "migrate error preserved")
+	testing.expect_value(t, run_frame(&rt, &ctx, mod_id).kind, Error_Kind.None)
+	testing.expect_value(t, logged, "v1:5")
+}
+
+@(test)
+test_schema_empty_array_defaults_and_migration :: proc(t: ^testing.T) {
+	rt: Runtime
+	testing.expect(t, init(&rt))
+	defer destroy(&rt)
+
+	logged: string
+	rt.on_log = proc(mod, msg: string, user: rawptr) {
+		out := (^string)(user)
+		delete(out^)
+		out^ = strings.clone(msg)
+	}
+	rt.log_user = &logged
+	defer delete(logged)
+
+	src := `
+local s = chiib.schema
+local schema = s.object({
+	items = s.array(s.object({ title = s.string("") })),
+	tags = s.array(s.string()),
+})
+return {
+	schema = schema,
+	frame = function(st)
+		chiib.log(string.format("%d|%d", #st.items, #st.tags))
+	end,
+}
+`
+	mod_id, lerr := load_module(&rt, "empty_arrays.luau", src)
+	testing.expect_value(t, lerr.kind, Error_Kind.None)
+
+	ctx: ui.Context
+	ui.keymap_init(&ctx)
+	defer ui.destroy_context(&ctx)
+	ui.begin_frame(&ctx, {400, 300}, 1, 0)
+	ui.column(&ctx, ui.Options{key = ui.key_from(0, "host"), width = ui.fill(), height = ui.fill()})
+	testing.expect_value(t, render(&rt, &ctx, mod_id).kind, Error_Kind.None)
+	ui.end(&ctx)
+	_ = ui.end_frame(&ctx)
+	testing.expect_value(t, logged, "0|0")
+
+	v2 := `
+local s = chiib.schema
+local schema = s.object({
+	items = s.array(s.object({ title = s.string(""), watched = s.boolean(false) })),
+	tags = s.array(s.string()),
+	extra = s.boolean(true),
+})
+return {
+	schema = schema,
+	frame = function(st)
+		chiib.log(string.format("%d|%d|%s", #st.items, #st.tags, tostring(st.extra)))
+	end,
+}
+`
+	testing.expect_value(t, reload_module(&rt, mod_id, v2).kind, Error_Kind.None)
+	ui.begin_frame(&ctx, {400, 300}, 1, 16)
+	ui.column(&ctx, ui.Options{key = ui.key_from(0, "host"), width = ui.fill(), height = ui.fill()})
+	testing.expect_value(t, render(&rt, &ctx, mod_id).kind, Error_Kind.None)
+	ui.end(&ctx)
+	_ = ui.end_frame(&ctx)
+	testing.expect_value(t, logged, "0|0|true")
+}
+
+@(test)
 test_plugin_policy_custom_proc_and_timer_wake :: proc(t: ^testing.T) {
 	reg: plug.Registry
 	plug.registry_init(&reg)

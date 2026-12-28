@@ -147,6 +147,38 @@ function s.union(...)
 	return { _kind = "union", variants = variants, default = variants[1] and variants[1].default }
 end
 
+local function validate_schema(schema, path)
+	if type(schema) ~= "table" then
+		error("chiib.schema: expected a schema at " .. path .. " (use chiib.schema.object/array/number/...)", 3)
+	end
+	local k = schema._kind
+	if k == "number" or k == "string" or k == "boolean" then
+		return
+	elseif k == "nullable" then
+		validate_schema(schema.inner, path)
+	elseif k == "array" then
+		validate_schema(schema.elem, path .. "[]")
+	elseif k == "object" then
+		if type(schema.fields) ~= "table" then
+			error("chiib.schema: object schema at " .. path .. " is missing fields", 3)
+		end
+		for fk, fs in pairs(schema.fields) do
+			validate_schema(fs, path .. "." .. tostring(fk))
+		end
+	elseif k == "union" then
+		if type(schema.variants) ~= "table" or #schema.variants == 0 then
+			error("chiib.schema: union schema at " .. path .. " has no variants", 3)
+		end
+		for i, v in ipairs(schema.variants) do
+			validate_schema(v, path .. "[" .. tostring(i) .. "]")
+		end
+	elseif k == nil then
+		error("chiib.schema: table at " .. path .. " is not a schema; wrap object fields in chiib.schema.object({...})", 3)
+	else
+		error("chiib.schema: unknown schema kind '" .. tostring(k) .. "' at " .. path, 3)
+	end
+end
+
 local function make_default(schema)
 	if type(schema) ~= "table" then return nil end
 	local k = schema._kind
@@ -229,8 +261,16 @@ local function migrate_value(schema, old_val)
 	return old_val
 end
 
-s.default = make_default
-s.migrate = migrate_value
+function s.default(schema)
+	validate_schema(schema, "schema")
+	return make_default(schema)
+end
+
+function s.migrate(schema, old_value)
+	validate_schema(schema, "schema")
+	return migrate_value(schema, old_value)
+end
+
 return s
 `
 
@@ -498,10 +538,20 @@ load_module :: proc(rt: ^Runtime, name, source: string, policy: plug.Policy = {}
 			getfield(L, -1, "schema")
 			getfield(L, -1, "default")
 			getref(L, slot.schema_ref)
-			if pcall(L, 1, 1) == LUA_OK {
-				slot.state_ref = ref(L, -1)
+			set_deadline_us(L, budget)
+			st := pcall(L, 1, 1)
+			clear_deadline(L)
+			if st != LUA_OK {
+				kind := classify_lua_error(L, st)
+				msg := strings.clone(lua_to_str(L, -1), context.temp_allocator)
+				lua_pop(L, 3) // err + schema + chiib
+				lua_pop(L, 2) // mod_table + env
+				release_module_refs(rt, &slot)
+				delete(slot.name, rt.allocator)
+				return 0, Error{kind = kind, message = msg}
 			}
-			lua_pop(L, 3) // result/err + schema + chiib
+			slot.state_ref = ref(L, -1)
+			lua_pop(L, 3) // result + schema + chiib
 		}
 		if slot.state_ref == LUA_NOREF {
 			createtable(L, 0, 0)
@@ -568,7 +618,7 @@ reload_module :: proc(rt: ^Runtime, id: Module_Id, source: string) -> Error {
 		lua_pop(L, 1)
 	}
 
-	// Migrate old state into new state.
+	// Migrate old state into new state. Failure rolls back to the live module.
 	new_state_ref := LUA_NOREF
 	if new_schema_ref != LUA_NOREF {
 		getglobal(L, "chiib")
@@ -576,17 +626,43 @@ reload_module :: proc(rt: ^Runtime, id: Module_Id, source: string) -> Error {
 		getfield(L, -1, "migrate")
 		getref(L, new_schema_ref)
 		getref(L, m.state_ref)
-		if pcall(L, 2, 1) == LUA_OK {
-			new_state_ref = ref(L, -1)
+		set_deadline_us(L, budget)
+		st := pcall(L, 2, 1)
+		clear_deadline(L)
+		if st != LUA_OK {
+			kind := classify_lua_error(L, st)
+			msg := strings.clone(lua_to_str(L, -1), context.temp_allocator)
+			lua_pop(L, 3) // err + schema + chiib
+			lua_pop(L, 2) // new_mod + new_env
+			unref(L, new_env_ref)
+			unref(L, new_frame_ref)
+			unref(L, new_schema_ref)
+			if new_migrate_ref != LUA_NOREF { unref(L, new_migrate_ref) }
+			if new_defaults_ref != LUA_NOREF { unref(L, new_defaults_ref) }
+			return set_module_error(rt, m, kind, msg)
 		}
-		lua_pop(L, 3)
+		new_state_ref = ref(L, -1)
+		lua_pop(L, 3) // result + schema + chiib
 	} else if new_migrate_ref != LUA_NOREF {
 		getref(L, new_migrate_ref)
 		getref(L, m.state_ref)
 		if new_defaults_ref != LUA_NOREF { getref(L, new_defaults_ref) } else { pushnil(L) }
-		if pcall(L, 2, 1) == LUA_OK {
-			new_state_ref = ref(L, -1)
+		set_deadline_us(L, budget)
+		st := pcall(L, 2, 1)
+		clear_deadline(L)
+		if st != LUA_OK {
+			kind := classify_lua_error(L, st)
+			msg := strings.clone(lua_to_str(L, -1), context.temp_allocator)
+			lua_pop(L, 1) // err
+			lua_pop(L, 2) // new_mod + new_env
+			unref(L, new_env_ref)
+			unref(L, new_frame_ref)
+			if new_schema_ref != LUA_NOREF { unref(L, new_schema_ref) }
+			unref(L, new_migrate_ref)
+			if new_defaults_ref != LUA_NOREF { unref(L, new_defaults_ref) }
+			return set_module_error(rt, m, kind, msg)
 		}
+		new_state_ref = ref(L, -1)
 		lua_pop(L, 1)
 	} else if new_defaults_ref != LUA_NOREF {
 		// Key-preserving merge: start from new_defaults, copy matching keys from old_state.

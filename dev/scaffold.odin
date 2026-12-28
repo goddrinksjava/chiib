@@ -285,13 +285,16 @@ build_luau_starter :: proc(app_name: string, plat: Scaffold_Platform, al := cont
 `--!strict
 -- Live-reloadable mobile Luau app. Push edits with: chiib-ctl push
 
-local M = {{}}
-
-M.schema = {{
-	count = chiib.schema.number(0),
+type State = {{
+	count: number,
 }}
 
-function M.frame(state: any)
+local s = chiib.schema
+local schema: Schema<State> = s.object({{
+	count = s.number(0),
+}})
+
+local function frame(state: State)
 	mobile.top_bar("top", "%s")
 	ui.column({{ pad = 16, gap = 12 }}, function()
 		wdg.text("Taps: " .. tostring(state.count), "title")
@@ -302,7 +305,10 @@ function M.frame(state: any)
 	end)
 end
 
-return M
+return {{
+	schema = schema,
+	frame = frame,
+}}
 `, app_name, allocator = al)
 
 	case .Both:
@@ -310,13 +316,16 @@ return M
 `--!strict
 -- Adaptive Desktop + Mobile Luau app. Push edits with: chiib-ctl push
 
-local M = {{}}
-
-M.schema = {{
-	count = chiib.schema.number(0),
+type State = {{
+	count: number,
 }}
 
-function M.frame(state: any)
+local s = chiib.schema
+local schema: Schema<State> = s.object({{
+	count = s.number(0),
+}})
+
+local function frame(state: State)
 	if chiib.platform == "android" then
 		mobile.top_bar("top", "%s")
 	end
@@ -330,7 +339,10 @@ function M.frame(state: any)
 	end)
 end
 
-return M
+return {{
+	schema = schema,
+	frame = frame,
+}}
 `, app_name, app_name, allocator = al)
 
 	case .Desktop:
@@ -338,13 +350,16 @@ return M
 `--!strict
 -- Live-reloadable Desktop Luau app. Push edits with: chiib-ctl push
 
-local M = {{}}
-
-M.schema = {{
-	count = chiib.schema.number(0),
+type State = {{
+	count: number,
 }}
 
-function M.frame(state: any)
+local s = chiib.schema
+local schema: Schema<State> = s.object({{
+	count = s.number(0),
+}})
+
+local function frame(state: State)
 	ui.column({{ pad = 20, gap = 12 }}, function()
 		wdg.text("%s (Luau)", "title")
 		wdg.text("Count: " .. tostring(state.count))
@@ -355,7 +370,10 @@ function M.frame(state: any)
 	end)
 end
 
-return M
+return {{
+	schema = schema,
+	frame = frame,
+}}
 `, app_name, allocator = al)
 	}
 	return ""
@@ -527,7 +545,9 @@ when ODIN_PLATFORM_SUBTARGET == .Android {{
 `package main
 
 import "core:fmt"
+import "core:log"
 import "core:mem"
+import "core:strings"
 import inspect "chiib:inspect"
 import remote "chiib:inspect/remote"
 import luau "chiib:luau"
@@ -541,22 +561,34 @@ import wdg "chiib:widgets"
 INITIAL_LUAU :: string(#load("../scripts/app.luau"))
 
 State :: struct {{
-	reg:        plug.Registry,
-	host:       plugins.Host,
-	store:      stor.Store,
-	rt:         luau.Runtime,
-	logs:       inspect.Log_Ring,
-	remote_srv: remote.Server,
-	dbg_bridge: rawptr,
-	mod_id:     luau.Module_Id,
+	reg:               plug.Registry,
+	host:              plugins.Host,
+	store:             stor.Store,
+	rt:                luau.Runtime,
+	logs:              inspect.Log_Ring,
+	remote_srv:        remote.Server,
+	dbg_bridge:        rawptr,
+	mod_id:            luau.Module_Id,
+	last_render_error: string,
 }}
 
 g_state: State
 
+on_luau_log :: proc(mod, msg: string, user: rawptr) {{
+	st := cast(^State)user
+	if st == nil {{ return }}
+	inspect.log_ring_push(&st.logs, .Info, mod, msg)
+	log.infof("[%%s] %%s", mod, msg)
+}}
+
 on_script_reload :: proc(name, src: string, user: rawptr, al: mem.Allocator) -> (bool, string) {{
 	st := cast(^State)user
 	rerr := luau.reload_module(&st.rt, st.mod_id, src)
-	if rerr.kind != .None {{ return false, rerr.message }}
+	if rerr.kind != .None {{
+		inspect.log_ring_push(&st.logs, .Error, "luau", rerr.message)
+		log.errorf("[luau] reload %%s failed: %%s", name, rerr.message)
+		return false, rerr.message
+	}}
 	inspect.log_ring_push(&st.logs, .Info, "luau", fmt.tprintf("reloaded %%s", name))
 	return true, ""
 }}
@@ -574,13 +606,17 @@ app_init :: proc(raw: rawptr) {{
 	_ = stor.store_open(&st.store, {{root_dir = storage_root, namespace = "%s"}})
 	stor.register_plugin_methods(&st.reg, &st.store)
 	inspect.log_ring_init(&st.logs)
-	if !luau.init(&st.rt, {{plugins = &st.reg}}) {{ return }}
+	if !luau.init(&st.rt, {{plugins = &st.reg, on_log = on_luau_log, log_user = st}}) {{
+		log.error("[luau] init failed")
+		return
+	}}
 
 	mod_id, lerr := luau.load_module(&st.rt, "app.luau", INITIAL_LUAU, {{
 		allowed_channels = {{"storage", "device", "clipboard", "haptics", "permissions", "launcher"}},
 	}})
 	if lerr.kind != .None {{
 		inspect.log_ring_push(&st.logs, .Error, "luau", lerr.message)
+		log.errorf("[luau] load failed: %%s", lerr.message)
 		return
 	}}
 	st.mod_id = mod_id
@@ -596,6 +632,7 @@ app_deinit :: proc(raw: rawptr) {{
 	luau.debug_detach_remote(&st.rt, &st.remote_srv, &st.dbg_bridge)
 	remote.server_stop(&st.remote_srv)
 	luau.destroy(&st.rt)
+	delete(st.last_render_error)
 	inspect.log_ring_destroy(&st.logs)
 	stor.store_close(&st.store)
 	plugins.host_destroy(&st.host)
@@ -611,8 +648,17 @@ build :: proc(ctx: ^ui.Context, raw: rawptr) {{
 	}}) {{%s
 		rerr := luau.render(&st.rt, ctx, st.mod_id, .Return)
 		if rerr.kind != .None {{
+			if rerr.message != st.last_render_error {{
+				delete(st.last_render_error)
+				st.last_render_error = strings.clone(rerr.message)
+				inspect.log_ring_push(&st.logs, .Error, "luau", rerr.message)
+				log.errorf("[luau] %%s", rerr.message)
+			}}
 			wdg.badge(ctx, "LUAU ERROR", .Error)
 			wdg.text(ctx, rerr.message)
+		}} else if len(st.last_render_error) > 0 {{
+			delete(st.last_render_error)
+			st.last_render_error = ""
 		}}
 	}}
 }}
@@ -630,6 +676,9 @@ when ODIN_PLATFORM_SUBTARGET == .Android {{
 	}}
 }} else {{
 	main :: proc() {{
+		logger := log.create_console_logger()
+		context.logger = logger
+		defer log.destroy_console_logger(logger)
 		app_init(&g_state)
 		defer app_deinit(&g_state)
 

@@ -196,6 +196,23 @@ test_manifest_and_android_xml_and_scaffold :: proc(t: ^testing.T) {
 	testing.expect(t, strings.contains(xml, `<uses-permission android:name="android.permission.INTERNET"/>`))
 	testing.expect(t, strings.contains(xml, `android:name="org.chiib.ChiibActivity"`))
 
+	// Scaffolded Luau files must use a typed State + Schema<State> (bare field
+	// tables yield a nil state) and wire Luau errors/logs to core:log (logcat).
+	luau_bytes, luau_err := os.read_entire_file_from_path(fmt.tprintf("%s/scripts/app.luau", tmp), context.allocator)
+	defer delete(luau_bytes)
+	testing.expect(t, luau_err == nil)
+	luau_src := string(luau_bytes)
+	testing.expect(t, strings.contains(luau_src, "type State = {\n\tcount: number,\n}"))
+	testing.expect(t, strings.contains(luau_src, "local schema: Schema<State> = s.object("))
+	testing.expect(t, strings.contains(luau_src, "local function frame(state: State)"))
+
+	main_bytes, main_err := os.read_entire_file_from_path(fmt.tprintf("%s/src/main.odin", tmp), context.allocator)
+	defer delete(main_bytes)
+	testing.expect(t, main_err == nil)
+	main_src := string(main_bytes)
+	testing.expect(t, strings.contains(main_src, "on_log"))
+	testing.expect(t, strings.contains(main_src, "log.errorf"))
+
 	// Pure desktop Odin project should NOT create an android/ folder.
 	tmp_desk := fmt.tprintf("/tmp/chiib-dev-desk-%d", os.get_pid())
 	defer _ = os.remove_all(tmp_desk)

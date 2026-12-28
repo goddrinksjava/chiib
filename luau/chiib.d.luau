@@ -205,25 +205,37 @@ declare http: {
 }
 
 declare task: {
-	delay: (ms: number, fn: (state: any) -> ()) -> (),
+	delay: <T>(ms: number, fn: (state: T) -> ()) -> (),
 	spawn: (fn: (...any) -> (), ...any) -> thread,
 }
 
-export type Schema = { _kind: string, [string]: any }
+-- Schema<T> carries its state type in a phantom field (`_value`) used only by
+-- static analysis; runtime schema tables do not contain `_value`.
+export type Schema<T = any> = { _kind: string, _value: T }
 
 declare chiib: {
 	platform: "linux" | "android" | "macos" | "windows" | "unknown",
 	log: (message: string) -> (),
 	call: (proc_name: string, ...any) -> any,
 	schema: {
-		number: (default: number?) -> Schema,
-		string: (default: string?) -> Schema,
-		boolean: (default: boolean?) -> Schema,
-		nullable: (inner: Schema, default: any?) -> Schema,
-		array: (elem: Schema, default: { any }?) -> Schema,
-		object: (fields: { [string]: Schema }) -> Schema,
-		union: (...Schema) -> Schema,
-		default: (schema: Schema) -> any,
-		migrate: (schema: Schema, old_value: any) -> any,
+		number: (default: number?) -> Schema<number>,
+		string: (default: string?) -> Schema<string>,
+		boolean: (default: boolean?) -> Schema<boolean>,
+		nullable: <T>(inner: Schema<T>, default: T?) -> Schema<T?>,
+		array: <T>(elem: Schema<T>, default: { T }?) -> Schema<{ T }>,
+		object: (fields: { [string]: Schema<any> }) -> Schema<any>,
+		union: (
+			<T>(Schema<T>) -> Schema<T>
+		) & (
+			<A, B>(Schema<A>, Schema<B>) -> Schema<A | B>
+		) & (
+			<A, B, C>(Schema<A>, Schema<B>, Schema<C>) -> Schema<A | B | C>
+		) & (
+			<A, B, C, D>(Schema<A>, Schema<B>, Schema<C>, Schema<D>) -> Schema<A | B | C | D>
+		) & (
+			(...Schema<any>) -> Schema<any>
+		),
+		default: <T>(schema: Schema<T>) -> T,
+		migrate: <T>(schema: Schema<T>, old_value: any) -> T,
 	},
 }

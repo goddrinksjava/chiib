@@ -28,6 +28,61 @@ return { frame = frame }
 }
 
 @(test)
+test_typed_schema_and_state_typecheck_clean :: proc(t: ^testing.T) {
+	ck: Checker
+	testing.expect(t, checker_init(&ck))
+	defer checker_deinit(&ck)
+
+	src := `
+--!strict
+type Item = { title: string }
+type State = {
+	count: number,
+	items: { Item },
+	selected: string?,
+	tag: number | string,
+}
+
+local s = chiib.schema
+local item_schema: Schema<Item> = s.object({ title = s.string("") })
+local schema: Schema<State> = s.object({
+	count = s.number(0),
+	items = s.array(item_schema),
+	selected = s.nullable(s.string()),
+	tag = s.union(s.number(1), s.string("")),
+})
+
+local initial: State = s.default(schema)
+local migrated: State = s.migrate(schema, {})
+
+local function frame(state: State)
+	state.count += initial.count + migrated.count
+	wdg.text(tostring(state.count))
+end
+
+return { schema = schema, frame = frame }
+`
+	diags := check(&ck, "typed_schema.luau", src)
+	defer diagnostics_destroy(diags)
+	testing.expect(t, !has_errors(diags), "typed schema and State typecheck clean")
+	for d in diags {
+		if d.severity == .Error {
+			testing.expectf(t, false, "unexpected diagnostic: %s", d.message)
+		}
+	}
+
+	bad_src := `
+--!strict
+local s = chiib.schema
+local schema = s.array(s.string())
+local n: number = s.default(schema)
+`
+	bad_diags := check(&ck, "bad_schema_value_type.luau", bad_src)
+	defer diagnostics_destroy(bad_diags)
+	testing.expect(t, has_errors(bad_diags), "schema.default carries its element type")
+}
+
+@(test)
 test_catches_hallucinated_option_and_wrong_arg_type :: proc(t: ^testing.T) {
 	ck: Checker
 	testing.expect(t, checker_init(&ck))

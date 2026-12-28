@@ -3,9 +3,17 @@
 -- Edit and save this file while luau_demo is running: state is preserved via
 -- `chiib.schema`, and syntax/runtime errors are isolated without crashing Odin.
 
-local s = chiib.schema
+type State = {
+	count: number,
+	name: string,
+	dark_badge: boolean,
+	progress: number,
+	greeting: string?,
+	ping_count: number,
+}
 
-local schema = s.object({
+local s = chiib.schema
+local schema: Schema<State> = s.object({
 	count      = s.number(0),
 	name       = s.string("chiib"),
 	dark_badge = s.boolean(true),
@@ -14,7 +22,7 @@ local schema = s.object({
 	ping_count = s.number(0),
 })
 
-local function frame(state: any)
+local function frame(state: State)
 	ui.column({ width = ui.fill(), height = ui.fill(), pad = 16, gap = 12 }, function()
 		wdg.text("Luau Applet (edit examples/luau_demo/applet.luau live!)", { role = "title" })
 
@@ -49,7 +57,7 @@ local function frame(state: any)
 					end
 
 					if wdg.button("delay_ping", "Timer (+500ms)") then
-						task.delay(500, function(st)
+						task.delay(500, function(st: State)
 							st.ping_count += 1
 						end)
 					end
