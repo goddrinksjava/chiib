@@ -1,6 +1,6 @@
 package vk_backend
 
-// Clip baking + mask atlas (plan §8): rect/rrect clips bake to SDF
+// Clip baking + mask atlas: rect/rrect clips bake to SDF
 // params in the instance; path clips render into the mask atlas (R8,
 // row-packed, GENERAL layout for its whole life) and instances sample
 // the region. Atlas cursor resets each frame; regions are re-rendered

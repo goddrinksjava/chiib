@@ -1,6 +1,6 @@
 package vk_backend
 
-// Tier-3 custom shader registry (slice 8b). Apps register compiled SPIR-V
+// Custom shader registry. Apps register compiled SPIR-V
 // fragment (and optional vertex) shaders; Cmd_Tag.Custom records reference
 // the 1-based id and carry a 256-byte-aligned user uniform blob validated
 // at bake. Custom shaders follow the effect descriptor layout (clip atlas,

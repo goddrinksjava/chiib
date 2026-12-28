@@ -1,4 +1,4 @@
-package chiib_icons_cli
+package main
 
 // Thin CLI frontend for `chiib:icons/compiler`: reads SVG files, runs strict
 // validation/lowering via `icon_compiler.compile_svg`, and writes the generated

@@ -1,8 +1,7 @@
 package inspect
 
 // Strict-O(1) circular wrap-around LZ4-compressed frame & thumbnail capture
-// rings and pointer-free binary frame serialization
-// (docs/design/plan-diagnostics-inspector.md §§5, 5.1, 5.4).
+// rings and pointer-free binary frame serialization.
 
 import "core:fmt"
 import "core:mem"

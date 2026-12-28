@@ -5,7 +5,7 @@ import "core:testing"
 import r "chiib:render"
 import t "chiib:text"
 
-// Graph-mix culled arena budget test (slice 7, plan §13): a 2000-node /
+// Graph-mix culled arena budget test: a 2000-node /
 // 3000-edge model declares only the viewport-visible nodes and ribbon
 // paths. Steady-state heap allocation must stay zero and the transient
 // frame arena stays bounded.

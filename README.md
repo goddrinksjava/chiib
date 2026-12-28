@@ -21,7 +21,7 @@ remote inspection, and zero-bloat developer tooling.
   Sandboxed Luau 0.660 VM with memory & CPU frame budgets, `chiib.schema`
   state-preserving hot reload, scope-safe error boundaries, and optional
   in-process `--!strict` static type checking against `luau/chiib.d.luau`.
-- **Native capabilities & plugins (`chiib:plugin`, `chiib:plugins`, `chiib:storage`, `chiib:http`)**:
+- **Native capabilities & plugins (`chiib:plugin`, `chiib:capabilities`, `chiib:storage`, `chiib:http`)**:
   Policy-gated `MethodChannel`/`EventChannel` bridge shared across Odin, Luau,
   and flat C-ABI (`chiib:bindings`) — covering HTTP/1.1 + WebSockets, sandboxed
   atomic KV/file storage, clipboard, intents/launcher, share, device info,

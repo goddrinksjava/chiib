@@ -1,6 +1,6 @@
 package vk_backend
 
-// Texture registry + glyph/clip atlas uploads (plan §5/§8).
+// Texture registry + glyph/clip atlas uploads.
 
 import "core:log"
 import "core:mem"
@@ -482,8 +482,8 @@ ensure_glyph_atlas :: proc(b: ^Backend, cache: ^t.Cache) -> bool {
 	}
 	if cache.atlas_color != nil && b.glyph_color_img.img == 0 {
 		// premultiplied sRGB-encoded bytes; the shader un-premultiplies in
-		// the encoded domain and decodes explicitly (matches the Rust
-		// colour-atlas contract, filtered as UNORM so alpha stays linear)
+		// the encoded domain and decodes explicitly (colour-atlas contract,
+		// filtered as UNORM so alpha stays linear)
 		ci, cerr := tex_image_create(b, cache.atlas_w, cache.atlas_h, .R8G8B8A8_UNORM, {.TRANSFER_DST, .SAMPLED}, 1)
 		if cerr == .None {
 			b.glyph_color_img = ci

@@ -15,7 +15,7 @@ import "core:fmt"
 import "core:os"
 import "core:time"
 
-MOCK_FONT :: #load("../../text/testdata_liberation_regular.ttf", []u8)
+MOCK_FONT :: #load("../../text/testdata/fonts/LiberationSans-Regular.ttf", []u8)
 
 mock_measure :: proc(text: string, font_size: ui.Px, max_width: ui.Px) -> ui.Vec2 {
 	w := ui.Px(f32(len(text)) * f32(font_size) * 0.5)

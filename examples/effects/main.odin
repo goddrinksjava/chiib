@@ -37,7 +37,7 @@ strip_texts := [?]string{
 	"Multi-stop linear gradients",
 	"Radial colour fields",
 	"Four-corner gradient swatches",
-	"Tier-3 custom shader records",
+	"Custom shader records",
 }
 
 build :: proc(ctx: ^ui.Context, state_raw: rawptr) {
@@ -182,7 +182,7 @@ build :: proc(ctx: ^ui.Context, state_raw: rawptr) {
 				z = 10,
 			}, ui.effect_blur(ui.dp(ctx, 10), r.Color{0.82, 0.88, 0.98, 0.30}))
 
-			// Draggable custom-shader lens card (Tier-3 Cmd_Tag.Custom).
+			// Draggable custom-shader lens card (Cmd_Tag.Custom).
 			ui.custom_shader(ctx, ui.Options{
 				key = lens_key,
 				width = ui.fixed(ui.dp(ctx, 190)),

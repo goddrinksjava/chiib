@@ -1,6 +1,6 @@
 package wayland
 
-// IME via zwp_text_input_v3 (plan §7): preedit/commit/delete events
+// IME via zwp_text_input_v3: preedit/commit/delete events
 // are double-buffered and applied at `done`. Enable/disable and cursor
 // rectangle requests are sent only on change, batched behind commit.
 // Preedit clears on leave (window unfocus) and on owner change (ui).

@@ -28,7 +28,7 @@ Optional runtime-loaded media libraries (NOT linked; loaded via
 Verified on Fedora-class systems 2026-12 (Arch/Ubuntu/Fedora package
 names: `wayland`, `harfbuzz`, `freetype2`). If a target distro lacks
 harfbuzz at runtime, the fallback is a vendored static build behind
-`scripts/build.sh` flags — decided by the slice-0 spike, not assumed.
+`scripts/build.sh` flags — verified against a real platform probe, not assumed.
 
 Build-time tools (not runtime deps): the pinned `glslc` and `spirv-val`
 (LunarG Vulkan SDK `1.4.370.0`: shaderc `v2026.5-rc1`, spirv-tools `v2026.5`)
@@ -38,7 +38,7 @@ uses them with `-O --target-env=vulkan1.2`; set `GLSLC=/path/to/glslc` to
 override).
 `meson`, `ninja`, and a C++ compiler (`g++`/`clang++`) build the ThorVG
 vector static shim (`scripts/build-vector-shim.sh`); DXC
-on Windows (slice 10). No runtime shader compiler ships. When system C dev
+on Windows. No runtime shader compiler ships. When system C dev
 headers (`freetype2`, `harfbuzz`, `wayland-cursor`) are installed, `scripts/check.sh` also compiles
 and runs `scripts/verify-abi.c` to verify Odin FFI struct sizes/offsets at
 zero runtime cost.

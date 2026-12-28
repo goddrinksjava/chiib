@@ -96,7 +96,7 @@ test_all_blend_pipelines_smoke :: proc(tst: ^testing.T) {
 	}
 }
 
-// Regression (slice-3 visual pass): glyphs rasterized AFTER the first
+// Regression: glyphs rasterized AFTER the first
 // atlas upload (into an already-uploaded row) must still reach the
 // GPU. Probe-verified failure mode: digits invisible on counts 1-9.
 @(test)
@@ -119,7 +119,7 @@ test_new_glyphs_upload_after_first_frame :: proc(tst: ^testing.T) {
 	tc.disable_system_fonts = true
 	testing.expect(tst, t.init(&tc, context.allocator) == .None)
 	defer t.deinit(&tc)
-	font_data := #load("../../text/testdata_liberation_regular.ttf", []u8)
+	font_data := #load("../../text/testdata/fonts/LiberationSans-Regular.ttf", []u8)
 	face, ferr := t.declare_font_from_bytes(&tc, font_data)
 	testing.expect(tst, ferr == .None)
 	ctx.text_cache = &tc
@@ -154,7 +154,7 @@ test_new_glyphs_upload_after_first_frame :: proc(tst: ^testing.T) {
 	}
 }
 
-// Paint transforms (slice 6): a 90°-rotated rect must paint its long
+// Paint transforms: a 90°-rotated rect must paint its long
 // axis vertical; an invalid (singular) transform is skipped+counted.
 @(test)
 test_xform_rotation_probe :: proc(tst: ^testing.T) {

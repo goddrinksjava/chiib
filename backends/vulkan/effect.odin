@@ -1,6 +1,6 @@
 package vk_backend
 
-// Slice 8b effects: dynamic UBO ABI, snapshot/pass-break discipline,
+// Effects: dynamic UBO ABI, snapshot/pass-break discipline,
 // dedicated gradient/blur pipelines and host-side record validation.
 // Malformed payloads skip + count in b.errors (never crash the host);
 // no SSBOs are used (UNIFORM_BUFFER_DYNAMIC only).

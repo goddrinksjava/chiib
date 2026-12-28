@@ -1,6 +1,6 @@
 package vk_backend
 
-// Child swapchain target for composited subsurfaces (slice S2).
+// Child swapchain target for composited subsurfaces.
 // INVARIANT: target_mutex serializes per-target state and is never held
 // together with sub.geom_mutex while waiting fences / acquiring images /
 // recording commands; queue_mutex / sub_queue_mutex guard only the brief

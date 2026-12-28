@@ -1,12 +1,12 @@
 package widgets
 
-// Splitter sash (plan §2.8, pulled forward to slice 4).
+// Splitter sash.
 //
 // Contract (the #1 splitter bug designed out): `offset` is SIGNED
 // CUMULATIVE TRAVEL SINCE PRESS in physical px (+ right/down, - left/up),
 // never per-frame deltas. The app latches its pane's base on
 // `started` and applies `base + offset` (or `base - offset` for a pane
-// on the negative side of the sash). Physical px (§1 units rule); slop
+// on the negative side of the sash). Physical px; slop
 // is included in offset (origin = press point). The divider is a 1 px
 // physical hairline; the grab region is widened around the previous
 // frame's line rect via signal_in and takes no layout width of its own.

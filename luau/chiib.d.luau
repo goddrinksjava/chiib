@@ -158,7 +158,7 @@ export type DeviceInfo = {
 	dark_mode: boolean,
 }
 
--- Standard channels registered by `chiib:plugins` (`plugins.register_all`):
+-- Standard channels registered by `chiib:capabilities` (`capabilities.register_all`):
 --   clipboard:      get_text(), set_text(text)
 --   launcher:       open_url(url)
 --   share:          text({ text, title? })

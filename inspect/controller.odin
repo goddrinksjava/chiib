@@ -1,8 +1,7 @@
 package inspect
 
 // Inspector controller, configurable hotkeys, shell Frame_Hook integration,
-// playback pacing, and public state-visualization registration API
-// (docs/design/plan-diagnostics-inspector.md §§3, 4.5, 5).
+// playback pacing, and public state-visualization registration API.
 
 import "base:runtime"
 import "core:mem"

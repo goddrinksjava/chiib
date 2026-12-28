@@ -1,6 +1,6 @@
 package wayland
 
-// Window-level backdrop (plan §7): ext-background-effect-v1 only.
+// Window-level backdrop: ext-background-effect-v1 only.
 // No legacy org_kde_kwin_blur_manager fallback. Optional globals
 // degrade through typed capabilities; window_set_backdrop reports the
 // effective applied mode.

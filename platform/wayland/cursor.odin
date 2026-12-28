@@ -1,9 +1,8 @@
 package wayland
 
 // Cursors via wp_cursor_shape_manager_v1 (compositor-rendered crisp
-// cursors at any scale) with libwayland-cursor as the fallback
-// (slice 9 wave 1). Failure to load a theme is
-// cosmetic and never blocks input.
+// cursors at any scale) with libwayland-cursor as the fallback.
+// Failure to load a theme is cosmetic and never blocks input.
 //
 // INVARIANT (contained unsafe): foreign blocks confined to this file
 // (libwayland-cursor symbols); no pointer ownership crosses the seam.

@@ -1,6 +1,6 @@
 package ui
 
-// Find: the streaming searcher over text fragments (plan §9, slice 5).
+// Find: the streaming searcher over text fragments.
 // Text arrives as pieces — a source's text verbatim, a separator as
 // defined (it belongs to no source), a Break where nothing may cross.
 // Matches report as (source, byte) spans, the points area_select and
@@ -56,7 +56,7 @@ find_piece_break :: proc() -> Find_Piece {
 }
 
 // Find_Found reports one match (user-data-carrying proc, the Odin
-// shape of Rust's dyn FnMut).
+// shape of a callback with user data).
 Find_Found :: proc(user: rawptr, m: Find_Match)
 
 // Substring_Searcher is the default case-insensitive,

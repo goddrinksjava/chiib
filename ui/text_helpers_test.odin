@@ -772,3 +772,69 @@ test_text_span_hit_and_rects :: proc(tst: ^testing.T) {
 		_ = end_frame(&ctx)
 	}
 }
+
+@(test)
+test_area_fragments_skip_anon_and_text_hit_font_size :: proc(tst: ^testing.T) {
+	ctx := new_test_context()
+	defer destroy_context(&ctx)
+	AREA :: u64(0x5A8001)
+	K1 :: u64(0x5A8002)
+	K2 :: u64(0x5A8003)
+
+	begin_frame(&ctx, {400, 200}, 1, 0)
+	selection_area_begin(&ctx, {key = AREA, width = sizing_fixed(400), height = sizing_fixed(200)})
+	column(&ctx, {width = sizing_fixed(400), height = sizing_fixed(200)})
+	label(&ctx, "anon") // key == 0
+	label(&ctx, "hello", {key = K1})
+	label(&ctx, "abcd", {key = K2, font_size = 32})
+	end(&ctx)
+	selection_area_end(&ctx)
+	_ = end_frame(&ctx)
+
+	it := text_fragments_begin(&ctx, AREA)
+	cnt := 0
+	for {
+		f, ok := text_fragments_next(&ctx, &it)
+		if !ok { break }
+		testing.expect(tst, f.key != 0, "anonymous label must be skipped by text_fragments_next")
+		cnt += 1
+	}
+	testing.expectf(tst, cnt == 2, "expected 2 keyed fragments, got %d", cnt)
+
+	// next frame: test text_hit_prev in mock mode with font_size = 32 (per = 16 px/byte)
+	begin_frame(&ctx, {400, 200}, 1, 16)
+	k2_prev, ok := lookup_prev(&ctx, K2)
+	testing.expect(tst, ok)
+	if ok {
+		r2 := prev_tree(&ctx).rects[k2_prev]
+		b, inside := text_hit_prev(&ctx, k2_prev, r2.x + 33, r2.y + 20)
+		testing.expectf(tst, b == 2 && inside, "expected byte 2 and inside for font_size=32, got b=%d inside=%v", b, inside)
+	}
+	_ = end_frame(&ctx)
+}
+
+@(test)
+test_text_hit_prev_max_lines_real_cache :: proc(tst: ^testing.T) {
+	cache, face := t.for_tests(context.allocator)
+	defer t.deinit(&cache)
+	ctx := new_test_context()
+	defer destroy_context(&ctx)
+	ctx.text_cache = &cache
+	K :: u64(0x5A9101)
+
+	begin_frame(&ctx, {100, 200}, 1, 0)
+	label(&ctx, "one two three four five six seven eight nine ten", {
+		key = K, font = face, font_size = 16, width = sizing_fixed(80), max_lines = 1,
+	})
+	_ = end_frame(&ctx)
+
+	begin_frame(&ctx, {100, 200}, 1, 16)
+	idx, ok := lookup_prev(&ctx, K)
+	testing.expect(tst, ok)
+	if ok {
+		rc := prev_tree(&ctx).rects[idx]
+		_, inside := text_hit_prev(&ctx, idx, rc.x + 10, rc.y + 80)
+		testing.expect(tst, !inside, "y below max_lines=1 must not report inside")
+	}
+	_ = end_frame(&ctx)
+}

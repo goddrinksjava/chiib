@@ -3,13 +3,12 @@ package text
 // Linux text backend: HarfBuzz + FreeType over system shared libraries.
 //
 // INVARIANT (contained unsafe): all foreign calls and all struct mirrors
-// of C layouts live in this file and backend_shared.odin only. Pure logic
+// of C layouts live in this file. Pure logic
 // above the seam (wrap, caches, keys) never touches FFI. Struct mirrors
-// follow upstream freetype.h field order/types exactly (verified against
-// the 2.14 headers at slice-2 implementation time); any drift segfaults
-// loudly in tests rather than silently corrupting — the slice-0 spike's
-// guessed layout did exactly that, which is why these are copied, not
-// invented. Flagged for user review per odin/AGENTS.md before adoption.
+// follow upstream freetype.h field order and types exactly as checked
+// against the 2.14 headers; a layout drift segfaults loudly in tests
+// rather than silently corrupting memory, which is why these mirrors are
+// copied from the headers rather than derived from memory.
 
 import "core:c"
 import "core:math"
@@ -834,10 +833,7 @@ adjust_hinted_advances :: proc(cache: ^Cache, face_id: Face_Id, size_px: f32, gl
 // included), scan-fill even-odd at 4x supersampling, and emit rows
 // TOP-DOWN (row 0 = top of glyph) with bearings in the FT convention:
 // left = floor(min_x) from pen origin, top = ceil(max_y) from baseline.
-// (Slice-2 first cut had three defects here — span fill painted one
-// pixel column per span, bbox missed curve extrema, rows were
-// bottom-up — all caught by the slice-3 visual pass; pixel-content
-// tests now guard 'o'/'H' shapes structurally.)
+// Pixel-content tests guard 'o'/'H' shapes structurally.
 raster_outline :: struct {
 	min_x, min_y, max_x, max_y: f32,
 	scale: f32, // font-units -> px (size_px / upem)
@@ -1170,7 +1166,7 @@ ft_rasterize :: proc(cache: ^Cache, entry: ^Face_Entry, glyph_index: u32, size_p
 
 hb_rasterize :: proc(cache: ^Cache, face_id: Face_Id, glyph_index: u32, size_px: f32, hinted: bool) -> (Glyph_Bitmap, Error) {
 	// hinted is accepted for cache-key parity; pen rasterization is
-	// unhinted by construction (documented divergence, spec §4).
+	// unhinted by construction (documented divergence).
 	entry := hb_face_entry(cache, face_id)
 	font := entry.hb_font
 	// primary: hinted FT render (crisp stems — the perceived-sharpness fix);

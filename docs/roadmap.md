@@ -8,7 +8,7 @@ Forward-looking priorities for chiib. Items are grouped by area rather than fixe
 - **Android TLS transport (`chiib:http`):** Wire HTTPS/WSS on Android (via JNI `SSLSocket`/Conscrypt or static BoringSSL/mbedTLS) since Android NDK does not expose system `libssl.so`/`libcrypto.so`.
 - **System font fallback refinement (`AFontMatcher`, NDK API 29+):** Upgrade `text/fonts_android.odin` from `ASystemFontIterator` filename/script heuristics to `AFontMatcher` for complex scripts and OEM font packs.
 - **Real-world mobile benchmarks:** Controlled power, thermal, cold-start, APK-size, and scroll frame-time benchmarks (ADB + Perfetto) against reference Jetpack Compose / Flutter / React Native apps.
-- **iOS backend:** Metal renderer, UIKit/CADisplayLink host, CoreText text shaping, and `chiib:plugins` iOS implementations.
+- **iOS backend:** Metal renderer, UIKit/CADisplayLink host, CoreText text shaping, and `chiib:capabilities` iOS implementations.
 
 ## Desktop Platforms
 

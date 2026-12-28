@@ -1,6 +1,6 @@
 package ui
 
-// Immediate draw list for custom draw procs (plan §2.5, slice 7).
+// Immediate draw list for custom draw procs.
 // Every primitive bakes the current clip, interned paint transform,
 // cumulative alpha, layer, coverage mode and blend mode into one
 // CmdList record. Push/pop pairs are save/restore balanced; mis-matched
@@ -440,7 +440,7 @@ dl_gradient :: proc(dl: ^Draw_List, rect: Rect, grad: Gradient, radii: [4]f32 = 
 	dl_effect(dl, rect, Effect_Desc{kind = .Gradient, gradient = grad}, radii)
 }
 
-// dl_custom_shader emits a Tier-3 custom-shader record. `data` is copied
+// dl_custom_shader emits a custom-shader record. `data` is copied
 // into the CmdList's 256-byte-aligned custom_data stream.
 dl_custom_shader :: proc(dl: ^Draw_List, rect: Rect, shader_id: u32, data: []u8) {
 	if dl.alpha <= 0 { return }

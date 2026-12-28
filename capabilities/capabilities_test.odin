@@ -1,4 +1,4 @@
-package plugins
+package capabilities
 
 import "core:fmt"
 import "core:mem"
@@ -10,7 +10,7 @@ import plug "chiib:plugin"
 import ui "chiib:ui"
 
 @(test)
-test_tier1_clipboard_device_secure_storage_and_intents :: proc(t: ^testing.T) {
+test_clipboard_device_secure_storage_and_intents :: proc(t: ^testing.T) {
 	Mock :: struct {
 		clip:        string,
 		last_intent: string,
@@ -19,7 +19,7 @@ test_tier1_clipboard_device_secure_storage_and_intents :: proc(t: ^testing.T) {
 	defer delete(mock.clip)
 	defer delete(mock.last_intent)
 
-	sec_dir := fmt.tprintf("/tmp/chiib-plugins-sec-%d", os.get_pid())
+	sec_dir := fmt.tprintf("/tmp/chiib-capabilities-sec-%d", os.get_pid())
 	defer _ = os.remove_all(sec_dir)
 
 	h: Host
@@ -47,7 +47,7 @@ test_tier1_clipboard_device_secure_storage_and_intents :: proc(t: ^testing.T) {
 	defer plug.registry_destroy(&reg)
 	register_all(&reg, &h)
 
-	// Clipboard via Odin & plugin.Registry.
+	// Clipboard through the Odin API and plugin.Registry.
 	testing.expect_value(t, clipboard_set(&h, "hello chiib").kind, plug.Error_Kind.None)
 	got_clip, cerr := clipboard_get(&h)
 	defer delete(got_clip)
@@ -85,7 +85,7 @@ test_tier1_clipboard_device_secure_storage_and_intents :: proc(t: ^testing.T) {
 }
 
 @(test)
-test_tier2_permissions_and_gating :: proc(t: ^testing.T) {
+test_permissions_and_gating :: proc(t: ^testing.T) {
 	// Permission parsing & Android constant mapping.
 	p1, ok1 := parse_permission("camera")
 	testing.expect(t, ok1 && p1 == .Camera)
@@ -182,7 +182,7 @@ function M.frame(state)
 end
 return M
 `
-	mod_id, lerr := luau.load_module(&rt, "plugins_test.luau", src, {
+	mod_id, lerr := luau.load_module(&rt, "capabilities_test.luau", src, {
 		allowed_channels = {"device", "permissions", "android.intent"},
 	})
 	testing.expect_value(t, lerr.kind, luau.Error_Kind.None)

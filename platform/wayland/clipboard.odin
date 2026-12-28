@@ -1,7 +1,7 @@
 package wayland
 
 // Clipboard and primary selection over wl_data_device_manager and
-// optional zwp_primary_selection_device_manager_v1 (plan §7).
+// optional zwp_primary_selection_device_manager_v1.
 // Distinct errors: Unsupported (protocol/device absent) vs
 // Not_Available (no usable offer). Primary selection is never
 // published empty. Reads run after the frame with a bounded 1 s

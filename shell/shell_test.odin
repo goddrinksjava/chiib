@@ -14,7 +14,7 @@ import img "chiib:images"
 import pl "chiib:platform/wayland"
 import vk_backend "chiib:backends/vulkan"
 
-// Regression (slice 5 post-launch): translate_events forwarded key
+// Regression: translate_events forwarded key
 // releases as identical .Key events, so every named-key op fired
 // twice (Delete removed two chars). ui.Key is press-only by contract.
 @(test)

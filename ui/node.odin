@@ -3,7 +3,7 @@ package ui
 // Entity core: exactly 32 bytes. Threading (parent/first/next), direct
 // component indices, whole u64 identity key, resolved ambient flags.
 // No app pointer, no packed enums (those live in Decl/solved streams),
-// no per-kind payloads — see plan §2.2 inline-vs-stream decision table.
+// no per-kind payloads; rare data lives in component streams.
 Node :: struct #align(8) {
 	parent:    i32, // -1 = root
 	first:     i32, // -1 = leaf

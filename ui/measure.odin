@@ -399,7 +399,7 @@ text_span_hit :: proc(
 // measure_text_metrics shapes and lays out text without declaring a box.
 // It returns zero metrics without a text cache or font (mock layout keeps
 // using ctx.measure_proc). The width is the widest drawn line (including an
-// ellipsis trailer), matching Odin box fit measurement rather than Rust's
+// ellipsis trailer), matching box fit measurement rather than a
 // wrapped max_w fill convention. With ellipsis on and max_lines 0, the last
 // kept line is capped at one line, matching label's text_max_lines policy.
 measure_text_metrics :: proc(

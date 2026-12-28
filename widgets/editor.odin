@@ -1,6 +1,6 @@
 package widgets
 
-// Multi-line editor widget (plan §9, slice 5): a buffer.Document drawn
+// Multi-line editor widget: a buffer.Document drawn
 // in a scroll panel — visible rows only, selection and caret — with
 // exact geometry from a line map (per-line widths + visual row counts,
 // Fenwick over rows, max-tree over widths). An edit re-hashes the
@@ -9,8 +9,8 @@ package widgets
 // change re-measures everything (the map key carries them). Width
 // changes are O(lines) hash-only — visible rows shape lazily at draw.
 //
-// Focus/keys follow the §2.6 tiers the way text_input does, walking
-// the queued events in seq order while focused (Rust editor_op table):
+// Focus/keys follow the same tier rules as text_input, walking
+// the queued events in seq order while focused:
 // Tab inserts unless tab_mode = .Navigate (Backtab always navigates
 // out); Escape is NEVER consumed; Enter inserts "\n". Clipboard is the
 // process-local store (ui.clipboard_set/get); middle-press pastes the
@@ -19,7 +19,7 @@ package widgets
 // pauses them until the app sets new ones.
 //
 // Drawing declares one label per visible row over an .absolute canvas
-// inside ui.scroll_begin's panel (the plan §2.4 built-in), selection and
+// inside ui.scroll_begin's panel, selection and
 // mark bands as boxes behind them, the caret last. Row text is real
 // shaping of the row's byte piece — caret/selection/piece widths read
 // the same glyphs the walk draws, so geometry cannot drift.
@@ -848,7 +848,7 @@ offset_at :: proc(ctx: ^ui.Context, st: ^Editor_State, g: Editor_Geo, pos: ui.Ve
 	return row_target(ctx, st, g, row, cx)
 }
 
-// --- operations (the Rust editor_op table over Odin's event queue) ---
+// --- operations (editor key/clipboard ops over the event queue) ---
 
 Editor_Op_Kind :: enum u8 {
 	None, Insert, Backspace, Delete, Del_Word_Back, Del_Word_Fwd,
@@ -863,7 +863,7 @@ Editor_Op :: struct {
 	select: bool,
 }
 
-// editor_filter drops ASCII controls except \n \r \t (Rust parity).
+// editor_filter drops ASCII controls except \n \r \t.
 editor_filter :: proc(s: string, allocator := context.allocator) -> string {
 	keep_all := true
 	for i in 0..<len(s) {
@@ -976,7 +976,7 @@ editor_vertical_move :: proc(ctx: ^ui.Context, st: ^Editor_State, g: Editor_Geo,
 }
 
 // editor_apply_op applies one op. Returns true when text mutated.
-// goal_x resets for every non-vertical op (Rust parity).
+// goal_x resets for every non-vertical op.
 editor_apply_op :: proc(ctx: ^ui.Context, st: ^Editor_State, g: Editor_Geo, op: Editor_Op, base_text: string) -> bool {
 	doc := &st.doc
 	now := u64(ctx.now_ms)
@@ -1514,7 +1514,7 @@ row_doc_x :: proc(
 
 // editor_draw declares the visible rows inside the scroll wrapper:
 // mark bands, selection bands, row labels, caret — all .absolute
-// kids of a canvas, exactly placed (Rust parity).
+// kids of a canvas, exactly placed.
 editor_draw :: proc(ctx: ^ui.Context, key: u64, st: ^Editor_State, eo: Editor_Style, g: Editor_Geo, vis_w, vis_h: ui.Px) {
 	doc := &st.doc
 	canvas := ui.absolute(ctx, ui.Options{width = ui.sizing_fit(), height = ui.sizing_fit(), hit = .Ignore})

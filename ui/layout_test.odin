@@ -227,3 +227,79 @@ test_sticky_top_and_bottom_in_scroll_panel :: proc(t: ^testing.T) {
 	testing.expect(t, approx(f32(tree.rects[hi].y), 0), "sticky top pins to the viewport top")
 	testing.expect(t, approx(f32(tree.rects[fi].y), 70), "sticky bottom pins 10 px inside the viewport bottom")
 }
+
+@(test)
+test_wrap_float_places_after_siblings :: proc(tst: ^testing.T) {
+	ctx := new_test_context()
+	defer destroy_context(&ctx)
+
+	ANCH :: u64(0x5A4001)
+	FLT :: u64(0x5A4002)
+
+	// Wrap_X
+	begin_frame(&ctx, {400, 300}, 1, 0)
+	wrap_row(&ctx, {width = sizing_fixed(300), height = sizing_fixed(200)})
+	box(&ctx, {width = sizing_fixed(80), height = sizing_fixed(30)})
+	box(&ctx, {key = ANCH, width = sizing_fixed(60), height = sizing_fixed(30)})
+	box(&ctx, {key = FLT, width = sizing_fixed(40), height = sizing_fixed(20), float = Float_Spec{anchor = ANCH, at = .Below}})
+	end(&ctx)
+	_ = end_frame(&ctx)
+
+	ai := find_node_index(&ctx, ANCH)
+	fi := find_node_index(&ctx, FLT)
+	ar := cur_tree(&ctx).rects[ai]
+	fr := cur_tree(&ctx).rects[fi]
+	testing.expectf(tst, fr.x == ar.x && fr.y == ar.y + ar.h, "Wrap_X float anchored at (%v,%v), expected (%v,%v)", fr.x, fr.y, ar.x, ar.y + ar.h)
+
+	// Wrap_Y
+	begin_frame(&ctx, {400, 300}, 1, 16)
+	wrap_column(&ctx, {width = sizing_fixed(300), height = sizing_fixed(200)})
+	box(&ctx, {width = sizing_fixed(80), height = sizing_fixed(30)})
+	box(&ctx, {key = ANCH, width = sizing_fixed(60), height = sizing_fixed(30)})
+	box(&ctx, {key = FLT, width = sizing_fixed(40), height = sizing_fixed(20), float = Float_Spec{anchor = ANCH, at = .Below}})
+	end(&ctx)
+	_ = end_frame(&ctx)
+
+	ai = find_node_index(&ctx, ANCH)
+	fi = find_node_index(&ctx, FLT)
+	ar = cur_tree(&ctx).rects[ai]
+	fr = cur_tree(&ctx).rects[fi]
+	testing.expectf(tst, fr.x == ar.x && fr.y == ar.y + ar.h, "Wrap_Y float anchored at (%v,%v), expected (%v,%v)", fr.x, fr.y, ar.x, ar.y + ar.h)
+}
+
+@(test)
+test_root_pct_sizing :: proc(tst: ^testing.T) {
+	ctx := new_test_context()
+	defer destroy_context(&ctx)
+
+	begin_frame(&ctx, {800, 600}, 1, 0)
+	box(&ctx, {width = sizing_pct(0.5), height = sizing_pct(0.25)})
+	_ = end_frame(&ctx)
+
+	rr := root_rect(&ctx)
+	testing.expectf(tst, rr.w == 400 && rr.h == 150, "expected root pct (400,150), got (%v,%v)", rr.w, rr.h)
+}
+
+@(test)
+test_wrap_y_stretch_uses_column_width :: proc(tst: ^testing.T) {
+	ctx := new_test_context()
+	defer destroy_context(&ctx)
+
+	KA :: u64(0x5A5001)
+	KB :: u64(0x5A5002)
+	KC :: u64(0x5A5003)
+
+	begin_frame(&ctx, {400, 300}, 1, 0)
+	wrap_column(&ctx, {width = sizing_fixed(300), height = sizing_fixed(60), cross = .Stretch})
+	// col 1: wide 80 + narrow fit (text len 2 -> 16px)
+	box(&ctx, {key = KA, width = sizing_fixed(80), height = sizing_fixed(30)})
+	label(&ctx, "ab", {key = KB, height = sizing_fixed(30)})
+	// col 2: 50px fixed
+	box(&ctx, {key = KC, width = sizing_fixed(50), height = sizing_fixed(30)})
+	end(&ctx)
+	_ = end_frame(&ctx)
+
+	bi := find_node_index(&ctx, KB)
+	bw := cur_tree(&ctx).sizes[bi].x
+	testing.expectf(tst, bw == 80, "expected Fit child stretched to column width 80, got %v", bw)
+}

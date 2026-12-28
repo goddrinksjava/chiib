@@ -1,16 +1,15 @@
 #+build linux:default
 package shell
 
-// Minimal windowing main loop (slice 3 v1): one Wayland window,
-// synchronous present. The frame-slot mailbox (§3) lands with
-// multi-window (slice 9); the input queue is already independent of
-// render slots (ui.Context owns it, §3 invariant holds today).
+// Wayland windowing host: window lifecycle driven by the platform
+// dispatcher, with synchronous present and per-window input queues
+// independent of render slots (ui.Context owns them).
 //
 // Loop contract: pump events (prepare_read discipline in platform)
 // -> translate to ui events (scale applied, strings borrowed until
 // end_frame) -> build -> end_frame (walk) -> marshal geometry ->
 // render+present. Resize recreates the swapchain (bucketing is a
-// later optimization, §7); geometry is marshaled only at present.
+// later optimization); geometry is marshaled only at present.
 
 import "core:mem"
 import "core:fmt"
@@ -416,7 +415,7 @@ open_window :: proc(s: ^Shell, title: cstring, app_id: cstring, w, h: i32) -> Er
 }
 
 shell_deinit :: proc(s: ^Shell) {
-	// Targets before OS windows (plan §7 teardown order): every
+	// Targets before OS windows (teardown order): every
 	// multi-window entry detaches its target before its OS window dies.
 	for len(s.windows) > 0 {
 		key := s.windows[len(s.windows)-1].key
@@ -514,7 +513,7 @@ run :: proc(s: ^Shell, build: Build_Proc, state: rawptr) -> Error {
 			if ov_timeout >= 0 && (timeout_ms < 0 || ov_timeout < timeout_ms) { timeout_ms = ov_timeout }
 		}
 		nd := pl.pump(wl_disp(s), timeout_ms)
-		if nd < 0 { return .Display_Lost } // protocol/display error: surface gone (§7: surface recreation is shell policy, v1 exits typed)
+		if nd < 0 { return .Display_Lost } // protocol/display error: surface lost (v1 exits typed)
 		if s.disp != nil {
 			_ = pl.dbus_pump(wl_disp(s))
 			_ = pl.display_take_woken(wl_disp(s))
@@ -775,7 +774,7 @@ evdev_to_ui :: proc(code: u32) -> ui.Key_Code {
 	return .Unknown
 }
 
-// --- multi-window lifecycle (slice 9) ----------------------------------------
+// --- multi-window lifecycle --------------------------------------------------
 
 // shell_handle returns a thread-safe control handle for worker threads.
 shell_handle :: proc(s: ^Shell) -> Shell_Handle {

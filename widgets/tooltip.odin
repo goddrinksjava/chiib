@@ -1,7 +1,7 @@
 package widgets
 
 // The tooltip: a small label naming the box under the pointer after
-// a rest (Rust widgets/tooltip.rs contracts, slice 6 wave 1). One
+// a rest. One
 // Tooltip_State serves a whole anchor set: the first tooltip waits
 // 400 ms; while one shows, moving to the next anchor switches at
 // once. Opens/fades like the menu (squish + alpha). Never focusable,
@@ -211,7 +211,7 @@ tooltip_set_label :: proc(st: ^Tooltip_State, text: string) {
 	for i in 0..<len(text) { append(&st.label, text[i]) }
 }
 
-// anim_set plants a born value in the anim store (Rust anims.set):
+// anim_set plants a born value in the anim store:
 // the next anim_from for the key starts from it. Odin: prime via a
 // fresh entry whose current is the planted value.
 @(private = "package")

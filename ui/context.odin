@@ -6,9 +6,8 @@ import "base:runtime"
 import t "chiib:text"
 import r "chiib:render"
 
-// Measure_Proc is injected by the host/tests in slice 1 (mock text
-// metrics). Slice 2 replaces it with the real text backend through the
-// same slot — layout never calls text directly.
+// Measure_Proc is injected by the host/tests (mock text metrics) or
+// points at the real text backend; layout never calls text directly.
 Measure_Proc :: proc(text: string, font_size: Px, max_width: Px) -> Vec2
 
 Layout_Proc :: proc(ctx: ^Context, node: i32, kids: []i32, space: Space,
@@ -31,7 +30,7 @@ Error :: enum {
 	Duplicate_Key,
 	Layout_Contract,
 	Row_Count, // vlist emitted-count mismatch
-	No_Font_Slice1, // reserved slice 2
+	No_Font,
 	Arena,
 	Duplicate_Subsurface,
 }
@@ -86,11 +85,11 @@ Context :: struct {
 	avail:    Vec2,
 	safe_insets: Insets,
 
-	// injected measure (slice 1 mock; slice 2 real text)
+	// injected text measurement (mock in tests, real text backend in hosts)
 	measure_proc: Measure_Proc,
 	measure_font_size: Px,
 
-	// custom layout solver state (slice 7, plan §2.4)
+	// custom layout solver state
 	layout_phase:        Layout_Phase,
 	layout_active_node:  i32,
 	layout_active_pass:  Layout_Pass,
@@ -108,7 +107,7 @@ Context :: struct {
 	dup_first_loc: runtime.Source_Code_Location,
 	dup_first_key: u64,
 
-	// semantic stream (slice 9 wave 2): declarations live on the frame
+	// semantic stream: declarations live on the frame
 	// tree; walk fills these capacity-retained streams
 	sem_anon_ignored: u32,
 	sem_anon_first_loc: runtime.Source_Code_Location,
@@ -130,7 +129,7 @@ Context :: struct {
 
 
 
-	// --- slice 2: interaction state (plan §2.6) ---
+	// --- interaction state ---
 	events:            [dynamic]Event,
 	event_text_alloc:  mem.Allocator, // allocator for owned event text copies
 	pointer_history:   [dynamic]Pointer_Sample, // coalesced pointer samples
@@ -203,7 +202,7 @@ Context :: struct {
 	text_cache:        ^t.Cache,
 	default_font:      t.Font_Id, // ambient root font when Options.font == FONT_NONE
 
-	// slice 3a: walk wire output + walk scratch (capacity-retained)
+	// walk wire output + walk scratch (capacity-retained)
 	cmds:             r.CmdList,
 	walk_alpha:       [dynamic]f32,
 	walk_clip:        [dynamic]i32,
@@ -214,12 +213,12 @@ Context :: struct {
 	xform_intern:     []i32, // open-addressing xform dedupe table (idx+1)
 	xform_overflow:   u64, // watermark: transforms degraded past the cap
 	glyph_dropped:    u64, // watermark: glyphs skipped on atlas exhaustion
-	last_resolved_alpha: f32, // declaration-order alpha diff baseline (§2.1)
+	last_resolved_alpha: f32, // declaration-order alpha diff baseline
 	anims:            [dynamic]Anim_Entry_Ex,
 	anim_table:       []i32, // open-addressing anim index table (idx+1)
 	ix_table:         []i32, // open-addressing ix index table (idx+1)
 	clipboard:        [dynamic]u8,
-	primary:          [dynamic]u8, // primary selection (process-local until slice 9)
+	primary:          [dynamic]u8, // primary selection (process-local)
 	clipboard_dirty:  bool, // one-shot: clipboard_set ran since last publish
 	clipboard_paste_req: bool, // a widget asked the shell to read the clipboard
 	primary_paste_req: bool,
@@ -227,7 +226,7 @@ Context :: struct {
 	mask_buf:         [dynamic]u8, // password mask scratch (build-time only)
 	dt_ms:            i64,
 	last_now_ms:      i64,
-	wake_at_ms:       i64, // -1 = none (§2.7)
+	wake_at_ms:       i64, // -1 = none
 	cursor_shape:           Cursor_Shape,
 	cursor_requested:       bool,
 	pointer_lock_requested: bool,
@@ -235,8 +234,8 @@ Context :: struct {
 	pointer_rel_delta:      Vec2,
 	pointer_mods:           u32,
 	tex_stale_count:  u64, // watermark: stale texture generations skipped
-	// selection groups + areas (slice 5)
-	select_group:     u32, // running group scalar; labels snapshot it (§2.1)
+	// selection groups + areas
+	select_group:     u32, // running group scalar; labels snapshot it
 	area:             Area_State,
 	area_spans_rec:   [dynamic][2]i32, // (node, end) per closed area, close order
 	caret_blink_stamp: i64, // last caret_blink_restart (now_ms domain)
@@ -356,8 +355,8 @@ begin_frame :: proc(ctx: ^Context, avail_size: Vec2, scale: f32, now_ms: i64) {
 	}
 	ctx.hover_top_valid = false
 	ctx.hover_top_node = -1
-	// dt: 0 first frame and after idle gaps >250ms (§2.7 idle rule);
-	// active frames clamp to 50ms max step (matching Rust MAX_DT_MS).
+	// dt: 0 first frame and after idle gaps >250ms (idle rule);
+	// active frames clamp to 50ms max step.
 	if ctx.frame_no == 0 {
 		ctx.dt_ms = 0
 	} else {
@@ -402,7 +401,7 @@ begin_frame :: proc(ctx: ^Context, avail_size: Vec2, scale: f32, now_ms: i64) {
 	ctx.layout_lctx = nil
 	keymap_advance(ctx)
 	// central claimant resolution + framework tab navigation run
-	// against the previous buffer, before any widget code (plan §2.6)
+	// against the previous buffer, before any widget code
 	ctx.focus_id = ctx.focus_id_prev
 	// programmatic semantic actions consume the previous walk's entries
 	// (Press synthesizes events) before claimant resolution runs
@@ -410,7 +409,7 @@ begin_frame :: proc(ctx: ^Context, avail_size: Vec2, scale: f32, now_ms: i64) {
 	clear(&ctx.sem_entries)
 	clear(&ctx.sem_strings)
 	clear(&ctx.sem_rects)
-	// previous frame's wire list is consumed by now (§3 slot contract):
+	// previous frame's wire list is consumed by now (slot contract):
 	// callers must finish with the list before the next begin_frame
 	r.cmdlist_reset(&ctx.cmds)
 	resolve_claimants(ctx)

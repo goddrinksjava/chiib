@@ -1,5 +1,5 @@
 #version 450
-// Test custom shader (slice 8b): reads the clip atlas/Effect_Head_UBO
+// Test custom shader: reads the clip atlas/Effect_Head_UBO
 // (bindings 0/2), the backdrop snapshot (binding 1), and a 16-byte user UBO
 // (binding 3), swaps red/blue channels, applies a straight-linear tint, and
 // applies rounded-rect/path clip coverage (rect clips are also scissored by

@@ -1,7 +1,7 @@
 #version 450
 #extension GL_EXT_nonuniform_qualifier : enable
 #extension GL_EXT_samplerless_texture_functions : enable
-// Image sample (§5): explicit LOD from derivatives, separate
+// Image sample: explicit LOD from derivatives, separate
 // image/sampler arrays (texs[slot], texs_smp[variant]).
 // meta: x tex slot, y sampler variant, z max_lod float-bits, w clip_type
 layout(constant_id = 0) const int MODE = 0;

@@ -374,3 +374,38 @@ test_vlist_unmount_remount_no_row_count_error :: proc(t: ^testing.T) {
 	testing.expect_value(t, end_frame(&ctx), Error.None)
 }
 
+@(test)
+test_vlist_header_footer_extent_and_reveal_bound :: proc(tst: ^testing.T) {
+	ctx := new_test_context()
+	defer destroy_context(&ctx)
+	vl: VList_State
+	defer vlist_free(&vl)
+	sc: Scroll_State
+	sopts := Scroll_Opts{key = 0x5A7001, width = sizing_fixed(200), height = sizing_fixed(100), axes = {.Y}}
+	ids := []u64{1, 2, 3, 4, 5, 6, 7, 8, 9, 10}
+	id_of :: proc(i: i32, user: rawptr) -> u64 { return u64(i + 1) }
+
+	frame :: proc(ctx: ^Context, vl: ^VList_State, sc: ^Scroll_State, sopts: Scroll_Opts, n: i32) {
+		begin_frame(ctx, {200, 100}, 1, 0)
+		p := scroll_begin(ctx, sopts, sc)
+		// header 50px
+		box(ctx, {width = sizing_fixed(200), height = sizing_fixed(50)})
+		f, l := vlist_begin(ctx, vl, sc, 100, n, proc(i: i32, u: rawptr) -> u64 { return u64(i + 1) }, 1, 20, nil)
+		for i in f..<l {
+			box(ctx, {key = vlist_row_key(vl, u64(i + 1)), width = sizing_fixed(200), height = sizing_fixed(20)})
+		}
+		vlist_end(ctx, vl, sc)
+		// footer 30px
+		box(ctx, {width = sizing_fixed(200), height = sizing_fixed(30)})
+		scroll_end(ctx, sopts, sc, p)
+		_ = end_frame(ctx)
+	}
+	frame(&ctx, &vl, &sc, sopts, i32(len(ids)))
+	testing.expectf(tst, sc.last_content_h == 280, "expected measured content_h 280 (50+200+30), got %v", sc.last_content_h)
+	testing.expectf(tst, sc.content_h == 0, "vlist must not overwrite scroll.content_h, got %v", sc.content_h)
+
+	sc.scroll_y = 40
+	vlist_reveal(&vl, &sc, i32(len(ids))) // out of bounds (index == count)
+	testing.expectf(tst, sc.scroll_y == 40, "vlist_reveal(count) must be rejected, got scroll_y=%v", sc.scroll_y)
+	_ = id_of
+}

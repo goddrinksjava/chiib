@@ -1,6 +1,6 @@
 package software
 
-// CPU twins for slice 8b effects: multi-stop linear/radial and 4-corner
+// CPU twins for GPU effects: multi-stop linear/radial and 4-corner
 // gradients, plus separable Gaussian backdrop blur over a snapshot of
 // the current target. Malformed payloads skip + count (never crash).
 

@@ -1178,3 +1178,60 @@ test_focus_lost_releases_grab_and_clears_preedit :: proc(t: ^testing.T) {
 	ui.end(&ctx)
 	_ = ui.end_frame(&ctx)
 }
+
+@(test)
+test_text_input_leading_trailing_slots :: proc(t: ^testing.T) {
+	ctx := wctx()
+	defer ui.destroy_context(&ctx)
+	TI :: u64(0x5EA8C401)
+	CLR :: u64(0x5EA8C402)
+	st: Text_Input_State
+	defer delete(st.text)
+	append(&st.text, 'h', 'i')
+	st.head = 2
+	st.anchor = 2
+
+	Slot_Ctx :: struct {
+		st:        ^Text_Input_State,
+		clear_key: u64,
+		cleared:   bool,
+	}
+	sctx := Slot_Ctx{st = &st, clear_key = CLR}
+
+	draw_leading :: proc(ctx: ^ui.Context, user: rawptr) {
+		ui.label(ctx, "Q", ui.Options{wrap = .None, hit = .Ignore})
+	}
+	draw_trailing :: proc(ctx: ^ui.Context, user: rawptr) {
+		sc := cast(^Slot_Ctx)user
+		if len(sc.st.text) == 0 { return }
+		if ui.signal(ctx, sc.clear_key).left_clicked {
+			clear(&sc.st.text)
+			sc.st.anchor = 0
+			sc.st.head = 0
+			sc.cleared = true
+		}
+		ui.box(ctx, ui.Options{key = sc.clear_key, width = ui.sizing_fixed(18), height = ui.sizing_fixed(18), clickable = true})
+	}
+
+	frame :: proc(ctx: ^ui.Context, sc: ^Slot_Ctx, now: i64) {
+		ui.begin_frame(ctx, {300, 80}, 1, now)
+		ui.row(ctx, ui.Options{width = ui.sizing_fixed(300), height = ui.sizing_fixed(80)})
+		opts := text_input_default()
+		opts.placeholder = "Filter…"
+		opts.leading = draw_leading
+		opts.trailing = draw_trailing
+		opts.trailing_user = sc
+		_ = text_input(ctx, TI, ui.Options{width = ui.sizing_fill(1), height = ui.sizing_fixed(30)}, opts, sc.st)
+		ui.end(ctx)
+		_ = ui.end_frame(ctx)
+	}
+
+	frame(&ctx, &sctx, 0)
+	frame(&ctx, &sctx, 16)
+	cp := widget_center(&ctx, CLR)
+	ui.push_event(&ctx, ui.Event{kind = .Press, pos = cp, button = .Left})
+	frame(&ctx, &sctx, 32)
+	ui.push_event(&ctx, ui.Event{kind = .Release, pos = cp, button = .Left})
+	frame(&ctx, &sctx, 48)
+	testing.expect(t, sctx.cleared && len(st.text) == 0, "trailing clear slot clicks inside text_input")
+}

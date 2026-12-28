@@ -64,7 +64,7 @@ Area_State :: struct {
 	text:          [dynamic]u8, // selected text as of last frame's resolve
 }
 
-// --- group scalar (plan §2.1) ---
+// --- group scalar ---
 
 // begin_selection sets the running selection group; labels declared
 // afterwards snapshot it into their Text_Extra.sel_group. Container

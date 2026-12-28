@@ -1,7 +1,7 @@
 package widgets
 
-// The combobox: a text field that opens a list of options under it
-// (plan §9, slice 6 wave 2). Index-based (no generics): options carry
+// The combobox: a text field that opens a list of options under it.
+// Index-based (no generics): options carry
 // label/detail/keywords and the choice reports an option index or the
 // typed custom text. Filter.Local ranks a local list; Filter.None passes
 // the app's already-filtered list through; an asynchronous source is

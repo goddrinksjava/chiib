@@ -1,7 +1,7 @@
 package software
 
 // Record painting: rect spans, glyph blits, image sampling, path
-// fill+stroke over the premultiplied-linear pixmap (plan §8 CPU twin).
+// fill+stroke over the premultiplied-linear pixmap (CPU twin).
 // Analytic coverage: rects via SDF (exact for axis-aligned integer
 // rects — the golden-test class), paths via scanpath supersampling,
 // glyphs via atlas alpha, images via mip-selected bilinear. Aliased
@@ -9,7 +9,7 @@ package software
 // unchanged (their coverage is data, not geometry).
 //
 // Malformed records (bad payload/clip indices, unresolvable textures)
-// are skipped + counted on Backend (§8 containment) — never a crash.
+// are skipped + counted on Backend (containment) — never a crash.
 
 import "core:math"
 import r "chiib:render"
@@ -87,7 +87,7 @@ paint_record :: proc(b: ^Backend, target: ^Pixmap, cl: ^r.CmdList, c: ^r.Cmd, at
 		if c.payload < 0 || int(c.payload) >= len(cl.effects) { b.errors += 1; return }
 		paint_effect(b, target, cl, c, &cl.effects[c.payload], clip, inv_xf, has_xf, fwd_xf)
 	case .Custom:
-		// GPU-only Tier-3 records skip cleanly on the CPU twin (capability gate)
+		// GPU-only custom-shader records skip cleanly on the CPU twin (capability gate)
 		b.custom_skipped += 1
 	}
 }
@@ -423,7 +423,7 @@ paint_image :: proc(b: ^Backend, target: ^Pixmap, c: ^r.Cmd, p: ^r.Image_Payload
 	src_x, src_y, src_w, src_h := p.src[0], p.src[1], p.src[2], p.src[3]
 	if src_w <= 0 || src_h <= 0 { return }
 
-	// mip level from dst/src ratio (CPU twin of derivative LOD, §5)
+	// mip level from dst/src ratio (CPU twin of derivative LOD)
 	level: i32 = 0
 	if p.filter == .Linear {
 		ratio := max(src_w / dst_w, src_h / dst_h)

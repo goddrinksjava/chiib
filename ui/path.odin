@@ -1,9 +1,9 @@
 package ui
 
-// Path declaration and flattening (plan §2.5, slice 3a). `ui.path`
+// Path declaration and flattening. `ui.path`
 // declares a leaf whose paint is one flattened polygon (the wire's
 // Cmd_Path). Points are copied into the frame tree's path-arena at
-// declaration — the §2.5 copy contract: caller may reuse/mutate its
+// declaration — copy contract: caller may reuse/mutate its
 // slice immediately; the frame owns its copy until slot reuse.
 //
 // Coordinates are node-local px. The box's solved rect is the paint
@@ -78,8 +78,8 @@ path_pack_flags :: proc(stroke: Stroke, rule: r.Path_Fill_Rule, closed: bool = t
 }
 
 // flatten_path subdivides a verb stream into polygon points at the
-// given tolerance (physical px; default 0.25 — §2.5 hard rule 1:
-// tolerance is the app's responsibility, backends never re-flatten).
+// given tolerance (physical px; default 0.25 — the caller owns the
+// tolerance; backends never re-flatten).
 // Allocates from `allocator` (frame arena in core; app arena in apps).
 // Close emits the subpath start point; Move starts a new subpath
 // (consecutive subpaths are concatenated — points only, no separators;

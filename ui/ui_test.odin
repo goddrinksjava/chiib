@@ -36,11 +36,11 @@ test_node_size :: proc(t: ^testing.T) {
 	testing.expect(t, offset_of(Node, extra_idx) == 12)
 	testing.expect(t, offset_of(Node, decor_idx) == 28)
 	testing.expect(t, size_of(Decl) == 32)
-	testing.expect(t, size_of(Extra_Entry) == 104) // slice 5: max member is Text_Extra (88) + header
+	testing.expect(t, size_of(Extra_Entry) == 104) // max member is Text_Extra (88) + header
 	testing.expect(t, size_of(Custom_Extra) == 16)
 	testing.expect(t, size_of(Text_Extra) == 88) // sep copied into text_bytes as offset/len
-	testing.expect(t, size_of(Texture_Extra) == 36) // real fields (slice 3a)
-	testing.expect(t, size_of(Path_Extra) == 56) // arena ranges incl. starts, no dynamic (slice 3a)
+	testing.expect(t, size_of(Texture_Extra) == 36) // real fields
+	testing.expect(t, size_of(Path_Extra) == 56) // arena ranges incl. starts, no dynamic
 }
 
 @(test)
@@ -491,7 +491,7 @@ test_steady_state_zero_alloc :: proc(t: ^testing.T) {
 
 @(test)
 test_fill_height_weight_axis :: proc(t: ^testing.T) {
-	// regression (slice-4 fps collapse): Fill-height distribution used
+	// regression: Fill-height distribution used
 	// the WIDTH value as share weight — a Fixed(560)-wide Fill-height
 	// panel solved 560x too tall (470855px), exploding vlist windows.
 	ctx := new_test_context()
@@ -519,11 +519,11 @@ test_fill_height_weight_axis :: proc(t: ^testing.T) {
 
 @(test)
 test_label_copies_scratch_text :: proc(t: ^testing.T) {
-	// regression (slice 5): label stored the caller's string pointer;
+	// regression: label stored the caller's string pointer;
 	// the editor freed its per-row scratch right after declaring, so
 	// measure/walk shaped freed (reused) memory — glyphs changed
-	// incoherently frame to frame. label() must copy (plan §3 string
-	// policy); label_ref is the explicit borrowed variant.
+	// incoherently frame to frame. label() must copy; label_ref is the
+	// explicit borrowed variant.
 	ctx := new_test_context()
 	defer destroy_context(&ctx)
 	begin_frame(&ctx, {400, 300}, 1, 0)

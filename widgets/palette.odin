@@ -1,7 +1,7 @@
 package widgets
 
 // The palette: a modal list of actions with a query over it, or a
-// single-field text prompt (plan §9, slice 6 wave 2). The app owns the
+// single-field text prompt. The app owns the
 // open state and entries; the widget filters fuzzily, highlights the
 // matched letters, moves the selection with the arrows, pins focus to
 // its query field, swallows Tab while open, and answers once it has

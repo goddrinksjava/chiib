@@ -1,6 +1,6 @@
 package wayland
 
-// AT-SPI2 accessibility bridge (slice 9 wave 2). Connects to the
+// AT-SPI2 accessibility bridge. Connects to the
 // accessibility bus returned by org.a11y.Bus.GetAddress, embeds the
 // application root with the registry, and publishes the per-window
 // ui.Sem_Entry snapshots at /org/a11y/atspi/accessible/... serving

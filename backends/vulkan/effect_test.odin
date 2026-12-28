@@ -1,6 +1,6 @@
 package vk_backend
 
-// Slice 8b headless Vulkan tests: host validation skip-and-count,
+// Headless Vulkan effect tests: host validation skip-and-count,
 // CPU/GPU conformance for gradients and backdrop blur, and a
 // backdrop-reading app-registered custom shader.
 

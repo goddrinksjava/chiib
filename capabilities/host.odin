@@ -1,4 +1,4 @@
-package plugins
+package capabilities
 
 import "core:mem"
 import "core:strings"
@@ -8,7 +8,7 @@ import plug "chiib:plugin"
 
 // Host_Hooks lets platform hosts (Android `ChiibBridge`, Wayland `Shell`, or
 // headless unit tests) plug in native OS implementations without pulling
-// platform/JNI dependencies into `chiib:plugins`.
+// platform/JNI dependencies into `chiib:capabilities`.
 Host_Hooks :: struct {
 	user: rawptr,
 
@@ -46,8 +46,8 @@ Host_Hooks :: struct {
 	location_get: proc(user: rawptr) -> (Location_Fix, plug.Error),
 }
 
-// Host owns runtime state for standard native plugins (WebSockets, fallback
-// secure storage path, optional HTTP client, and platform hooks).
+// Host owns runtime state for standard native capabilities (WebSockets,
+// fallback secure storage path, optional HTTP client, and platform hooks).
 Host :: struct {
 	allocator:       mem.Allocator,
 	hooks:           Host_Hooks,
@@ -103,12 +103,4 @@ host_destroy :: proc(h: ^Host) {
 	delete(h.app_version, h.allocator)
 	delete(h.secure_dir, h.allocator)
 	h^ = {}
-}
-
-// register_all registers all Tier 1, Tier 2, and Tier 3 native plugin channels
-// onto `reg` backed by `h`.
-register_all :: proc(reg: ^plug.Registry, h: ^Host) {
-	if reg == nil || h == nil { return }
-	register_tier1(reg, h)
-	register_tier2_3(reg, h)
 }

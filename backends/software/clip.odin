@@ -1,6 +1,6 @@
 package software
 
-// Semantic clip compilation (§8): ClipEntry -> per-record mask.
+// Semantic clip compilation: ClipEntry -> per-record mask.
 // Rect clips are exact span intersection (bounds only, zero alloc).
 // RRect and Path clips compile to bounds-sized A8 submasks (the CPU
 // clip killer guardrail: never full-screen masks). Records consume

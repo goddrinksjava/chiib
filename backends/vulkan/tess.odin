@@ -1,6 +1,6 @@
 package vk_backend
 
-// CPU path tessellation (slice 7): fills via scanline trapezoidation
+// CPU path tessellation: fills via scanline trapezoidation
 // with exact Nonzero/Even_Odd span selection plus a 1 px outward AA
 // fringe; strokes via core/fringe quad strips with butt/square/round
 // caps and miter/bevel/round joins. Emits local-space Path_Vert data

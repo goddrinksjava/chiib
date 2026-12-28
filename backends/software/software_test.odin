@@ -341,7 +341,7 @@ test_end_to_end_ui_frame :: proc(tst: ^testing.T) {
 	tc.disable_system_fonts = true
 	testing.expect(tst, t.init(&tc, context.allocator) == .None)
 	defer t.deinit(&tc)
-	font_data := #load("../../text/testdata_liberation_regular.ttf", []u8)
+	font_data := #load("../../text/testdata/fonts/LiberationSans-Regular.ttf", []u8)
 	face, ferr := t.declare_font_from_bytes(&tc, font_data)
 	testing.expect(tst, ferr == .None)
 	ctx.text_cache = &tc
@@ -380,7 +380,7 @@ ui_destroy :: proc(ctx: ^ui.Context) {
 
 @(test)
 test_end_to_end_editor_frame :: proc(tst: ^testing.T) {
-	// slice 5 seam: editor build (real text, highlights + marks +
+	// Editor build (real text, highlights + marks +
 	// selection) -> walk wire -> software pixmap. Ink present,
 	// highlight tint present, no drops, no backend errors.
 	ctx := ui.Context{measure_proc = proc(text: string, fs: ui.Px, mw: ui.Px) -> ui.Vec2 { return {ui.Px(len(text)) * 8, 16} }, measure_font_size = 16}
@@ -389,7 +389,7 @@ test_end_to_end_editor_frame :: proc(tst: ^testing.T) {
 	tc.disable_system_fonts = true
 	testing.expect(tst, t.init(&tc, context.allocator) == .None)
 	defer t.deinit(&tc)
-	font_data := #load("../../text/testdata_liberation_regular.ttf", []u8)
+	font_data := #load("../../text/testdata/fonts/LiberationSans-Regular.ttf", []u8)
 	face, ferr := t.declare_font_from_bytes(&tc, font_data)
 	testing.expect(tst, ferr == .None)
 	ctx.text_cache = &tc

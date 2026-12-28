@@ -1,11 +1,11 @@
 package vk_backend
 
-// Vulkan scene renderer over render.Cmd (plan §8, slice 3).
+// Vulkan scene renderer over render.Cmd.
 //
 // Architecture: offscreen linear scene target (R16G16B16A16_SFLOAT)
 // -> welded instance replay (rect/text/image/path pipelines, blend
 // variants per record) -> composite pass performing the ONE display
-// transfer (§5) into the swapchain. No vertex input for UI passes
+// transfer into the swapchain. No vertex input for UI passes
 // (instanced quads from SSBOs). Shaders are fixed vocabulary,
 // precompiled SPIR-V embedded from shaders/*.spv (shaderbuild tool).
 //
@@ -13,12 +13,12 @@ package vk_backend
 // FFI is vendor:vulkan proc pointers resolved at runtime; every
 // create/destroy pair is in this file + weld/texture/clip files.
 // Failure policy: device-loss / surface-loss are typed Results the
-// shell handles (plan §7 recovery contracts); a malformed CmdList
+// shell handles (recovery contracts); a malformed CmdList
 // skips records (backend.errors), never crashes the host.
 //
 // v1 simplifications (documented, additive later): swapchain recreated
 // on resize (bucketing deferred), whole-buffer SSBO uploads per frame.
-// Slice 9: per-window Swapchain_Target handles and a two-slot
+// Per-window Swapchain_Target handles and a two-slot
 // in-flight command ring (CPU build overlaps GPU execution).
 
 import "core:mem"
@@ -92,7 +92,7 @@ MAX_IN_FLIGHT :: 2
 Target_Handle :: distinct i32
 INVALID_TARGET :: Target_Handle(-1)
 
-// Swapchain_Target is the recreatable per-window GPU state (plan §7):
+// Swapchain_Target is the recreatable per-window GPU state:
 // surface, swapchain, views/images/framebuffers, composite pass, and
 // per-slot presentation semaphores. Owned by Backend; attach creates
 // one, detach destroys it (GPU state always before the OS window).
@@ -198,7 +198,7 @@ Backend :: struct {
 	scene:     Vk_Image, // offscreen linear target (layer stack base)
 	scene_w:   i32,
 	scene_h:   i32,
-	layers:    [dynamic]Vk_Image, // extra layer targets (lazy, slice §8 set_layer)
+	layers:    [dynamic]Vk_Image, // extra layer targets (lazy, allocated on first set_layer)
 	layer_views: [dynamic]vk.ImageView,
 
 	// descriptor infrastructure (growable pool list; inst_sets[2] owns the
@@ -210,7 +210,7 @@ Backend :: struct {
 	comp_layout:  vk.DescriptorSetLayout,
 	inst_sets:    [4]vk.DescriptorSet, // persistent per-tag sets
 	inst_written: [4]vk.Buffer,
-	// slice 8b: per-slot effect/custom descriptor infrastructure
+	// per-slot effect/custom descriptor infrastructure
 	effect_layout:      vk.DescriptorSetLayout,
 	effect_pipe_layout: vk.PipelineLayout,
 	ycbcr_frag:         vk.ShaderModule,
@@ -390,7 +390,7 @@ Tex_Entry :: struct {
 }
 
 max_dim :: proc(b: ^Backend) -> i32 {
-	// backend capability (plan §5): queried properties, clamped shell-side
+	// backend capability: queried properties, clamped shell-side
 	return 8192
 }
 
@@ -1988,7 +1988,7 @@ swapchain_recreate :: proc(b: ^Backend, w_in, h_in: i32) -> Error {
 
 // target_detach releases a target's GPU resources (waits idle first)
 // and leaves the handle permanently dead. Must run before the owning
-// OS window is destroyed (plan §7 teardown order).
+// OS window is destroyed (teardown order).
 target_detach :: proc(b: ^Backend, th: Target_Handle) {
 	idx := int(th)
 	if idx < 0 || idx >= len(b.targets) { return }

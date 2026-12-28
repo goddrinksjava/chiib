@@ -1,15 +1,15 @@
 package widgets
 
-// Single-line text field (plan §2.6/§9 passthrough, slice 4).
+// Single-line text field.
 //
 // State is app-owned (&Text_Input_State): text bytes + selection
 // anchor/head (byte offsets; anchor==head = caret, head is the caret
 // end). Edges reported per frame: changed (text mutated), committed
 // (Enter while focused — Enter itself is NOT consumed; the wrapper
-// receives it via ui.key_press after text_input returns, §2.6), and
+// receives it via ui.key_press after text_input returns), and
 // focus_lost (exactly once via was_focused diff).
 //
-// Passthrough (§2.6 normative): Tab never consumed (framework
+// Passthrough: Tab never consumed (framework
 // navigation consumed it at begin_frame); Enter reported, not
 // consumed; Escape consumed ONLY by esc_unfocus (default true —
 // unfocuses; the focused-tier rule prevents double-Escape with

@@ -1,6 +1,6 @@
 package vk_backend
 
-// CmdList welding (plan §8 backend execution): records -> SSBO
+// CmdList welding (backend execution): records -> SSBO
 // instance runs grouped stably by (tag, blend, coverage, clip, layer)
 // with global paint order preserved (merge only consecutive compatible
 // records, never reorder). Pipelines cached per (tag, blend, aliased).
@@ -411,7 +411,7 @@ bake_clear :: proc(b: ^Backend) {
 // render_frame welds + submits one CmdList into the scene (and
 // presents when a surface is attached). cache may be nil (no text).
 // Returns Err_Swapchain_Out_Of_Date when the surface must resize —
-// typed, shell recreates and retries (§7 recovery contract).
+// typed; the shell recreates and retries (recovery contract).
 Frame_Result :: enum { Ok, Out_Of_Date, Device_Lost, Skipped }
 
 // Bounded image acquire: a hidden/occluded window never hangs the loop.

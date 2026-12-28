@@ -564,7 +564,7 @@ import inspect "chiib:inspect"
 import remote "chiib:inspect/remote"
 import luau "chiib:luau"
 import plug "chiib:plugin"
-import plugins "chiib:plugins"
+import capabilities "chiib:capabilities"
 import sh "chiib:shell"
 import stor "chiib:storage"
 import ui "chiib:ui"
@@ -574,7 +574,7 @@ INITIAL_LUAU :: string(#load("../scripts/app.luau"))
 
 State :: struct {{
 	reg:               plug.Registry,
-	host:              plugins.Host,
+	host:              capabilities.Host,
 	store:             stor.Store,
 	rt:                luau.Runtime,
 	logs:              inspect.Log_Ring,
@@ -614,8 +614,8 @@ on_script_reload :: proc(name, src: string, user: rawptr, al: mem.Allocator) -> 
 app_init :: proc(raw: rawptr) {{
 	st := cast(^State)raw
 	plug.registry_init(&st.reg)
-	plugins.host_init(&st.host)
-	plugins.register_all(&st.reg, &st.host)
+	capabilities.host_init(&st.host)
+	capabilities.register_all(&st.reg, &st.host)
 	when ODIN_PLATFORM_SUBTARGET == .Android {{
 		storage_root := "/data/data/%s/files/chiib-storage"
 	}} else {{
@@ -658,7 +658,7 @@ app_deinit :: proc(raw: rawptr) {{
 	delete(st.last_render_error)
 	inspect.log_ring_destroy(&st.logs)
 	stor.store_close(&st.store)
-	plugins.host_destroy(&st.host)
+	capabilities.host_destroy(&st.host)
 	plug.registry_destroy(&st.reg)
 }}
 

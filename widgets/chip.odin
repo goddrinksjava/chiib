@@ -1,7 +1,7 @@
 package widgets
 
-// The chip: a small clickable label — view toggles, filters, actions
-// (Rust widgets/chip.rs, slice 6 wave 1). Look is idle, then hover (last
+// The chip: a small clickable label — view toggles, filters, actions.
+// Look is idle, then hover (last
 // frame's hit), then active; each state layer merges only the fields it
 // names (background, text, border, border width, radius). The label is
 // NO_SELECT; disabled scope suppresses reaction and cursor.

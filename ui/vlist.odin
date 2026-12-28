@@ -1,6 +1,6 @@
 package ui
 
-// Virtualized list (plan §2.8): windowed declaration over a large
+// Virtualized list: windowed declaration over a large
 // model with id-keyed measured heights, cumulative-offset rebuilds
 // only on generation/feedback change, scroll anchoring by row id,
 // ping-pong eviction of gone ids on model remap, DPI height rescale,
@@ -395,7 +395,7 @@ upper_bound_cum :: proc(vl: ^VList_State, y: f32) -> i32 {
 }
 
 // vlist_reveal scrolls row `index` to the viewport top (cum math —
-// works for never-declared rows, same-frame; plan §2.8).
+// works for never-declared rows, same-frame).
 vlist_reveal :: proc(vl: ^VList_State, scroll: ^Scroll_State, index: i32) {
 	if index < 0 || int(index) >= int(vl.count) || int(index) >= len(vl.cum) { return }
 	scroll.scroll_y = Px(f32(vl.content_offset) + vl.cum[index])

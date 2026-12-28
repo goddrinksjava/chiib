@@ -20,6 +20,12 @@ find_node_index :: proc(ctx: ^ui.Context, key: u64) -> i32 {
 	return -1
 }
 
+widget_center :: proc(ctx: ^ui.Context, key: u64) -> ui.Vec2 {
+	r, ok := ui.last_rect(ctx, key)
+	if !ok { return {} }
+	return {r.x + r.w * 0.5, r.y + r.h * 0.5}
+}
+
 @(test)
 test_menu_choice_gated_on_fade :: proc(t: ^testing.T) {
 	ctx := wctx()
@@ -534,7 +540,7 @@ test_combo_visible_rows_only :: proc(t: ^testing.T) {
 	testing.expect(t, ctx.peak_nodes < 150, "500-option combo declares only visible rows")
 }
 
-// --- nested-overlay matrix (plan §13 slice 6 gate) ---
+// --- nested-overlay matrix ---
 
 @(test)
 test_nested_menu_over_editor :: proc(t: ^testing.T) {

@@ -16,8 +16,8 @@ Frame_Tree :: struct {
 	content:  [dynamic]Vec2,
 	ends:     [dynamic]i32,
 	zs:       [dynamic]u8,
-	extras:   [dynamic]Extra_Entry,   // sparse, populated from slice 2
-	layouts:  [dynamic]Layout_Entry,  // sparse, populated from slice 7
+	extras:   [dynamic]Extra_Entry,   // sparse component extras
+	layouts:  [dynamic]Layout_Entry,  // sparse custom-layout entries
 	alpha_changes: [dynamic]Alpha_Change,
 	walk_decor: [dynamic]Walk_Decor_Entry,
 	pos_decor:  [dynamic]Pos_Decor_Entry,
@@ -49,7 +49,7 @@ Container_Entry :: struct {
 
 Alpha_Change :: struct {
 	node:  i32,
-	alpha: f32, // absolute resolved scope alpha (plan §2.2)
+	alpha: f32, // absolute resolved scope alpha
 }
 
 // Walk_Decor is the walk-pass half of a node's decor (border, per-
@@ -70,7 +70,7 @@ Walk_Decor :: struct {
 
 // Pos_Decor is the position/input half (floats, fixed positions).
 // Position writes stamp_clip for Bound-clipped floats (the one
-// sanctioned post-declaration write, plan §2.2).
+// sanctioned post-declaration write).
 Pos_Decor :: struct {
 	fixed_pos:  Vec2, // .absolute kid offset (single source of truth)
 	anchor_key: u64,
@@ -88,10 +88,10 @@ Pos_Decor :: struct {
 	overlap_trail: Px,
 }
 
-// Squish_At names the pivot a squish scales about (Rust SquishAt).
+// Squish_At names the pivot a squish scales about.
 Squish_At :: enum u8 { Center, TopLeft, TopRight, BottomLeft, BottomRight }
 
-// Anchor_At names the anchor corner/edge for a float (Rust Anchor).
+// Anchor_At names the anchor corner/edge for a float.
 // Corner forms are inward-positive from that corner; Above/Below
 // (and End twins) place outside the anchor on that side.
 Anchor_At :: enum u8 {
@@ -121,8 +121,8 @@ Text_Extra :: struct {
 	// text storage: label() copies into the owning tree's text_bytes
 	// stream (text_off >= 0, text_len bytes; `text` field unused then);
 	// label_ref borrows (text_off == -1, `text` is the borrowed string).
-	// A string header into a growing dynamic would dangle on realloc
-	// (the slice-3a path_pts lesson for the wire) — ranges, not headers.
+	// A string header into a growing dynamic would dangle on realloc —
+	// use ranges, not headers.
 	text:       string,
 	text_off:   i32,
 	text_len:   i32,
@@ -134,7 +134,7 @@ Text_Extra :: struct {
 	_:          u8,
 	text_w:     Px,
 	style_idx:  i32, // start into Frame_Tree.text_styles (-1 = defaults)
-	sel_group:  u32, // selection group snapshot at declaration (plan §2.1)
+	sel_group:  u32, // selection group snapshot at declaration
 	spans_idx:  i32, // start into Frame_Tree.text_spans (-1 = none)
 	spans_cnt:  i32,
 	sel_lo:     i32, // selection byte range for tint/bands (lo==hi = none)
@@ -264,7 +264,7 @@ Inline_Ellipsis :: struct {
 // ui.resolve_font before attaching). weight/slant remain carried metadata
 // for callers/diagnostics (0/nil = inherit box). A span matching the box
 // style keeps the box's single shaped run, so color-only recolor never
-// re-shapes (§4/#15).
+// re-shapes.
 Text_Span :: struct {
 	start:     i32, // byte offset in the extra's text
 	end:       i32,
@@ -287,11 +287,11 @@ Text_Mark :: struct {
 	color: [4]f32, // straight linear (render.Color space)
 }
 Texture_Extra :: struct {
-	idx:    u32, // registry index (shell-owned texture table, slice 4)
-	gen:    u32, // generation stamp; stale handles draw nothing (§5)
+	idx:    u32, // registry index (shell-owned texture table)
+	gen:    u32, // generation stamp; stale handles draw nothing
 	tint:   [4]f32, // straight linear tint multiplier (render.Color)
 	packed: u32, // fit/align/filter/address flags (render wire enums)
-	nat_w:  Px, // natural size px (until registry resolution lands)
+	nat_w:  Px, // natural size px
 	nat_h:  Px,
 }
 Path_Extra :: struct {
@@ -316,7 +316,7 @@ Custom_Extra :: struct {
 Effect_Extra :: struct {
 	index: i32,
 }
-// Custom_Shader_Extra carries a Tier-3 custom shader id and a byte range
+// Custom_Shader_Extra carries a custom shader id and a byte range
 // into Frame_Tree.custom_bytes.
 Custom_Shader_Extra :: struct {
 	shader_id: u32,

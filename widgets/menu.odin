@@ -1,7 +1,7 @@
 package widgets
 
-// The menu: a popup list of actions anchored to another box (Rust
-// widgets/menu.rs contracts, slice 6 wave 1). The app owns the open
+// The menu: a popup list of actions anchored to another box.
+// The app owns the open
 // state — declare the menu only while open — and the widget answers
 // this frame's outcome: still open, an item chosen, or dismissed
 // (press outside, or Escape). A choice/dismissal is answered only

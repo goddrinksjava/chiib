@@ -1,6 +1,6 @@
 package main
 
-// Seeded fuzz core for the headless ui+text pipeline (slice 2.5).
+// Seeded fuzz core for the headless ui+text pipeline.
 //
 // run_fuzz_input(seed) is the single entry point: a future libFuzzer
 // target is a thin C-ABI wrapper around this proc (decode bytes ->
@@ -73,7 +73,7 @@ finite_px :: proc(v: ui.Px) -> bool {
 
 // --- generators ---------------------------------------------------------
 
-FUZZ_FONT :: #load("../../text/testdata_liberation_regular.ttf", []u8)
+FUZZ_FONT :: #load("../../text/testdata/fonts/LiberationSans-Regular.ttf", []u8)
 
 gen_sizing :: proc(r: ^Rng) -> ui.Sizing {
 	kind := u64(rng_below(r, 6))
@@ -245,7 +245,7 @@ run_fuzz_input :: proc(seed: u64) -> Fuzz_Result {
 		// snapshot-purity oracle on one key (see note in header):
 		// signal() must be idempotent for a fixed frame state, except
 		// double_clicked bookkeeping which is stateful by design in
-		// slice 2 — compare all fields EXCEPT double_clicked.
+		// compare all fields EXCEPT double_clicked.
 		if len(probe_keys) > 0 {
 			k := probe_keys[int(rng_below(&r, u64(len(probe_keys))))]
 			if k != 0 {
@@ -301,7 +301,7 @@ run_fuzz_input :: proc(seed: u64) -> Fuzz_Result {
 				return .Oracle_Fail
 			}
 		}
-		// cmd-stream invariants (slice 3a walk output): every record's
+		// cmd-stream invariants (walk output): every record's
 		// rect finite, clip/payload indices in range for their tables
 		{
 			cl := &ctx.cmds

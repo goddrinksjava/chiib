@@ -350,3 +350,41 @@ test_absolute_negative_fixed_pos :: proc(t: ^testing.T) {
 	root := find_root(tt)
 	testing.expect(t, tt.content[root].x >= 150 && tt.content[root].y >= 130, "content extent covers placed extent")
 }
+
+@(test)
+test_custom_layout_per_axis_forced_and_clamp :: proc(tst: ^testing.T) {
+	ctx := new_test_context()
+	defer destroy_context(&ctx)
+
+	proc_force_x :: proc(ctx: ^Context, node: i32, kids: []i32, space: Space,
+		pass: Layout_Pass, user: rawptr,
+		measure: proc(ctx: ^Context, kid: i32, space: Space) -> Vec2,
+		place: proc(ctx: ^Context, kid: i32, pos: Vec2)) -> Layout_Result {
+		switch pass {
+		case .Width:
+			sz := measure(ctx, kids[0], Space{avail = space.avail, has_forced_x = true, forced = {5, 999}})
+			return {size = sz, content = sz}
+		case .Height:
+			sz := measure(ctx, kids[0], Space{avail = space.avail})
+			return {size = sz, content = sz}
+		case .Place:
+			place(ctx, kids[0], {0, 0})
+			return {size = {100, 100}, content = {100, 100}}
+		}
+		return {}
+	}
+
+	KID :: u64(0x5A9201)
+	ws := sizing_fixed(40)
+	ws.min = 20
+	ws.max = 60
+	begin_frame(&ctx, {200, 200}, 1, 0)
+	custom_layout(&ctx, {width = sizing_fit(), height = sizing_fit()}, proc_force_x)
+	box(&ctx, {key = KID, width = ws, height = sizing_fixed(35)})
+	end(&ctx)
+	_ = end_frame(&ctx)
+
+	ki := find_node_index(&ctx, KID)
+	sz := cur_tree(&ctx).sizes[ki]
+	testing.expectf(tst, sz.x == 20 && sz.y == 35, "expected clamped forced x=20 and unforced y=35, got (%v, %v)", sz.x, sz.y)
+}

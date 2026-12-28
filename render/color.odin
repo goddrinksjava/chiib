@@ -2,12 +2,12 @@ package render
 
 import "core:math"
 
-// Scene color (plan §5): straight-alpha, scene-linear, Rec.709
+// Scene color: straight-alpha, scene-linear, Rec.709
 // primaries, non-negative values. RGB is linear-light; A is coverage.
 // Every record, tint, fill, stroke, and glyph color in the wire is in
 // this space. Authoring is sRGB; decode happens once at construction
 // (srgb()/srgb8()/packed_srgb()) — no sRGB-typed field exists past
-// declaration. Blends operate in linear premultiplied space (§8):
+// declaration. Blends operate in linear premultiplied space:
 // backend welds premultiply; `.over` on straight-alpha records
 // un-premultiplies shader-side only. HDR values > 1.0 are legal.
 
@@ -50,7 +50,7 @@ init_srgb8_lut :: proc "contextless" () {
 }
 
 // srgb constructs a straight-alpha linear Color from sRGB-encoded
-// components (0..1), decoded at construction (§5 boundary rule).
+// components (0..1), decoded at construction.
 srgb :: proc(r, g, b, a: f32) -> Color {
 	return {srgb_to_linear(r), srgb_to_linear(g), srgb_to_linear(b), a}
 }

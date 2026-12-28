@@ -70,7 +70,7 @@ test_convert_srgb_premult :: proc(t: ^testing.T) {
 
 @(test)
 test_mip_averages_in_linear :: proc(t: ^testing.T) {
-	// The §5 brightness bug: mips must average LINEAR premultiplied,
+	// Brightness regression: mips must average LINEAR premultiplied,
 	// never encoded values. 2x2 checker red/green/blue/white encoded
 	// sRGB -> mip level 1 must equal the mean of decoded linears,
 	// which is NOT the decode of the encoded mean (0.5 -> 0.214).

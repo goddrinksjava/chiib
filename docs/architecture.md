@@ -20,7 +20,7 @@
 | `shell` | Main loop, multi-window lifecycle, tray/shortcuts/drag/clipboard/IME/SVG cache, `Frame_Hook` | Layout logic |
 | `audio` / `video` | Optional PipeWire/AAudio audio & FFmpeg/MediaCodec video playback | UI logic |
 | `http` / `storage` | HTTP/1.1 + WebSockets client, sandboxed atomic KV/file storage | UI logic |
-| `plugin` / `plugins` | Policy-gated `MethodChannel`/`EventChannel` native bridge + desktop/Android plugins | Scripting VM internals |
+| `plugin` / `capabilities` | Policy-gated `MethodChannel`/`EventChannel` bridge + standard desktop/Android capability modules | Scripting VM internals |
 | `bindings` | Flat C-ABI / language-neutral UI & plugin binding surface | Scripting VM internals |
 | `luau` / `luau/analysis` | Sandboxed Luau 0.660 scripting runtime, state-preserving reload, remote step debugger, optional `--!strict` static analysis | Platform windowing |
 | `hot` | DLL hot-reload host library (swap, keep-migration, IPC supervisor) | — |

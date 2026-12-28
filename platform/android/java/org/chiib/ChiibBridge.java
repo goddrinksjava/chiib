@@ -29,7 +29,7 @@ import javax.crypto.KeyGenerator;
 import javax.crypto.SecretKey;
 import javax.crypto.spec.GCMParameterSpec;
 
-// Zero-AndroidX Android bridge for `chiib:plugins`. Called via JNI from native
+// Zero-AndroidX Android bridge for `chiib:capabilities`. Called via JNI from native
 // Odin hosts to implement intents, share, haptics, runtime permissions,
 // notifications, device/connectivity queries, and Android KeyStore-backed
 // secure storage (API 34+).

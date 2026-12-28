@@ -1,11 +1,11 @@
 package software
 
-// CPU rasterizer over render.Cmd (plan §8, slice 3b seam probe).
+// CPU rasterizer over render.Cmd.
 //
 // The pixmap stores PREMULTIPLIED scene-linear f32 RGBA — the same
 // values the GPU scene target holds (minus half quantization, which
 // is a backend-internal precision choice, never a wire difference).
-// Blends operate in premultiplied linear per §5/§8:
+// Blends operate in premultiplied linear:
 //
 //	Over:         src is straight alpha; effective premult = C.rgb*C.a*k
 //	Premult_Over: src rgb is already premultiplied; coverage k only
@@ -21,8 +21,8 @@ package software
 //
 // Failure policy: malformed records (payload/clip/tex indices out of
 // range, unknown tags) are skipped and counted in Backend.errors —
-// the backend never crashes the host on wire data (resource/bug
-// containment, §8 slot contract: rasterization is synchronous).
+// the backend never crashes the host on wire data (containment: a
+// render call is synchronous and fully contained).
 
 import "base:intrinsics"
 import "core:mem"
@@ -45,7 +45,7 @@ store_f32x4 :: #force_inline proc(px: []f32, di: int, v: F32x4) {
 
 // Tex_Resolver resolves a wire texture handle to its converted mip
 // chain. Returns nil for stale/unknown handles (record then draws
-// nothing — §5 generation discipline). Host (shell) supplies it.
+// nothing — generation discipline). Host (shell) supplies it.
 Tex_Resolver :: proc(idx: u32, gen: u32, user: rawptr) -> ^img.Mip_Chain
 
 // Glyph_Atlas is the text cache's RAM planes (host passes pointers;
@@ -70,7 +70,7 @@ Backend :: struct {
 	clear_color:             r.Color,
 	scissor_active:          bool,
 	scissor:                 [4]i32, // [x0, y0, x1, y1]
-	errors:    u64, // malformed records skipped (counted, §8)
+	errors:    u64, // malformed records skipped (counted)
 	tex_miss:  u64, // records with unresolvable texture handles
 	clip_miss: u64, // records with out-of-range clip indices
 	custom_skipped: u64, // GPU-only custom shader records skipped (capability gate)
@@ -173,7 +173,7 @@ level0_chain :: proc(rgba16f: []byte, w, h: i32) -> img.Mip_Chain {
 // Render paints `cl` into `target` (premultiplied linear). Textures
 // resolve through `resolve` (user passed through); glyph planes come
 // from `atlas` (may be nil iff no text records exist). Synchronous:
-// completes before return (§8 CPU slot contract).
+// completes before return (synchronous CPU slot contract).
 render :: proc(b: ^Backend, target: ^Pixmap, cl: ^r.CmdList, atlas: Glyph_Atlas, resolve: Tex_Resolver, resolve_user: rawptr) {
 	// per-render clip cache flush (clip generations reset per frame)
 	clip_cache_flush(b)
@@ -392,7 +392,7 @@ paint_straight :: proc(dst: []f32, di: int, c: r.Color, blend: r.Blend_Mode, k: 
 	paint_span(dst, di, c.r * c.a, c.g * c.a, c.b * c.a, c.a, blend, k)
 }
 
-// composite_to_srgb8 performs the single display transfer (§5):
+// composite_to_srgb8 performs the single display transfer:
 // un-premultiply, linear->sRGB encode, quantize. Output is straight
 // RGBA8 rows (w*4 bytes per row, no padding).
 composite_to_srgb8 :: proc(p: ^Pixmap, allocator: mem.Allocator) -> []u8 {

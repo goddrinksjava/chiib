@@ -2,7 +2,7 @@ package ui
 
 import "core:math"
 
-// Scroll panels (plan §2.8): scroll_begin/end with wheel claim at
+// Scroll panels: scroll_begin/end with wheel claim at
 // scroll_end (inner pops first), limit-decline chaining, per-axis
 // containment, and same-frame-exact interactive thumbs declared as
 // siblings of the shifted content wrapper inside the panel. Extents:

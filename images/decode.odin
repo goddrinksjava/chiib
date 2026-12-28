@@ -1,6 +1,6 @@
 package images
 
-// Synchronous decode (plan §5): our code, caller's allocator, caller's
+// Synchronous decode: our code, caller's allocator, caller's
 // thread budget. Pure-Odin decoders from core:image (PNG, JPEG, BMP,
 // QOI, TGA); 8-bit 1..4-channel images expand to Rgba8_Srgb straight,
 // 16-bit to Rgba16_Float. Unsupported formats or malformed inputs

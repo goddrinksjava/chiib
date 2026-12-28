@@ -1,7 +1,7 @@
 package widgets
 
-// The modal: a scrim + dialog card over the whole window (bench
-// quit_dialog shape, slice 6 wave 1). Both are anchored floats on
+// The modal: a scrim + dialog card over the whole window. Both are
+// anchored floats on
 // the host container: the scrim is window-sized and takes presses
 // (nothing beneath is reached — central claimant resolution makes
 // it win), the card floats centered-ish above it. Apps wrap

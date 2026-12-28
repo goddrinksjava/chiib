@@ -1,7 +1,7 @@
 package wayland
 
 // System tray via org.kde.StatusNotifierItem + com.canonical.dbusmenu on the
-// shared session bus (slice 9 wave 2). Whole-list declarative tray_set: a
+// shared session bus. Whole-list declarative tray_set: a
 // wish is remembered while the StatusNotifierWatcher is absent (Pending) and
 // registered when the watcher owns its name. Events are queued on the
 // Display and wake the shell pump.

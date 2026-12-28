@@ -69,8 +69,8 @@ build :: proc(ctx: ^ui.Context, state_raw: rawptr) {
 		}
 
 		// keyboard navigation: framework arrow nav moves FOCUS row-to-row
-		// (§2.6 step 3 — arrows are framework-consumed when focus isn't
-		// text); selection follows focus, reveal keeps it visible.
+		// (framework-consumed when focus isn't text); selection follows
+		// focus, reveal keeps it visible.
 		if fk := ctx.focus_id; fk != 0 {
 			for i in st.vl.first..<st.vl.last {
 				if id_of(i, nil) == fk { st.selected = i; break }

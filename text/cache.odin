@@ -148,7 +148,7 @@ init :: proc(cache: ^Cache, allocator: mem.Allocator, backend := Backend_Kind.Ha
 	cache.approx_tables.allocator = allocator
 	switch backend {
 	case .Harfbuzz: cache.impl = harfbuzz_backend()
-	case .DirectWrite: return .Bad_Font_Data // slice 10
+	case .DirectWrite: return .Bad_Font_Data // Windows backend not implemented
 	}
 	return cache.impl.init(cache)
 }

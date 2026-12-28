@@ -1,6 +1,6 @@
 package ui
 
-// Effect, gradient and custom-shader declarations (slice 8b; plan §6/§13).
+// Effect, gradient and custom-shader declarations.
 // Effects are leaves painted in place of a fill: gradients are evaluated
 // from validated stop/corner data, backdrop blurs copy and blur the
 // already-painted target beneath the leaf, and custom shaders hand a

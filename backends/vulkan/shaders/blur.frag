@@ -1,5 +1,5 @@
 #version 450
-// Slice 8b separable Gaussian blur. PASS 0 (horizontal) renders into
+// Separable Gaussian blur. PASS 0 (horizontal) renders into
 // blur_tmp without clip/SDF/tint; PASS 1 (vertical) samples blur_tmp and
 // composites the tinted result into the active target with rounded-rect
 // SDF, clip, and MODE/ALIASED. Backdrop and source layouts are

@@ -1,6 +1,8 @@
-package plugins
+package capabilities
 
+import "core:mem"
 import "core:strings"
+import plug "chiib:plugin"
 
 // Permission enumerates standard runtime permissions across Android and desktop.
 Permission :: enum u8 {
@@ -80,114 +82,55 @@ permission_status_name :: proc(s: Permission_Status) -> string {
 	return "denied"
 }
 
-// Haptic_Kind selects a tactile feedback pattern.
-Haptic_Kind :: enum u8 {
-	Light,
-	Medium,
-	Heavy,
-	Selection,
-	Success,
-	Warning,
-	Error,
-}
-
-// parse_haptic_kind parses a lowercase haptic kind string.
-parse_haptic_kind :: proc(s: string) -> Haptic_Kind {
-	switch strings.to_lower(s, context.temp_allocator) {
-	case "medium":    return .Medium
-	case "heavy":     return .Heavy
-	case "selection": return .Selection
-	case "success":   return .Success
-	case "warning":   return .Warning
-	case "error":     return .Error
+// permission_check queries the OS grant status of `p`.
+permission_check :: proc(h: ^Host, p: Permission) -> Permission_Status {
+	if h != nil && h.hooks.permission_check != nil {
+		return h.hooks.permission_check(h.hooks.user, p)
 	}
-	return .Light
-}
-
-// Network_Type summarizes current device network connectivity.
-Network_Type :: enum u8 {
-	Unknown,
-	None,
-	Wifi,
-	Cellular,
-	Ethernet,
-}
-
-// network_type_name returns the canonical lowercase connectivity name.
-network_type_name :: proc(n: Network_Type) -> string {
-	switch n {
-	case .Unknown:  return "unknown"
-	case .None:     return "none"
-	case .Wifi:     return "wifi"
-	case .Cellular: return "cellular"
-	case .Ethernet: return "ethernet"
+	when ODIN_PLATFORM_SUBTARGET != .Android {
+		switch p {
+		case .Internet, .Notifications, .Read_Media_Images, .Read_Media_Video, .Read_Media_Audio:
+			return .Granted
+		case .Camera, .Microphone, .Location_Fine, .Location_Coarse,
+		     .Bluetooth_Connect, .Bluetooth_Scan, .Biometric:
+			return .Unsupported
+		}
 	}
-	return "unknown"
+	return .Denied
 }
 
-// Device_Info describes host OS, hardware, battery, and connectivity.
-Device_Info :: struct {
-	platform:    string,
-	os_version:  string,
-	model:       string,
-	app_version: string,
-	arch:        string,
-	network:     Network_Type,
-	battery_pct: i32, // -1 if unavailable
-	charging:    bool,
-	dark_mode:   bool,
+// permission_request prompts the user for runtime permission `p` on Android
+// (or returns the current desktop status).
+permission_request :: proc(h: ^Host, p: Permission) -> Permission_Status {
+	if h != nil && h.hooks.permission_request != nil {
+		return h.hooks.permission_request(h.hooks.user, p)
+	}
+	return permission_check(h, p)
 }
 
-// device_info_destroy frees heap strings owned by `d`.
-device_info_destroy :: proc(d: ^Device_Info, allocator := context.allocator) {
-	if d == nil { return }
-	delete(d.platform, allocator)
-	delete(d.os_version, allocator)
-	delete(d.model, allocator)
-	delete(d.app_version, allocator)
-	delete(d.arch, allocator)
-	d^ = {}
+@(private)
+register_permissions :: proc(reg: ^plug.Registry, h: ^Host) {
+	plug.register_method(reg, "permissions", "check", proc(args: plug.Value, user: rawptr, al: mem.Allocator) -> (plug.Value, plug.Error) {
+		name, ok := plug.value_as_string(args)
+		if !ok { name, ok = arg_str(args, "permission") }
+		p, pok := parse_permission(name)
+		if !ok || !pok { return nil, plug.Error{kind = .Invalid_Args, message = "unknown permission"} }
+		st := permission_check(cast(^Host)user, p)
+		return strings.clone(permission_status_name(st), al), {}
+	}, h)
+	plug.register_method(reg, "permissions", "request", proc(args: plug.Value, user: rawptr, al: mem.Allocator) -> (plug.Value, plug.Error) {
+		name, ok := plug.value_as_string(args)
+		if !ok { name, ok = arg_str(args, "permission") }
+		p, pok := parse_permission(name)
+		if !ok || !pok { return nil, plug.Error{kind = .Invalid_Args, message = "unknown permission"} }
+		st := permission_request(cast(^Host)user, p)
+		return strings.clone(permission_status_name(st), al), {}
+	}, h)
+	plug.register_method(reg, "permissions", "android_name", proc(args: plug.Value, user: rawptr, al: mem.Allocator) -> (plug.Value, plug.Error) {
+		name, ok := plug.value_as_string(args)
+		if !ok { name, ok = arg_str(args, "permission") }
+		p, pok := parse_permission(name)
+		if !ok || !pok { return nil, plug.Error{kind = .Invalid_Args, message = "unknown permission"} }
+		return strings.clone(android_permission_string(p), al), {}
+	}, h)
 }
-
-// Intent_Spec describes an Android Activity intent (`ACTION_VIEW`, etc.).
-Intent_Spec :: struct {
-	action:    string,
-	uri:       string,
-	pkg:       string,
-	component: string,
-	mime_type: string,
-}
-
-// Notification_Spec describes a local system notification.
-Notification_Spec :: struct {
-	id:         string,
-	title:      string,
-	body:       string,
-	channel_id: string,
-	delay_ms:   i64,
-}
-
-// File_Pick_Result holds paths returned by `pick_files`.
-File_Pick_Result :: struct {
-	cancelled: bool,
-	paths:     []string,
-}
-
-// file_pick_result_destroy frees owned path strings and slice.
-file_pick_result_destroy :: proc(r: ^File_Pick_Result, allocator := context.allocator) {
-	if r == nil { return }
-	for p in r.paths { delete(p, allocator) }
-	delete(r.paths, allocator)
-	r^ = {}
-}
-
-// Location_Fix holds a single geographic coordinate reading.
-Location_Fix :: struct {
-	latitude:   f64,
-	longitude:  f64,
-	accuracy_m: f32,
-	altitude_m: f64,
-}
-
-// Ws_Handle identifies an active WebSocket managed by `Host`.
-Ws_Handle :: distinct u64

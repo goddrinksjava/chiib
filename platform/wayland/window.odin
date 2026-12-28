@@ -1,24 +1,24 @@
 package wayland
 
-// Window + event pump over the vendored bindings (plan §7).
+// Window + event pump over the vendored bindings.
 //
 // Commit discipline (load-bearing): the viewport is bound
 // unconditionally at creation; destination geometry is marshaled
 // ONLY by the committing side immediately before the present that
-// commits the buffer, and only on change (§7). With Vulkan WSI the
+// commits the buffer, and only on change. With Vulkan WSI the
 // present itself attaches+commits the buffer (Mesa wsi), so geometry
 // marshaling happens right before vkQueuePresentKHR via
 // marshal_pending_geometry().
 //
-// Event pump: prepare_read/poll/read_events discipline (the slice-0
-// spike proved bare dispatch_timeout segfaults; roundtrip converges
-// too slowly for interactive input). poll(2) is bound directly —
+// Event pump: prepare_read/poll/read_events discipline (a bare
+// dispatch_timeout segfaults, and a roundtrip converges too slowly for
+// interactive input). poll(2) is bound directly —
 // this platform module owns its foreign blocks (AGENTS.md).
 //
 // Input subset (v1): pointer motion/button/axis, keyboard named keys
 // + letters via a small evdev table (shift from wl_keyboard
-// modifiers). Full xkbcommon text/IME arrives with the IME work
-// (slice 9); fractional scale likewise (integer output scale here).
+// modifiers). Text/IME input is handled by ime.odin; output scale is
+// integer-only here.
 
 import "core:c"
 import "core:mem"
@@ -776,7 +776,7 @@ window_create :: proc(disp: ^Display, title: cstring, app_id: cstring, w, h: i32
 		}
 	}
 
-	// viewport bound unconditionally (§7); destination marshaled later
+	// viewport bound unconditionally; destination marshaled later
 	if disp.viewporter != nil {
 		win.viewport = wp_viewporter_get_viewport(disp.viewporter, win.surface)
 	}
@@ -928,7 +928,7 @@ activation_disconnect :: proc(disp: ^Display) {
 }
 
 // marshal_pending_geometry is called by the committing side
-// immediately before present (§7): xdg_surface window geometry on
+// immediately before present: xdg_surface window geometry on
 // configure/scale changes, viewport destination when a viewport is bound,
 // or integer buffer scale when it is not; each marshaled only on change.
 @(private = "file")
@@ -986,7 +986,7 @@ marshal_pending_geometry :: proc(win: ^Window) {
 	if win.viewport != nil {
 		// destination is in surface-local (logical) units; source crop is
 		// unset (= full buffer) — the compositor scales buffer->dest.
-		// Marshal only on change, immediately before present (§7).
+		// Marshal only on change, immediately before present.
 		if win.w != win.last_dest_w || win.h != win.last_dest_h {
 			wp_viewport_set_destination(win.viewport, win.w, win.h)
 			win.last_dest_w = win.w
@@ -1823,7 +1823,7 @@ display_poll_events :: proc(want_out: bool) -> posix.Poll_Event {
 
 // pump waits up to timeout_ms for events, dispatching everything
 // available into window queues. Returns number dispatched (or -1 on
-// display error). prepare_read discipline (spike-proven; never bare
+// display error). prepare_read discipline (never bare
 // dispatch_timeout). The display fd is polled alongside the wake eventfd,
 // the key-repeat timerfd, and libdecor's fd when active; an idle loop
 // blocks with no timeout and zero wakeups until real input arrives.

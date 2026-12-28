@@ -1,7 +1,6 @@
 package inspect
 
-// raddbg-inspired composable user state visualization
-// (docs/design/plan-diagnostics-inspector.md §4.5).
+// raddbg-inspired composable user state visualization.
 //
 // Three composable layers preserve default RTTI walking for untouched fields:
 //   1. Odin struct field tags (`inspect:"omit|hex|bin|color|table|inline|len|bytes|label:..."`)

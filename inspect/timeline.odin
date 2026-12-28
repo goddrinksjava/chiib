@@ -1,7 +1,7 @@
 package inspect
 
 // Interactive timeline scrubber & capture transport bar rendering directly from
-// uncompressed Capture_Slot_Meta (docs/design/plan-diagnostics-inspector.md §5.3).
+// uncompressed Capture_Slot_Meta.
 //
 // Design:
 // - Continuous f64 sample-space viewport [view_lo_f, view_hi_f] in [0..n] for

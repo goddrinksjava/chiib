@@ -1,5 +1,5 @@
 #version 450
-// Example Tier-3 custom shader (slice 8b): a small circular refraction
+// Example custom shader: a small circular refraction
 // lens over the backdrop snapshot. Reads set=0 binding1 (backdrop) and
 // binding3 user UBO {strength, phase, pad, pad}; follows the built-in
 // MODE/ALIASED specialization contract.

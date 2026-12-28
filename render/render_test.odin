@@ -10,7 +10,7 @@ approx :: proc(a, b, tol: f32) -> bool {
 
 @(test)
 test_wire_sizes :: proc(t: ^testing.T) {
-	// slice-1/3 freeze gate: the 32-byte record must never widen
+	// wire-size freeze gate: the 32-byte record must never widen
 	testing.expect(t, size_of(Cmd) == 32, "Cmd must be 32 bytes")
 	testing.expect(t, size_of(Color) == 16, "Color is [4]f32")
 	testing.expect(t, size_of(Glyph_Inst) == 44, "Glyph_Inst layout")

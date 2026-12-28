@@ -4,7 +4,7 @@ import "core:mem"
 import "core:time"
 import t "chiib:text"
 
-// Four-pass layout (plan §2.3): intrinsic widths (inside-out) -> final
+// Four-pass layout: intrinsic widths (inside-out) -> final
 // widths (outside-in) -> intrinsic heights at final widths -> final
 // heights (outside-in) -> positions. Measure is pure: no pass writes
 // another pass's outputs.
@@ -26,7 +26,7 @@ Layout_Ctx :: struct {
 }
 
 // Layout_Phase tracks the solver phase so custom-layout procs cannot
-// mutate Context state during measure/place passes (plan §2.4).
+// mutate Context state during measure/place passes.
 Layout_Phase :: enum u8 { Idle, Measure, Place }
 
 Layout_Memo :: struct {
@@ -284,7 +284,7 @@ layout_place_cb :: proc(ctx: ^Context, kid: i32, pos: Vec2) {
 layout_measure_subtree :: proc(ctx: ^Context, t: ^Frame_Tree, kid: i32, avail: Vec2) -> Vec2 {
 	// Advisory measurement: snapshot the subtree's solved sizes and
 	// restore them afterward, so measuring never writes a kid's final
-	// size directly (plan §2.4 sizing ownership).
+	// size directly (sizing ownership).
 	end := t.ends[kid]
 	if end < 0 { end = kid + 1 }
 	if end > i32(len(t.nodes)) { end = i32(len(t.nodes)) }
@@ -333,8 +333,8 @@ layout_resolve_axis :: proc(t: ^Frame_Tree, kid: i32, horizontal: bool, avail: P
 }
 
 find_root :: proc(t: ^Frame_Tree) -> i32 {
-	// last parentless box declared wins (same rule as Rust); slice 1 keeps
-	// it, documented there as surprising-but-rare (two roots = orphan).
+	// last parentless box declared wins (two roots = orphan, a
+	// surprising-but-rare case handled deterministically).
 	root: i32 = -1
 	for i in 0..<len(t.nodes) {
 		if t.nodes[i].parent == -1 { root = i32(i) }
@@ -1347,7 +1347,7 @@ float_place_child :: proc(s: ^Layout_Ctx, k: i32, parent: i32) -> Vec2 {
 // float_place: corner forms are inward-positive from that corner of
 // the anchor; Above/Below place outside on that side (End twins
 // align the right edges). dx/dy are inward offsets from the named
-// corner's edges (Rust AnchorSpec semantics).
+// corner's edges.
 float_place :: proc(at: Anchor_At, dx, dy: Px, size: Vec2, a: Rect) -> (Px, Px) {
 	switch at {
 	case .TopLeft: return a.x + dx, a.y + dy
@@ -1362,7 +1362,7 @@ float_place :: proc(at: Anchor_At, dx, dy: Px, size: Vec2, a: Rect) -> (Px, Px) 
 	return a.x, a.y
 }
 
-// keep_inside_rect (Rust keep_inside): flip across the anchor's
+// keep_inside_rect: flip across the anchor's
 // vertical center when the mirror overflows less, then shift the
 // least that fits inside `win` on both axes.
 keep_inside_rect :: proc(x_in, y_in: Px, size: Vec2, anchor, win: Rect) -> (Px, Px) {
@@ -1455,7 +1455,7 @@ text_effective_line_h :: proc(mets: t.Face_Metrics, style: Text_Style) -> f32 {
 
 // ensure_text_shaped resolves a text extra's shaped run (box style plus
 // any geometry-overriding spans). Color-only spans leave the box's
-// single run and its shaping-cache entry untouched (§4/#15).
+// single run and its shaping-cache entry untouched.
 ensure_text_shaped :: proc(ctx: ^Context, tt: ^Frame_Tree, te: ^Text_Extra) -> (t.Shaped_Run, bool) {
 	cache := ctx.text_cache
 	if cache == nil { return {}, false }

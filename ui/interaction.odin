@@ -3,7 +3,7 @@ package ui
 import "core:math"
 import rr "chiib:render"
 
-// Input arbitration (plan §2.6, normative). Discrete events are queued
+// Input arbitration. Discrete events are queued
 // by the shell and preserved until consumed — a stalled render never
 // drops a press/release/key/text (correctness invariant). Pointer
 // movement is the one coalescible kind: latest position per pointer
@@ -1156,7 +1156,7 @@ claim :: proc(ctx: ^Context, k: u64) -> bool {
 
 // drag_consume asserts claimant ownership each dragging frame and
 // records the consumer for this frame: a selection area will not take
-// a drag the claimant consumed (plan §2.6/areas). Widgets that move
+// a drag the claimant consumed. Widgets that move
 // something under the pointer call it every dragging frame.
 drag_consume :: proc(ctx: ^Context, k: u64) -> bool {
 	ok := ctx.claimant_key == k && k != 0 && (ctx.grab_active || ctx.released_this_frame)
@@ -1421,7 +1421,7 @@ tab_target :: proc(ctx: ^Context, delta: i32) -> u64 {
 	return keys[nxt]
 }
 
-// focus_is_text: typing predicate for document-tier chord handlers.
+// focus_is_text: typing predicate for document-level chord handlers.
 // True when the arbitrated focus node carries the Text_Holder flag and
 // is not keyboard-inert.
 focus_is_text :: proc(ctx: ^Context, k: u64) -> bool {
@@ -1603,7 +1603,7 @@ key_press_exact :: proc(ctx: ^Context, k: u64, code: Key_Code, base: rune = 0, m
 }
 
 // key_take: ungated, taken-skipping (first caller wins, by design for
-// the documented tier order: popup Escape before document consumers).
+// the documented key priority order: popup Escape before document consumers).
 // Schedules wake_next_frame when consuming an event.
 key_take :: proc(ctx: ^Context, code: Key_Code, base: rune, mods: u32) -> bool {
 	if inert_has(ctx, .Keyboard) { return false }
@@ -1630,7 +1630,7 @@ key_peek :: proc(ctx: ^Context, code: Key_Code, base: rune, mods: u32) -> bool {
 	return find_key_event(ctx, code, base, mods, false, false) >= 0
 }
 
-// chord: document tier. Excludes repeats; exact-mod match when spec
+// chord: document-level key handler. Excludes repeats; exact-mod match when spec
 // asks; plain keys (no Ctrl/Alt/Super) are leftover-only (fire only
 // when nothing held focus last frame). Schedules wake_next_frame when
 // consuming an event.
@@ -1675,7 +1675,7 @@ Wheel_Scan :: struct {
 // checked by the caller against the RECEIVER's declaration — claim
 // resolution is build-time (scroll_end order), geometry pre-filtered
 // by hovered(key) at the call site. Ctrl-wheel zoom exclusion is the
-// scroll widget's mods policy (§2.8), not core's.
+// scroll widget's mods policy, not core's.
 wheel_find :: proc(ctx: ^Context, mods_set, mods_mask: u32) -> int {
 	for i in 0..<len(ctx.events) {
 		ev := &ctx.events[i]
@@ -1785,7 +1785,7 @@ consume_tab_navigation :: proc(ctx: ^Context) {
 			// Tab belongs to the text holder (editor Insert mode inserts
 			// it; Navigate mode calls focus_next itself). Backtab always
 			// navigates out — Shift+Tab escaping an insert-mode editor
-			// is the behavior plan §9 fixes.
+			// is the intended editor behavior.
 			continue
 		}
 		ev.consumed = true
@@ -2114,7 +2114,7 @@ resolve_ime :: proc(ctx: ^Context) {
 	ctx.ime_key = new_key
 }
 
-// --- caret blink + primary selection (slice 5) ---
+// --- caret blink + primary selection ---
 
 // caret_blink_restart restarts the caret blink phase at the frame's
 // now_ms. Text widgets call it after any caret move or edit.
@@ -2134,9 +2134,9 @@ caret_blink_on :: proc(ctx: ^Context) -> bool {
 	return cell % 2 == 0
 }
 
-// primary_set/get: process-local primary selection (slice 9 backs it
-// with data-device primary). A finished area drag publishes here;
-// middle-press in the editor requests a paste (primary_paste_req).
+// primary_set/get: process-local primary selection. A finished area drag
+// publishes here; middle-press in the editor requests a paste
+// (primary_paste_req).
 primary_set :: proc(ctx: ^Context, text: string) {
 	clear(&ctx.primary)
 	for i in 0..<len(text) { append(&ctx.primary, text[i]) }

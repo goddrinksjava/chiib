@@ -1,6 +1,6 @@
 package text
 
-// Platform-neutral text contract (plan §4). No foreign calls, no OS types
+// Platform-neutral text contract. No foreign calls, no OS types
 // in this file. Glyph indices are face-relative and session-scoped: valid
 // only paired with their Font_Id, never compared across backends, never
 // persisted. Font_Id indexes a per-backend face table; re-resolution after
@@ -107,7 +107,7 @@ Measure_Result :: struct {
 }
 
 // Span breaks shaping ONLY (geometry-affecting fields). Color is
-// deliberately absent: recoloring must never invalidate shaping (§4/§15 #15).
+// deliberately absent: recoloring must never invalidate shaping.
 Span :: struct {
 	start: u32, // byte range in source
 	end:   u32,
@@ -127,8 +127,8 @@ Error :: enum {
 	Atlas_Full,
 }
 
-// Backend proc set implemented per-OS (Linux: backend_harfbuzz.odin;
-// Windows slice 10: backend_directwrite.odin).
+// Backend proc set implemented per OS (Linux/Android: backend_harfbuzz.odin;
+// planned Windows backend: DirectWrite).
 Backend :: struct {
 	init:               proc(cache: ^Cache) -> Error,
 	deinit:             proc(cache: ^Cache),

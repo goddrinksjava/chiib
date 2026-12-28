@@ -1,14 +1,14 @@
 package ui
 
-// Texture declaration (plan §2.5/§5): textures are a primitive, drawn
+// Texture declaration: textures are a primitive, drawn
 // exactly like any other record — uploaded raster, SVG raster, canvas
 // target, or video frame behind one handle. Fit is resolved CPU-side
 // in the walk into the payload's src rect; backends never re-fit.
 //
-// The {idx, gen} handle resolves in the shell's texture registry
-// (slice 4); until then the app passes the natural size explicitly
-// (stored in the extra) so fit math is exercised identically. A stale
-// generation draws nothing and asserts in dev (§5).
+// The {idx, gen} handle resolves in the shell's texture registry. The app
+// passes the natural size explicitly (stored in the extra) so fit math is
+// exercised identically. A stale generation draws nothing and asserts in
+// dev.
 
 import r "chiib:render"
 
@@ -36,7 +36,7 @@ texture_params_default :: proc() -> Texture_Params {
 }
 
 // texture declares a textured leaf. nat_w/nat_h are the texture's
-// natural pixel size (registry resolution replaces this at slice 4).
+// natural pixel size.
 // gen must match the registry generation for idx; mismatch at walk
 // draws nothing (counted via backend tex_miss).
 texture :: proc(ctx: ^Context, o: Options, idx: u32, gen: u32, nat_w, nat_h: Px, p: Texture_Params = {tint = {1, 1, 1, 1}}, loc := #caller_location) -> i32 {

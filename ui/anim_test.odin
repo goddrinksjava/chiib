@@ -85,3 +85,30 @@ test_motion_scale_zero_zeroes_scroll_motion_without_wake :: proc(t: ^testing.T) 
 	scroll_end(&ctx, opts, &st, p)
 	_ = end_frame(&ctx)
 }
+
+@(test)
+test_anim_fixes_and_dt_cap :: proc(tst: ^testing.T) {
+	// half_life_ms <= 0 snaps to target
+	testing.expectf(tst, anim_step(0, 1, 0, 0.01, 16) == 1, "half_life<=0 snaps to target")
+	// post-step epsilon snap
+	testing.expectf(tst, anim_step(0.985, 1, 16, 0.01, 16) == 1, "post-step epsilon snaps to target")
+
+	ctx := new_test_context()
+	defer destroy_context(&ctx)
+	AK :: u64(0x5A6001)
+
+	begin_frame(&ctx, {100, 100}, 1, 0)
+	v0 := anim_from(&ctx, AK, 0, 1, 100, 0.001)
+	testing.expect(tst, v0 == 0, "born at from on frame 0")
+	testing.expect(tst, ctx.wake_at_ms >= 0, "anim_from wakes next frame when current != target")
+	_ = end_frame(&ctx)
+
+	// active frame gap 120ms must clamp dt_ms to 50ms
+	begin_frame(&ctx, {100, 100}, 1, 120)
+	testing.expectf(tst, ctx.dt_ms == 50, "expected dt_ms capped at 50, got %d", ctx.dt_ms)
+	v1 := anim(&ctx, AK, 1, 100, 0.001)
+	v2 := anim(&ctx, AK, 1, 100, 0.001)
+	testing.expectf(tst, v1 == v2, "calling anim twice in same frame must not double-step (%v vs %v)", v1, v2)
+	testing.expect(tst, ctx.wake_at_ms >= 0, "anim wakes next frame while moving")
+	_ = end_frame(&ctx)
+}

@@ -1,11 +1,11 @@
 package images
 
-// Image pipeline pure math (plan §5). Synchronous, allocator-explicit,
+// Image pipeline pure math. Synchronous, allocator-explicit,
 // no GPU types. The one conversion point lives here: decode ->
 // un-premultiply -> TRC-decode to linear -> primaries matrix to
 // Rec.709-linear -> premultiply -> mip chain. Backends consume the
 // converted scratch identically, so CPU and GPU color math cannot
-// diverge (§8). Glyph/mask atlases are exempt (coverage, not color).
+// diverge. Glyph/mask atlases are exempt (coverage, not color).
 
 import "core:mem"
 import r "chiib:render"
@@ -29,7 +29,7 @@ Tex_Desc :: struct {
 	pixels:        []byte, // borrowed by validate; convert copies
 }
 
-// Tex_Error is the typed registration failure set (§5 limits policy).
+// Tex_Error is the typed registration failure set (limits policy).
 // Oversize/alloc failures reject at registration — never a silent
 // downscale (downscaling is the caller's explicit resize_for_upload).
 Tex_Error :: enum {
@@ -41,7 +41,7 @@ Tex_Error :: enum {
 	Unsupported,
 }
 
-// Limits mirrors ShellConfig surface (§5): queried at registration.
+// Limits mirrors ShellConfig surface: queried at registration.
 Limits :: struct {
 	max_dim:         i32, // backend capability clamped by app config (default 8192)
 	max_total_bytes: int, // 0 = unbounded-but-reported
@@ -402,7 +402,7 @@ ilog2 :: proc(v: i32) -> i32 {
 	return n
 }
 
-// resize_for_upload is the caller's explicit downscale (§5 policy):
+// resize_for_upload is the caller's explicit downscale policy:
 // converts then box-downsamples to fit max_dim by repeated halving in
 // linear space, returning fresh converted RGBA16F level-0 data. Never
 // called implicitly by registration.

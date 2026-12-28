@@ -1,5 +1,5 @@
 #version 450
-// Slice 8b effect quad vertex shader. Reads Effect_Head_UBO (no vertex
+// Effect quad vertex shader. Reads Effect_Head_UBO (no vertex
 // attributes); expands the rect by 2 px so analytic SDF fringes land
 // inside the quad. fuv01 is the rect-local coordinate (can fall outside
 // [0, 1] on the fringe).

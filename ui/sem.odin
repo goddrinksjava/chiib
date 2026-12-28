@@ -1,6 +1,6 @@
 package ui
 
-// Semantic stream (plan §15 risk #20): a flat, preorder snapshot of the
+// Semantic stream: a flat, preorder snapshot of the
 // boxes an app marks with Options.sem, emitted at ui.walk after layout.
 // Anonymous semantic boxes are ignored and counted; strings live in a
 // capacity-reused byte stream so steady state stays allocation-free.

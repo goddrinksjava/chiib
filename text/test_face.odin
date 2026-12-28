@@ -3,7 +3,7 @@ package text
 // Compiled-in Liberation Sans face (OFL) for headless tests — never a
 // system font.
 
-test_face_bytes := #load("testdata_liberation_regular.ttf")
+test_face_bytes := #load("testdata/fonts/LiberationSans-Regular.ttf")
 
 // for_tests returns a Cache initialized with system fonts disabled and
 // the compiled-in test face declared as Font_Id(1). Caller calls

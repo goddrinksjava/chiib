@@ -1,5 +1,5 @@
 #version 450
-// Slice 8b gradient fragment shader: multi-stop linear/radial gradients
+// Gradient fragment shader: multi-stop linear/radial gradients
 // and 4-corner bilinear gradients over a rounded-rect SDF with clip.
 // Data arrives in Effect_Head_UBO (binding 2) and Grad_UBO (binding 3),
 // both UNIFORM_BUFFER_DYNAMIC (no SSBOs).

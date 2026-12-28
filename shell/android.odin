@@ -1,7 +1,7 @@
 #+build linux:android
 package shell
 
-// Android shell host (Slice A2). Owns a single primary Window_Entry driven
+// Android shell host. Owns a single primary Window_Entry driven
 // by the Java UI thread (Choreographer via platform/android JNI) while the
 // VkDevice, text cache, and ui.Context survive surface detach/reattach.
 // The @(init) hook below registers callbacks with the platform/android JNI

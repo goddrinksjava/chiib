@@ -251,3 +251,40 @@ test_number_input_custom_style_with_zero_height_preserved :: proc(t: ^testing.T)
 		testing.expect(t, tt.bgs[idx] == custom_bg, "custom style preserved even when height == 0")
 	}
 }
+
+@(test)
+test_number_input_step_and_clamp :: proc(t: ^testing.T) {
+	ctx := wctx()
+	defer ui.destroy_context(&ctx)
+	NI :: u64(0x110B01)
+	val: f64 = 9.0
+	st: Number_Input_State
+	defer number_input_state_destroy(&st)
+	opts := Number_Input_Opts{
+		has_min  = true,
+		min_val  = 0,
+		has_max  = true,
+		max_val  = 100, // 10.0
+		step     = 20,  // 2.0
+		decimals = 1,
+	}
+
+	frame :: proc(ctx: ^ui.Context, val: ^f64, st: ^Number_Input_State, opts: Number_Input_Opts, now: i64) -> bool {
+		ui.begin_frame(ctx, {240, 80}, 1, now)
+		ui.row(ctx, ui.Options{width = ui.sizing_fixed(240), height = ui.sizing_fixed(80)})
+		ch := number_input(ctx, NI, val, st, opts)
+		ui.end(ctx)
+		_ = ui.end_frame(ctx)
+		return ch
+	}
+
+	_ = frame(&ctx, &val, &st, opts, 0)
+	ctx.focus_id_prev = NI
+	ui.push_event(&ctx, ui.Event{kind = .Key, code = .Up})
+	testing.expect(t, frame(&ctx, &val, &st, opts, 16), "Up arrow changed value")
+	testing.expect_value(t, val, f64(10.0))
+
+	ui.push_event(&ctx, ui.Event{kind = .Key, code = .Down})
+	testing.expect(t, frame(&ctx, &val, &st, opts, 32), "Down arrow changed value")
+	testing.expect_value(t, val, f64(8.0))
+}

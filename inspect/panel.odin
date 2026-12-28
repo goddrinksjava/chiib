@@ -3,7 +3,7 @@ package inspect
 // Inspector overlay UI: single-row chrome, dedicated settings panel,
 // strictly-interior mouse resize handle, box-model highlight painter,
 // recorded-input overlay, dedicated live vector thumbnail preview, and
-// composable tab panels (docs/design/plan-diagnostics-inspector.md §§3.3, 3.4, 4.2, 4.5, 5.3).
+// composable tab panels.
 
 import "core:fmt"
 import "core:mem"

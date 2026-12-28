@@ -1,7 +1,7 @@
 package shell
 
 // Shared, platform-neutral shell state and helpers. OS hosts (Wayland for
-// desktop; Android in Slice A2) own event pumps and surface lifetime, while
+// desktop; Android in android.odin) own event pumps and surface lifetime, while
 // this file and step.odin stay free of OS imports.
 
 import "core:fmt"
@@ -216,7 +216,7 @@ Shell :: struct {
 	diag_in_streak:  bool,
 	diag_streak:     u32,
 	ime_preedit_shown: bool, // single-window empty-preedit suppression
-	// multi-window (slice 9)
+	// multi-window
 	windows:                    [dynamic]^Window_Entry,
 	next_window_key:            u64,
 	next_subsurface_id:         u32,
@@ -264,7 +264,7 @@ Shell :: struct {
 // Embedded fallback face (Liberation Sans, OFL — the same bytes the
 // text tests compile in). Used only when no system font resolves, so
 // examples run on a bare host without a distro-specific font path.
-embedded_font := #load("../text/testdata_liberation_regular.ttf", []u8)
+embedded_font := #load("../text/testdata/fonts/LiberationSans-Regular.ttf", []u8)
 
 // default_font_candidates are tried in order when `font_path` does not
 // read or parse (empty path tries only these). The embedded face is

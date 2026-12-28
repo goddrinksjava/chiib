@@ -412,3 +412,74 @@ test_scroll_offset_reclamps_to_solved_viewport_same_frame :: proc(t: ^testing.T)
 		}
 	}
 }
+
+@(test)
+test_scroll_y_gutter0_fill_child_not_collapsed :: proc(tst: ^testing.T) {
+	ctx := new_test_context()
+	defer destroy_context(&ctx)
+	st: Scroll_State
+	opts := Scroll_Opts{key = 0x5A3001, width = sizing_fixed(300), height = sizing_fixed(200), axes = {.Y}, gutter = 0}
+	CHILD :: u64(0x5A3002)
+
+	begin_frame(&ctx, {400, 300}, 1, 0)
+	p := scroll_begin(&ctx, opts, &st)
+	box(&ctx, {key = CHILD, width = sizing_fill(1), height = sizing_fixed(40)})
+	scroll_end(&ctx, opts, &st, p)
+	_ = end_frame(&ctx)
+
+	ci := find_node_index(&ctx, CHILD)
+	testing.expectf(tst, cur_tree(&ctx).sizes[ci].x == 300, "expected fill child width 300, got %v", cur_tree(&ctx).sizes[ci].x)
+}
+
+@(test)
+test_scroll_y_gutter_frame1_inner_width :: proc(tst: ^testing.T) {
+	ctx := new_test_context()
+	defer destroy_context(&ctx)
+	st: Scroll_State
+	opts := Scroll_Opts{key = 0x5A3011, width = sizing_fill(1), height = sizing_fixed(200), axes = {.Y}, gutter = 12}
+	CHILD :: u64(0x5A3012)
+
+	begin_frame(&ctx, {300, 200}, 1, 0)
+	row(&ctx, {width = sizing_fixed(300), height = sizing_fixed(200)})
+	p := scroll_begin(&ctx, opts, &st)
+	box(&ctx, {key = CHILD, width = sizing_fill(1), height = sizing_fixed(40)})
+	scroll_end(&ctx, opts, &st, p)
+	end(&ctx)
+	_ = end_frame(&ctx)
+
+	ci := find_node_index(&ctx, CHILD)
+	testing.expectf(tst, cur_tree(&ctx).sizes[ci].x == 288, "expected guttered fill child width 288 on frame 1, got %v", cur_tree(&ctx).sizes[ci].x)
+}
+
+@(test)
+test_scroll_shift_wheel_preserves_ev_delta_on_decline :: proc(tst: ^testing.T) {
+	ctx := new_test_context()
+	defer destroy_context(&ctx)
+	st: Scroll_State
+	st.content_w = 500
+	st.scroll_x = 300 // at max (500 - 200)
+	st.want_x = 300
+	st.held_x = 300
+	opts := Scroll_Opts{key = 0x5A3021, width = sizing_fixed(200), height = sizing_fixed(200), axes = {.X, .Y}}
+
+	frame :: proc(ctx: ^Context, st: ^Scroll_State, opts: Scroll_Opts) {
+		begin_frame(ctx, {300, 300}, 1, 0)
+		p := scroll_begin(ctx, opts, st)
+		box(ctx, {width = sizing_fixed(500), height = sizing_fixed(500)})
+		scroll_end(ctx, opts, st, p)
+		_ = end_frame(ctx)
+	}
+	frame(&ctx, &st, opts)
+	// leave 100 px room to scroll X so it partially consumes (100/48 = 2.083 lines) out of 5 lines
+	st.scroll_x = 200
+	st.want_x = 200
+	st.held_x = 200
+	push_event(&ctx, Event{kind = .Wheel, pos = {50, 50}, delta = {0, 5}, mods = Mods_Shift})
+	frame(&ctx, &st, opts)
+	// Look at the event remaining delta: it must not have been overwritten with rotated dx!
+	testing.expect(tst, len(ctx.events) == 1)
+	if len(ctx.events) == 1 {
+		ev := ctx.events[0]
+		testing.expectf(tst, ev.delta.x == 0 && ev.delta.y > 0, "expected unrotated remainder in delta.y (dx=0, dy>0), got (%v, %v)", ev.delta.x, ev.delta.y)
+	}
+}

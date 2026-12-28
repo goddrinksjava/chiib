@@ -19,7 +19,7 @@ end_frame :: proc(ctx: ^Context) -> Error {
 	// scroll gesture never also starts a text selection or child click.
 	scroll_touch_arbitrate(ctx)
 	// areas resolve before focus arbitration: a stolen grab must not
-	// press-to-focus its claimant (slice 5)
+	// press-to-focus its claimant
 	areas_resolve(ctx)
 	area_frame_end(ctx)
 	arbitrate_focus(ctx)
@@ -36,7 +36,7 @@ end_frame :: proc(ctx: ^Context) -> Error {
 	scroll_update_thumbs(ctx)
 	subsurface_update_fit(ctx)
 	// finite-size tripwire: non-finite solved geometry is a layout error,
-	// paints nothing (matches Rust plan §2.3 contract).
+	// paints nothing.
 	t := cur_tree(ctx)
 	geom_ok := true
 	for i in 0..<len(t.nodes) {

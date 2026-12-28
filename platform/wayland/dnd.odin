@@ -1,6 +1,6 @@
 package wayland
 
-// Wayland drag-and-drop in/out (plan §7, slice 9 wave 2).
+// Wayland drag-and-drop in/out.
 //
 // Incoming: wl_data_device.enter/motion/leave/drop negotiate an offer
 // (text/uri-list or text/plain;charset=utf-8) and deliver surface-local

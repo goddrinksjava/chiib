@@ -2,7 +2,7 @@ package render
 
 import "core:math"
 
-// The frozen dual-backend wire (plan §8, slice 1/3 gate). Flat 32-byte
+// The frozen dual-backend wire. Flat 32-byte
 // tagged records + side tables; plain data only — no GPU handles, no
 // platform types, no pointers into per-frame arenas except side-table
 // ranges owned by the CmdList itself. Backends weld records into
@@ -10,7 +10,7 @@ import "core:math"
 // (semantic conformance is exact at this boundary).
 //
 // Lifetime: a CmdList is one frame slot's output. Records and side
-// tables are valid until the slot is reused (§3 ownership: backend
+// tables are valid until the slot is reused (ownership: backend
 // consumes synchronously or the shell holds the slot). Glyph runs
 // reference the text shaping cache (persistent, generation-checked by
 // the cache's LRU+grace discipline), never frame-arena memory.
@@ -23,8 +23,8 @@ Cmd_Tag :: enum u8 {
 	Text,
 	Image,
 	Path,
-	Effect, // slice 8b; reserved now so the tag space is stable
-	Custom, // slice 8b; reserved now
+	Effect, // reserved tag
+	Custom, // reserved tag
 }
 
 Blend_Mode :: enum u8 { Over, Premult_Over, Additive, Copy, Erase }
@@ -44,7 +44,7 @@ Coverage_Mode :: enum u8 { Analytic, Aliased }
 //
 // Shared: clip_idx (semantic ClipEntry, -1 = window), layer (paint
 // key sub-word; backend weld groups stably by (layer, tag-class)),
-// blend + coverage (tier-1 §6/§8). A nontrivial paint transform is
+// blend + coverage. A nontrivial paint transform is
 // indexed into CmdList.xforms via cmd_xform_idx(): FLAG_XFORM (flags
 // bit 0) gates presence; the index packs xform_lo (byte) + flags
 // bits 1..15 — 23 bits, effectively unbounded per frame. Identity
@@ -91,7 +91,7 @@ NO_PAYLOAD :: i32(-1)
 NO_CLIP :: i32(-1)
 
 // Rect_Payload carries fill + rounded-rect + border + shadow paint
-// params (walk decor, slice 6 fills border/shadow; 3a ships fill+radii).
+// params (walk decor fills border/shadow and radii).
 Rect_Payload :: struct {
 	fill:     Color,
 	radius_tl, radius_tr, radius_br, radius_bl: f32, // px, clamped by walk
@@ -104,7 +104,7 @@ Rect_Payload :: struct {
 // Glyph_Inst is one placed glyph from a shaped run (backend weld
 // instances these; the run itself stays in the text cache).
 Glyph_Inst :: struct {
-	glyph_index: u32, // face-relative (§4: valid only with `face`)
+	glyph_index: u32, // face-relative (valid only with `face`)
 	face:        u32, // text.Font_Id reinterpreted (wire is font-agnostic)
 	atlas:       [4]i32, // x, y, w, h in the glyph atlas (0 = untextured)
 	advance:     f32, // px at emission size
@@ -127,7 +127,7 @@ Glyph_Run :: struct {
 
 // Image_Payload: texture handle {idx, gen} + sampling state. The
 // texture's declared colorimetry rides the registry entry the handle
-// resolves to (§5/§8); the wire never carries format data per record.
+// resolves to; the wire never carries format data per record.
 Image_Payload :: struct {
 	tex_idx: u32,
 	tex_gen: u32,
@@ -204,7 +204,7 @@ Custom_Payload :: struct {
 Cap_Style :: enum u8 { Butt, Round, Square }
 Join_Style :: enum u8 { Miter, Round, Bevel }
 
-// ClipEntry is a semantic clip description (§8) — never a GPU handle.
+// ClipEntry is a semantic clip description — never a GPU handle.
 // Generated (monotonic) so backends can cache compiled form by index.
 Clip_Kind :: enum u8 { Rect, RRect, Path }
 
@@ -241,7 +241,7 @@ Subsurface_Placement :: struct {
 
 // CmdList is one frame's wire output: records + side tables, owned by
 // the producing Context's frame slot. `begin` resets lengths (capacity
-// retained); backends consume synchronously before slot reuse (§3).
+// retained); backends consume synchronously before slot reuse.
 CmdList :: struct {
 	cmds:      [dynamic]Cmd,
 	clips:     [dynamic]ClipEntry,
@@ -261,8 +261,7 @@ CmdList :: struct {
 }
 
 // Xform is the composed 2x3 paint transform (walk stack top, baked
-// into aux at emission; 3a: identity/translation only — rotation and
-// squish are decor, slice 6).
+// into aux at emission; rotation and squish are paint decor).
 Xform :: struct { a, b, c, d, tx, ty: f32 }
 
 xform_identity :: proc() -> Xform { return {1, 0, 0, 1, 0, 0} }
@@ -295,7 +294,7 @@ xform_equal :: proc(a, b: Xform) -> bool {
 }
 
 // xform_rotate_about: rotation (radians, y-down screen space) about
-// a pivot point — the walk's per-node rotation (slice 6 decor).
+// a pivot point — the walk's per-node rotation decor.
 xform_rotate_about :: proc(px, py, rad: f32) -> Xform {
 	ci := cosf(rad)
 	si := sinf(rad)
@@ -307,7 +306,7 @@ xform_rotate_about :: proc(px, py, rad: f32) -> Xform {
 	}
 }
 
-// xform_scale_about: uniform scale about a pivot (squish, slice 6).
+// xform_scale_about: uniform scale about a pivot (squish).
 xform_scale_about :: proc(px, py, s: f32) -> Xform {
 	return {a = s, b = 0, c = 0, d = s, tx = px * (1 - s), ty = py * (1 - s)}
 }
@@ -366,7 +365,7 @@ cmdlist_push_custom_data :: proc(cl: ^CmdList, data: []u8) -> (off: i32, length:
 }
 
 // push_clip appends a semantic clip, returning its index. The walk
-// calls this only when the effective clip changes (§2.5 stack rule:
+// calls this only when the effective clip changes (stack rule:
 // records carry the effective clip, never a chain).
 cmdlist_push_clip :: proc(cl: ^CmdList, e: ClipEntry) -> i32 {
 	idx := i32(len(cl.clips))

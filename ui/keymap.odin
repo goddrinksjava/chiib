@@ -1,6 +1,6 @@
 package ui
 
-// Generation-stamped open-addressing key map (plan §3).
+// Generation-stamped open-addressing key map.
 // One probe resolves key -> (cur_idx, prev_idx) for last-frame queries.
 // Duplicate keys anywhere in the frame zero-key the second declaration
 // (counted, debug-asserted) — global uniqueness, never silent aliasing.

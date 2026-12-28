@@ -268,7 +268,7 @@ test_walk_text_real_backend :: proc(tst: ^testing.T) {
 	tc.disable_system_fonts = true
 	testing.expect(tst, t.init(&tc, context.allocator) == .None)
 	defer t.deinit(&tc)
-	font_data := #load("../text/testdata_liberation_regular.ttf", []u8)
+	font_data := #load("../text/testdata/fonts/LiberationSans-Regular.ttf", []u8)
 	face, ferr := t.declare_font_from_bytes(&tc, font_data)
 	testing.expect(tst, ferr == .None)
 	ctx.text_cache = &tc
@@ -603,7 +603,7 @@ test_custom_draw_text_real_backend :: proc(tst: ^testing.T) {
 	tc.disable_system_fonts = true
 	testing.expect(tst, t.init(&tc, context.allocator) == .None)
 	defer t.deinit(&tc)
-	font_data := #load("../text/testdata_liberation_regular.ttf", []u8)
+	font_data := #load("../text/testdata/fonts/LiberationSans-Regular.ttf", []u8)
 	face, ferr := t.declare_font_from_bytes(&tc, font_data)
 	testing.expect(tst, ferr == .None)
 	ctx.text_cache = &tc
@@ -1049,7 +1049,7 @@ test_font_inheritance_override_body_inside_mono :: proc(tst: ^testing.T) {
 	tc.disable_system_fonts = true
 	testing.expect(tst, t.init(&tc, context.allocator) == .None)
 	defer t.deinit(&tc)
-	body_bytes := #load("../text/testdata_liberation_regular.ttf", []u8)
+	body_bytes := #load("../text/testdata/fonts/LiberationSans-Regular.ttf", []u8)
 	mono_bytes := #load("../text/testdata/fonts/Cousine-Regular.ttf", []u8)
 	body, berr := t.declare_font_from_bytes(&tc, body_bytes)
 	mono, merr := t.declare_font_from_bytes(&tc, mono_bytes)
@@ -1170,4 +1170,186 @@ test_dl_push_clip_is_node_local :: proc(tst: ^testing.T) {
 			}
 		}
 	}
+}
+
+@(test)
+test_custom_draw_layer_is_zero_on_z_gt_0 :: proc(tst: ^testing.T) {
+	ctx := new_test_context()
+	defer destroy_context(&ctx)
+
+	got_layer := u16(999)
+	dproc :: proc(dl: ^Draw_List, rect: Rect, user: rawptr) {
+		(cast(^u16)user)^ = dl.layer
+	}
+	begin_frame(&ctx, {200, 200}, 1, 0)
+	custom_draw(&ctx, {width = sizing_fixed(50), height = sizing_fixed(50), z = 10}, dproc, &got_layer)
+	_ = end_frame(&ctx)
+
+	testing.expectf(tst, got_layer == 0, "expected dl.layer == 0 on z=10 box, got %d", got_layer)
+}
+
+@(test)
+test_zero_blur_shadow_emits :: proc(tst: ^testing.T) {
+	ctx := new_test_context()
+	defer destroy_context(&ctx)
+
+	begin_frame(&ctx, {200, 200}, 1, 0)
+	box(&ctx, {width = sizing_fixed(50), height = sizing_fixed(50), shadow = rgba(0, 0, 0, 200), shadow_blur = 0, shadow_dx = 4, shadow_dy = 4})
+	_ = end_frame(&ctx)
+
+	testing.expectf(tst, len(ctx.cmds.rects) == 1, "expected zero-blur shadow rect emitted, got %d rects", len(ctx.cmds.rects))
+	if len(ctx.cmds.rects) == 1 {
+		p := ctx.cmds.rects[0]
+		testing.expect(tst, p.shadow.a > 0 && p.shadow_dx == 4 && p.shadow_dy == 4 && p.shadow_blur == 0, "shadow payload populated")
+	}
+}
+
+@(test)
+test_clip_intersect_rrect_with_smaller_rect :: proc(tst: ^testing.T) {
+	parent := r.ClipEntry{kind = .RRect, rect = {0, 0, 200, 200}, radii = {12, 12, 12, 12}}
+	own := r.ClipEntry{kind = .Rect, rect = {20, 20, 100, 80}}
+	got := clip_intersect(parent, own, true)
+	testing.expectf(tst, got.rect == own.rect, "expected smaller inner rect bounds %v, got %v", own.rect, got.rect)
+	testing.expect(tst, got.kind == .Rect, "expected sharp .Rect when smaller than RRect parent")
+
+	same := r.ClipEntry{kind = .Rect, rect = {0, 0, 200, 200}}
+	got_same := clip_intersect(parent, same, true)
+	testing.expect(tst, got_same.kind == .RRect, "equal rect inside RRect keeps RRect")
+}
+
+@(test)
+test_walk_culls_offscreen_and_empty_clip :: proc(tst: ^testing.T) {
+	ctx := new_test_context()
+	defer destroy_context(&ctx)
+
+	begin_frame(&ctx, {200, 200}, 1, 0)
+	absolute(&ctx, {width = sizing_fixed(200), height = sizing_fixed(200), clip = .Local})
+	// completely outside clip
+	box(&ctx, {width = sizing_fixed(40), height = sizing_fixed(40), fixed_pos = {300, 300}, bg = rgb(255, 0, 0)})
+	// inside clip
+	box(&ctx, {width = sizing_fixed(40), height = sizing_fixed(40), fixed_pos = {10, 10}, bg = rgb(0, 255, 0)})
+	// inside 0-height clip
+	row(&ctx, {width = sizing_fixed(100), height = sizing_fixed(0), clip = .Local})
+	box(&ctx, {width = sizing_fixed(40), height = sizing_fixed(40), bg = rgb(0, 0, 255)})
+	end(&ctx)
+	end(&ctx)
+	_ = end_frame(&ctx)
+
+	testing.expectf(tst, len(ctx.cmds.rects) == 1, "expected only 1 visible rect emitted after culling, got %d", len(ctx.cmds.rects))
+}
+
+@(test)
+test_path_subpaths_no_bridging_edge :: proc(tst: ^testing.T) {
+	cmds := []Path_Cmd{
+		path_move(0, 0), path_line(100, 0), path_line(100, 100), path_line(0, 100), path_close(),
+		path_move(30, 30), path_line(70, 30), path_line(70, 70), path_line(30, 70), path_close(),
+	}
+	pts, starts := flatten_path_subpaths(cmds, 0.25, context.allocator)
+	defer delete(pts)
+	defer delete(starts)
+	testing.expectf(tst, len(starts) == 2 && starts[0] == 0 && starts[1] == 5, "expected starts [0, 5], got %v", starts)
+
+	// Disjoint squares with NO repeated close vertex: a bridging edge would
+	// skew winding/parity along the corridor between them.
+	disjoint := []Vec2{
+		{0, 0}, {20, 0}, {20, 20}, {0, 20},
+		{40, 20}, {60, 20}, {60, 40}, {40, 40},
+	}
+	dstarts := []i32{0, 4}
+	testing.expect(tst, point_in_polygon({10, 10}, disjoint, {0, 0}, .Even_Odd, dstarts), "inside first square")
+	testing.expect(tst, point_in_polygon({50, 30}, disjoint, {0, 0}, .Even_Odd, dstarts), "inside second square")
+	testing.expect(tst, !point_in_polygon({30, 25}, disjoint, {0, 0}, .Even_Odd, dstarts), "gap between disjoint subpaths must miss")
+
+	// Hit-test through ui.path with starts
+	ctx := new_test_context()
+	defer destroy_context(&ctx)
+	KP :: u64(0x5A9301)
+	begin_frame(&ctx, {200, 200}, 1, 0)
+	overlay(&ctx, {width = sizing_fixed(200), height = sizing_fixed(200)})
+	path(&ctx, {key = KP, width = sizing_fixed(100), height = sizing_fixed(100), clickable = true},
+		disjoint, r.srgb8(255, 255, 255, 255), stroke_none(), .Even_Odd, true, dstarts)
+	end(&ctx)
+	_ = end_frame(&ctx)
+
+	push_event(&ctx, Event{kind = .Press, pos = {30, 25}, button = .Left})
+	begin_frame(&ctx, {200, 200}, 1, 16)
+	overlay(&ctx, {width = sizing_fixed(200), height = sizing_fixed(200)})
+	path(&ctx, {key = KP, width = sizing_fixed(100), height = sizing_fixed(100), clickable = true},
+		disjoint, r.srgb8(255, 255, 255, 255), stroke_none(), .Even_Odd, true, dstarts)
+	end(&ctx)
+	testing.expect(tst, !claim(&ctx, KP), "hit-test respects subpath starts")
+	_ = end_frame(&ctx)
+}
+
+@(test)
+test_draw_proc_local_bounds_layer_z_signal_pressed_and_deadline :: proc(tst: ^testing.T) {
+	ctx := new_test_context()
+	defer destroy_context(&ctx)
+
+	// 1. Draw_Proc receives node-local bounds {0, 0, w, h}, while dl.rect holds screen position.
+	Got :: struct { bounds, screen: Rect }
+	got: Got
+	dproc :: proc(dl: ^Draw_List, bounds: Rect, user: rawptr) {
+		g := cast(^Got)user
+		g.bounds = bounds
+		g.screen = dl.rect
+	}
+	begin_frame(&ctx, {300, 200}, 1, 0)
+	absolute(&ctx, {width = sizing_fixed(300), height = sizing_fixed(200)})
+	custom_draw(&ctx, {fixed_pos = {40, 25}, width = sizing_fixed(80), height = sizing_fixed(50)}, dproc, &got)
+	end(&ctx)
+	_ = end_frame(&ctx)
+	testing.expect(tst, got.bounds == Rect{0, 0, 80, 50}, "Draw_Proc bounds are node-local {0,0,w,h}")
+	testing.expect(tst, got.screen == Rect{40, 25, 80, 50}, "dl.rect preserves screen-space rect")
+
+	// 2. Semantic Layer packing, Options.layer ordering, and auto-lifting inside higher parents.
+	testing.expect(tst, layer_z(.Tooltip) > layer_z(.Toast, 4), "Tooltip layer above Toast")
+	testing.expect(tst, layer_z(.Modal) > layer_z(.Popover, 4), "Modal layer above Popover")
+	begin_frame(&ctx, {300, 200}, 1, 16)
+	overlay(&ctx, {width = sizing_fixed(300), height = sizing_fixed(200)})
+	n_pop := box(&ctx, {width = sizing_fixed(20), height = sizing_fixed(20), layer = .Popover, z = 3})
+	n_tip := box(&ctx, {width = sizing_fixed(20), height = sizing_fixed(20), layer = .Tooltip})
+	// Nested Popover inside Modal must automatically lift above Modal while staying < Tooltip.
+	n_mod := overlay(&ctx, {width = sizing_fixed(100), height = sizing_fixed(100), layer = .Modal})
+	n_nested_pop := box(&ctx, {width = sizing_fixed(20), height = sizing_fixed(20), layer = .Popover})
+	end(&ctx)
+	end(&ctx)
+	_ = end_frame(&ctx)
+	tr := cur_tree(&ctx)
+	testing.expect_value(tst, tr.zs[n_pop], layer_z(.Popover, 3))
+	testing.expect_value(tst, tr.zs[n_tip], layer_z(.Tooltip))
+	testing.expect(tst, tr.zs[n_nested_pop] > tr.zs[n_mod] && tr.zs[n_nested_pop] < tr.zs[n_tip],
+		"nested Popover inside Modal auto-lifts above Modal and stays below Tooltip")
+
+	// 3. Signal.pressed and key_press default args.
+	BK :: u64(0x5A9901)
+	begin_frame(&ctx, {300, 200}, 1, 32)
+	overlay(&ctx, {width = sizing_fixed(300), height = sizing_fixed(200)})
+	box(&ctx, {key = BK, width = sizing_fixed(100), height = sizing_fixed(40), clickable = true, focusable = true})
+	set_focus(&ctx, BK)
+	end(&ctx)
+	_ = end_frame(&ctx)
+
+	push_event(&ctx, Event{kind = .Press, pos = {10, 10}, button = .Left})
+	push_event(&ctx, Event{kind = .Key, code = .Escape})
+	begin_frame(&ctx, {300, 200}, 1, 48)
+	sig := signal(&ctx, BK)
+	testing.expect(tst, sig.pressed, "Signal.pressed is true while button held on claimant")
+	testing.expect(tst, key_press(&ctx, BK, .Escape), "key_press works with default base/mods")
+	overlay(&ctx, {width = sizing_fixed(300), height = sizing_fixed(200)})
+	box(&ctx, {key = BK, width = sizing_fixed(100), height = sizing_fixed(40), clickable = true, focusable = true})
+	end(&ctx)
+	_ = end_frame(&ctx)
+
+	// 4. deadline_reached works across >250ms idle jump (where dt_ms == 0).
+	since: i64 = -1
+	begin_frame(&ctx, {300, 200}, 1, 100)
+	testing.expect(tst, !deadline_reached(&ctx, &since, true, 400), "pending at t=100")
+	testing.expect_value(tst, ctx.wake_at_ms, i64(500))
+	_ = end_frame(&ctx)
+
+	begin_frame(&ctx, {300, 200}, 1, 500)
+	testing.expect_value(tst, ctx.dt_ms, i64(0))
+	testing.expect(tst, deadline_reached(&ctx, &since, true, 400), "fires at t=500 despite idle dt_ms=0")
+	_ = end_frame(&ctx)
 }

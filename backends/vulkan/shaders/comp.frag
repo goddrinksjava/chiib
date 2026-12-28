@@ -1,6 +1,6 @@
 #version 450
-// Composite: the ONLY display transfer in the pipeline (§5 standing
-// rule — transfer happens exactly once, here). Scene texture is
+// Composite: the ONLY display transfer in the pipeline (transfer happens
+// exactly once, here). Scene texture is
 // premultiplied scene-linear Rec.709 (values may exceed 1.0 for HDR).
 //   SPACE_SRGB:   linear -> sRGB encode (SDR displays; also Auto)
 //   SPACE_SCRGB:  passthrough (linear float swapchain)

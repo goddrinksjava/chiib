@@ -11,7 +11,7 @@ Registration (`backends/vulkan.canvas_register`):
   (`ui.texture_invalidate`). Command buffer is valid only inside the call.
 - `teardown(user)` — destroy *your* pipelines/descriptors/buffers here.
 - `depth`, `extra_attachments` (picking/MRT), `(format, primaries, trc)`
-  colorimetry (§5 color contract).
+  colorimetry.
 
 Ownership: the library owns targets, ring, submission, and transitions
 (entry: attachments in color-attachment optimal; exit: library barriers

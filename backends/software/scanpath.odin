@@ -1,8 +1,8 @@
 package software
 
-// Path scan conversion (plan §8 CPU twin): bucketed edge table with
+// Path scan conversion (CPU twin): bucketed edge table with
 // 8x8 supersampled coverage (quantization 1/64 ≈ 2/255 at hard edges
-// — inside the §8 visual tolerance; subpixel-edge coverage is a named
+// — inside the visual tolerance; subpixel-edge coverage is a named
 // exception vs GPU analytic). Aliased mode samples once at pixel
 // centers (SS=1 shares the same code path).
 //

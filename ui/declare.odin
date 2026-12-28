@@ -44,7 +44,7 @@ align_factor :: proc(a: Text_Align) -> f32 {
 	return 0
 }
 
-// Declaration API (slice 1 minimal surface).
+// Declaration API.
 // Apps declare boxes; nothing is positioned until end_frame. All lengths
 // are Px. Zero-value Options = fit/fit, transparent bg, no clip.
 
@@ -125,8 +125,8 @@ Options :: struct {
 	sticky_bottom: Px,
 	sticky_top_set: bool,
 	sticky_bottom_set: bool,
-	// text (slice 2: Text_Extra via extras stream; measured by the real
-	// text backend when Context.text_cache is set, mock otherwise)
+	// text (Text_Extra via extras stream; measured by the real text
+	// backend when Context.text_cache is set, mock otherwise)
 	text:       string,
 	wrap:       Wrap_Mode, // default .Word (opt-out with .None)
 	max_lines:  int, // 0 = derive (.None or ellipsize -> 1, else unbounded)
@@ -143,7 +143,7 @@ Options :: struct {
 	hinting:        Hinting_Mode,
 	weight:         Maybe(u16), // nil = inherit selected role's weight; 100..900 override
 	slant:          Maybe(t.Font_Slant), // nil = inherit; explicit Upright/Italic/Oblique override
-	// selection text painting (slice 5): tint for glyphs inside the
+	// selection text painting: tint for glyphs inside the
 	// node's selection range. 0 = keep text_color. The band fill is
 	// sel_color (0 = no band). Range set via text_set_selection or by
 	// area resolution — never an Options field (state, not style).
@@ -153,16 +153,16 @@ Options :: struct {
 	text_sep:       string, // separator after this box's text (has_text_sep)
 	has_text_sep:   bool,
 	spans:          []Text_Span, // color spans over text (copied at declaration)
-	// interaction (plan §2.6); disabled is scope state, never an option (§2.1)
+	// interaction; disabled is scope state, never an option
 	wheel:       bit_set[Wheel_Dir], // wheel receive directions (decl bits 8-11)
 	clickable:   bool,
 	focusable:   bool,
 	drop_target: bool, // accepts incoming drags: drop_target_at / Signal.drop_hover
 	hit:         Hit_Mode,
 	fixed_pos: Vec2, // .absolute container kids: offset from container pad origin (px)
-	// paint (slice 3a): uniform corner radius px, 0 = square.
+	// paint: uniform corner radius px, 0 = square.
 	radius: Px,
-	// walk decor (slice 6): per-corner radii override `radius` when
+	// walk decor: per-corner radii override `radius` when
 	// radii4_set; border/shadow paint only (layout/hit ignore them).
 	radii4:      [4]Px, // tl, tr, br, bl
 	radii4_set:  bool,
@@ -172,30 +172,30 @@ Options :: struct {
 	shadow_blur: Px,
 	shadow_dy:   Px,
 	shadow_dx:   Px,
-	// paint transforms (slice 6): never layout or hit geometry.
+	// paint transforms: never layout or hit geometry.
 	rotation:  f32, // radians about rect center (y-down); 0 = none
 	squish:    f32, // 0..1 shrink at paint (scale = 1 - squish); 0 = none
 	squish_at: Squish_At,
-	// anchored float (slice 6): excluded from parent flow, placed
+	// anchored float: excluded from parent flow, placed
 	// post-layout from the anchor key's solved rect (this frame).
 	// Zero value (anchor == 0) = not a float.
 	float: Float_Spec,
-	// custom layout (slice 7, plan §2.4): non-nil forces layout = .Custom
+	// custom layout: non-nil forces layout = .Custom
 	// and appends a Layout_Entry; the proc runs in the Width/Height/Place
 	// passes with the capability-scoped measure/place callbacks.
 	layout_proc: Layout_Proc,
 	layout_user: rawptr,
-	// custom draw (slice 7, plan §2.5): non-nil appends a Custom extra
+	// custom draw: non-nil appends a Custom extra
 	// whose proc runs during the walk; user is passed through verbatim.
 	draw:      Draw_Proc,
 	draw_user: rawptr,
-	// semantic declaration (slice 9 wave 2): role != .None publishes an
+	// semantic declaration: role != .None publishes an
 	// entry for this box when it has a nonzero key (see sem.odin)
 	sem:       Sem_Opts,
 }
 
-// float_spec builds the anchored-float declaration fields (the
-// Rust AnchorSpec shape): anchor key + corner/edge + inward offsets.
+// float_spec builds the anchored-float declaration fields:
+// anchor key + corner/edge + inward offsets.
 // When `viewport` is true and `anchor == 0`, the float anchors to the
 // window viewport rect `{0, 0, avail.x, avail.y}` with no clip.
 Float_Spec :: struct {
@@ -272,8 +272,8 @@ make_box :: proc(ctx: ^Context, o: Options, loc := #caller_location) -> i32 {
 	if o.overlap.lead != 0 || o.overlap.trail != 0 { flags |= 1 << u32(Node_Flag.Has_Overlap) }
 	// decor allocation: sparse entries only when non-default (the
 	// bare-box path pays nothing beyond the -1 index check). Both
-	// streams append in lockstep under one decor_idx (plan §2.2
-	// shared index space); presence is per-stream via flags.
+	// streams append in lockstep under one decor_idx (shared index
+	// space); presence is per-stream via flags.
 	is_float := o.float.anchor != 0 || o.float.viewport
 	has_walk_decor := o.radius != 0 || o.radii4_set || o.border != 0 || o.shadow != 0 || o.rotation != 0 || o.squish != 0
 	has_pos_decor := is_float || o.fixed_pos.x != 0 || o.fixed_pos.y != 0 ||
@@ -303,7 +303,7 @@ make_box :: proc(ctx: ^Context, o: Options, loc := #caller_location) -> i32 {
 			overlap_lead = o.overlap.lead, overlap_trail = o.overlap.trail,
 		}})
 	}
-	// resolved scope snapshot (§2.1): disabled + inert from running scope,
+	// resolved scope snapshot: disabled + inert from running scope,
 	// alpha via sparse change-list diffed against the parent's resolved
 	resolved_alpha := scope_alpha(ctx)
 	resolved_disabled := scope_disabled(ctx)
@@ -385,7 +385,7 @@ make_box :: proc(ctx: ^Context, o: Options, loc := #caller_location) -> i32 {
 }
 
 // box declares a leaf (never pushed). Nesting requires row/column/wrap_*
-// (or box_begin for overlay stacks, slice 2+).
+// (or box_begin for overlay stacks).
 box :: proc(ctx: ^Context, o: Options = {}, loc := #caller_location) -> i32 {
 	return make_box(ctx, o, loc)
 }
@@ -420,7 +420,7 @@ wrap_row :: proc(ctx: ^Context, o: Options = {}, loc := #caller_location) -> i32
 
 // absolute declares an .absolute container: kids position at
 // pad-origin + their fixed_pos (negative/overflow legal — panned
-// canvases, editor surface, scroll thumb overlay; plan §2.4).
+// canvases, editor surface, scroll thumb overlay).
 absolute :: proc(ctx: ^Context, o: Options = {}, loc := #caller_location) -> i32 {
 	return open_container(ctx, o, .Absolute, loc)
 }
@@ -602,7 +602,7 @@ end_scope_custom_layout :: proc(ctx: ^Context, _: Options, _: Layout_Proc, _: ra
 	end(ctx)
 }
 
-// custom_layout declares a container solved by `lp` (plan §2.4): the
+// custom_layout declares a container solved by `lp`: the
 // proc receives Layout_Pass Width/Height/Place invocations and direct
 // kids in declaration order. `user` is passed through verbatim.
 custom_layout :: proc(ctx: ^Context, o: Options, lp: Layout_Proc, user: rawptr = nil, loc := #caller_location) -> i32 {
@@ -617,7 +617,7 @@ end_scope :: proc(ctx: ^Context, _: Options = {}, _: runtime.Source_Code_Locatio
 }
 
 // label declares a text-bearing leaf and COPIES `text` into the frame
-// tree (plan §3 string policy): the caller may reuse or free its
+// tree (string copy policy): the caller may reuse or free its
 // buffer immediately after the call. The copy lives in the current
 // tree's text_bytes stream and is valid until that tree is reset at
 // the second following begin_frame (previous-frame reads during the
@@ -810,7 +810,7 @@ end :: proc(ctx: ^Context) {
 	pop(&ctx.frame_stack)
 }
 
-// --- ambient scopes (§2.1: alpha/disabled are declaration-time scope
+// --- ambient scopes (alpha/disabled are declaration-time scope
 // state on the open frame, never per-box options) ---
 
 // scope_alpha returns the running resolved alpha for subsequently

@@ -1,16 +1,16 @@
 package ui
 
-// Animation store + wakes (plan §2.7).
+// Animation store + wakes.
 //
 // Lifetime is forget-if-unqueried-one-frame, deliberately: a key not
 // queried during a frame is forgotten (swept at next begin_frame) and
 // a re-queried key is born fresh at target/from. No grace semantics
 // for values — widgets that must survive fade-outs keep declaring
-// (§2.7 stated contract; popups do exactly this).
+// (popups do exactly this).
 
 // anim_step advances `current` toward `target` with half-life decay:
 // current += (target-current) * (1 - 2^(-dt/half_life)); snaps to
-// target within eps. Pure: exposed for app-owned state too (§2.7).
+// target within eps. Pure: exposed for app-owned state too.
 anim_step :: proc(current, target, half_life_ms, eps, dt_ms: f32) -> f32 {
 	if half_life_ms <= 0 { return target }
 	if dt_ms <= 0 { return current }
@@ -207,7 +207,7 @@ anim_sweep_forgotten :: proc(ctx: ^Context) {
 }
 
 // dt_ms is the frame delta in ms (0 on first frame and after idle
-// gaps > 250ms — "idle dt ≡ 0" per §2.7: anims pause across idle
+// gaps > 250ms — "idle dt ≡ 0": anims pause across idle
 // instead of jumping; use `now_ms` / `deadline_reached` for wall-clock delays).
 dt_ms :: proc(ctx: ^Context) -> i64 { return ctx.dt_ms }
 

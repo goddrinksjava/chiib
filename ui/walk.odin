@@ -4,7 +4,7 @@ import "core:slice"
 import r "chiib:render"
 import t "chiib:text"
 
-// Frame walk: solved tree -> render.CmdList wire records (plan §2.5/§8).
+// Frame walk: solved tree -> render.CmdList wire records.
 // Runs at end_frame after solve + arbitration. Emission order is the
 // global paint order (z ascending, preorder stable within z) — NOT a
 // tree recursion — while clip/alpha are tree-scoped state resolved by
@@ -17,13 +17,12 @@ import t "chiib:text"
 //
 // Records carry the effective clip INDEX and fully-resolved colors
 // (scope alpha baked in, packed sRGB decoded to linear at emission —
-// the one conversion boundary of §5). Backends never re-walk state.
+// the one conversion boundary). Backends never re-walk state.
 //
-// Clip intersection contract (3a): rect x rect exact; containment ->
+// Clip intersection contract: rect x rect exact; containment ->
 // inner entry (flow-layout case, exact); other overlaps ->
-// rect(bounds intersect) — a documented approximation whose exact
-// replacement (path-outline intersection) lands when absolute/float
-// placement makes overlaps common (slice 4+).
+// rect(bounds intersect) — a documented approximation; exact
+// path-outline intersection may replace it if overlaps become common.
 
 walk :: proc(ctx: ^Context) {
 	tt := cur_tree(ctx)
@@ -109,8 +108,8 @@ walk_resolve_state :: proc(ctx: ^Context, tt: ^Frame_Tree, start, end: i32) {
 		mode := Clip_Mode((hdr >> 15) & 3)
 		is_container := tt.ends[i] > i32(i)
 		// paint transform: node's own decor composes parent ∘ own
-		// (squish outer, rotation inner — Rust walk order). Paint
-		// only: layout and hit geometry ignore it (Rust parity).
+		// (squish outer, rotation inner). Paint only: layout and hit
+		// geometry ignore it.
 		saved_xform := cur_xform
 		saved_clip := cur_clip
 		saved_clip_idx := cur_clip_idx
@@ -166,8 +165,8 @@ walk_resolve_state :: proc(ctx: ^Context, tt: ^Frame_Tree, start, end: i32) {
 
 // node_paint_xform composes one node's own squish/rotation decor
 // (identity when undecorated). Squish clamps to [0, 0.95] so the
-// scale stays positive (Rust k = 1/(1-squish) inverse cull math
-// assumes it; backends get a well-formed matrix either way).
+// scale stays positive (inverse cull math assumes it; backends get a
+// well-formed matrix either way).
 node_paint_xform :: proc(tt: ^Frame_Tree, idx: i32) -> r.Xform {
 	wd := node_walk_decor(tt, idx)
 	if wd == nil { return r.xform_identity() }
@@ -1139,7 +1138,7 @@ emit_inline_text :: proc(ctx: ^Context, tt: ^Frame_Tree, idx: i32, te: ^Text_Ext
 
 emit_text :: proc(ctx: ^Context, tt: ^Frame_Tree, idx: i32, te: ^Text_Extra, rect: Rect, alpha: f32, clip_idx: i32, xf: r.Xform) {
 	cache := ctx.text_cache
-	if cache == nil { return } // mock-measure mode: no glyphs to emit (§4 seam)
+	if cache == nil { return } // mock-measure mode: no glyphs to emit
 	text := extra_text(tt, te)
 	if text == "" { return }
 	cl := &ctx.cmds

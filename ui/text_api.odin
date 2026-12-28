@@ -1,6 +1,6 @@
 package ui
 
-// Text convenience wrappers (slice 7): guard ctx.text_cache == nil so
+// Text convenience wrappers: guard ctx.text_cache == nil so
 // custom layouts and Draw_Procs do not reach into the cache directly.
 
 import t "chiib:text"

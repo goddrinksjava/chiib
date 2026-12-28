@@ -53,9 +53,8 @@ Insets :: struct {
 	left:   f32,
 }
 
-// Packed sRGB via Color.srgb8 / Color.srgb (decoded to linear at
-// construction in slice 2 when render.Color lands). Slice 1 stores the
-// packed bits only; 0 = transparent, checked exactly.
+// Packed sRGB via Color.srgb8 / Color.srgb, decoded to linear when
+// constructed. 0 = transparent, checked exactly.
 Packed_Color :: distinct u32
 
 pack_srgb8 :: proc(r, g, b, a: u8) -> Packed_Color {

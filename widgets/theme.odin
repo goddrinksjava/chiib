@@ -1,6 +1,6 @@
 package widgets
 
-// Design tokens as semantic roles (plan §12/§13, slice 6 wave 2).
+// Design tokens as semantic roles.
 // A widget asks for a role, never a raw color; lengths are logical px
 // (dp) scaled at style construction with ui.dp(ctx, ...). A different
 // look is a different Theme and no widget changes.

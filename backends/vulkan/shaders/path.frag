@@ -1,5 +1,5 @@
 #version 450
-// Path paint (§8 GPU pass): O(1) per-pixel coverage from CPU-tessellated
+// Path paint (GPU pass): O(1) per-pixel coverage from CPU-tessellated
 // vertices (fill / stroke already triangulated with AA fringe coverage).
 layout(constant_id = 0) const int MODE = 0;
 layout(constant_id = 1) const int ALIASED = 0;

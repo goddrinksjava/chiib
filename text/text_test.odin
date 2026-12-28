@@ -5,8 +5,8 @@ import "core:mem"
 import "core:testing"
 
 // Embedded test faces (Liberation Sans + Cousine, OFL/Apache) — compiled
-// in, never system fonts in unit tests (repo rule, plan §4).
-test_font_bytes := #load("testdata_liberation_regular.ttf")
+// in, never system fonts in unit tests (repo rule).
+test_font_bytes := #load("testdata/fonts/LiberationSans-Regular.ttf")
 test_fallback_bytes := #load("testdata/fonts/Cousine-Regular.ttf")
 test_arimo_regular_bytes := #load("testdata/fonts/Arimo-Regular.ttf")
 test_arimo_bold_bytes := #load("testdata/fonts/Arimo-Bold.ttf")
@@ -85,8 +85,8 @@ test_recolor_never_reshapes :: proc(t: ^testing.T) {
 	testing.expect(t, &c.glyphs[0] != &a.glyphs[0], "size change re-shapes")
 }
 
-// Pixel-content guards (slice-3 visual pass found the pen rasterizer
-// shredding glyphs; dims-only assertions missed it):
+// Pixel-content guards (a previous pen rasterizer bug shredded glyphs;
+// dims-only assertions missed it):
 //   'o' must have a transparent hole at its center
 //   'H' must have ink at both stems and the crossbar, empty corners
 @(test)
@@ -130,9 +130,9 @@ test_glyph_shapes_pixel_content :: proc(t: ^testing.T) {
 	}
 }
 
-// Glyph clusters are byte offsets into the source (the hb_glyph_info_t
-// mirror had mask/cluster swapped until slice 5: every cluster read
-// 0x80000000). Multibyte + combining cases pin the offsets.
+// Glyph clusters are byte offsets into the source (mask/cluster fields in
+// the hb_glyph_info_t mirror must stay in upstream order or every cluster
+// reads 0x80000000). Multibyte + combining cases pin the offsets.
 @(test)
 test_glyph_clusters_are_byte_offsets :: proc(t: ^testing.T) {
 	cache: Cache

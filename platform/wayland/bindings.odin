@@ -1,6 +1,5 @@
-// Hand-written minimal Wayland client bindings (promoted from the
-// slice-0 spike, spikes/odin-wayland, where every marshal form and
-// descriptor table below was proven against live KWin).
+// Hand-written minimal Wayland client bindings. Every marshal form and
+// descriptor table below is exercised against a live compositor (KWin).
 //
 // INVARIANT (contained unsafe, flagged per AGENTS.md): all foreign
 // calls and all C-layout mirrors live in this file. The marshal
@@ -926,7 +925,7 @@ ensure_interfaces :: proc() {
 	_t_wp_viewport_arr[0] = &wp_viewport_interface_inst
 	_t_xdg_surface_obj_slots[0] = &xdg_surface_interface_inst
 	_t_xdg_surface_obj_slots[1] = &wl_surface_interface
-	_t_xdg_popup_slots[0] = nil // xdg_popup descriptor unused by spike
+	_t_xdg_popup_slots[0] = nil // unused xdg_popup descriptor slot
 	_t_xdg_popup_slots[1] = &xdg_surface_interface_inst
 	_t_xdg_popup_slots[2] = &xdg_positioner_interface_inst
 	_t_wp_viewport_obj_slots[0] = &wp_viewport_interface_inst

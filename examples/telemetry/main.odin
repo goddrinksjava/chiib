@@ -1,7 +1,7 @@
 package main
 
 // telemetry — interactive Glaze-inspired Telemetry Dashboard exercising
-// chiib:widgets (Waves 1–3 + charts: sparkline, line_plot,
+// chiib:widgets (widgets and charts: sparkline, line_plot,
 // bar_chart, donut_chart, ring_gauge, radar_chart), theme presets,
 // frosted-glass command palette with inline rebind, and toast notifications.
 

@@ -1065,3 +1065,107 @@ test_wake_next_frame_discrete_actions :: proc(t: ^testing.T) {
 	testing.expect(t, fsig.activated && ctx.wake_at_ms == 260, "Signal.activated schedules wake_next_frame")
 	testing.expect(t, end_frame(&ctx) == .None)
 }
+
+@(test)
+test_level_lift_sticky_paint_and_hit :: proc(tst: ^testing.T) {
+	ctx := new_test_context()
+	defer destroy_context(&ctx)
+
+	HDR :: u64(0x5A1001)
+	HDR_CHILD :: u64(0x5A1002)
+	ROW :: u64(0x5A1003)
+
+	build := proc(ctx: ^Context) {
+		begin_frame(ctx, {200, 200}, 1, 0)
+		column(ctx, {width = sizing_fixed(200), height = sizing_fixed(200)})
+		// sticky header declared BEFORE row, overlapping same rect
+		overlay(ctx, {key = HDR, width = sizing_fixed(200), height = sizing_fixed(40), bg = rgb(255, 0, 0), sticky_top = 0, sticky_top_set = true, clickable = true})
+		box(ctx, {key = HDR_CHILD, width = sizing_fixed(200), height = sizing_fixed(40), bg = rgb(255, 100, 0), clickable = true})
+		end(ctx)
+		box(ctx, {key = ROW, width = sizing_fixed(200), height = sizing_fixed(40), bg = rgb(0, 0, 255), clickable = true})
+		end(ctx)
+		_ = end_frame(ctx)
+	}
+	build(&ctx)
+	tt := cur_tree(&ctx)
+	hi := find_node_index(&ctx, HDR)
+	hci := find_node_index(&ctx, HDR_CHILD)
+	ri := find_node_index(&ctx, ROW)
+	testing.expect(tst, node_flag(&tt.nodes[hi], .Level_Lift), "sticky header stamps Level_Lift")
+	testing.expect(tst, node_flag(&tt.nodes[hci], .Level_Lift), "Level_Lift propagates to subtree")
+	testing.expect(tst, !node_flag(&tt.nodes[ri], .Level_Lift), "regular row is not lifted")
+
+	// sticky header must paint AFTER regular row in walk_order
+	pos_h, pos_r := -1, -1
+	for i in 0..<len(tt.nodes) {
+		if ctx.walk_order[i] == hi { pos_h = i }
+		if ctx.walk_order[i] == ri { pos_r = i }
+	}
+	testing.expect(tst, pos_h > pos_r, "sticky header paints after row")
+
+	// hit priority: put row overlapping sticky header at (10,10)
+	begin_frame(&ctx, {200, 200}, 1, 16)
+	overlay(&ctx, {width = sizing_fixed(200), height = sizing_fixed(200)})
+	box(&ctx, {key = HDR, width = sizing_fixed(200), height = sizing_fixed(40), sticky_top = 0, sticky_top_set = true, clickable = true})
+	box(&ctx, {key = ROW, width = sizing_fixed(200), height = sizing_fixed(40), clickable = true})
+	end(&ctx)
+	_ = end_frame(&ctx)
+
+	push_event(&ctx, Event{kind = .Press, pos = {10, 10}, button = .Left})
+	begin_frame(&ctx, {200, 200}, 1, 32)
+	overlay(&ctx, {width = sizing_fixed(200), height = sizing_fixed(200)})
+	box(&ctx, {key = HDR, width = sizing_fixed(200), height = sizing_fixed(40), sticky_top = 0, sticky_top_set = true, clickable = true})
+	box(&ctx, {key = ROW, width = sizing_fixed(200), height = sizing_fixed(40), clickable = true})
+	end(&ctx)
+	testing.expect(tst, claim(&ctx, HDR), "lifted sticky header wins hit over later row")
+	_ = end_frame(&ctx)
+}
+
+@(test)
+test_level_lift_overlay_scrollbar_hit :: proc(tst: ^testing.T) {
+	ctx := new_test_context()
+	defer destroy_context(&ctx)
+	st: Scroll_State
+	st.content_h = 1000
+	opts := Scroll_Opts{key = 0x5A2001, width = sizing_fixed(200), height = sizing_fixed(200), axes = {.Y}}
+	thumb_key := key_from(opts.key, "scroll_thumb_v")
+	ROW :: u64(0x5A2002)
+
+	frame :: proc(ctx: ^Context, st: ^Scroll_State, opts: Scroll_Opts) {
+		begin_frame(ctx, {200, 200}, 1, 0)
+		p := scroll_begin(ctx, opts, st)
+		// Deeper clickable row spanning full width under the overlay thumb
+		box(ctx, {key = ROW, width = sizing_fixed(200), height = sizing_fixed(1000), clickable = true})
+		scrollbar_thumb(ctx, opts, st, true)
+		scroll_end(ctx, opts, st, p)
+		_ = end_frame(ctx)
+	}
+	frame(&ctx, &st, opts)
+	frame(&ctx, &st, opts)
+
+	tr, ok := last_rect(&ctx, thumb_key)
+	testing.expect(tst, ok, "thumb rect exists")
+	push_event(&ctx, Event{kind = .Press, pos = {tr.x + tr.w * 0.5, tr.y + tr.h * 0.5}, button = .Left})
+	frame(&ctx, &st, opts)
+	testing.expect(tst, claim(&ctx, thumb_key), "overlay scrollbar thumb wins click over deeper row")
+}
+
+@(test)
+test_declared_focusable_skips_inert_keyboard :: proc(tst: ^testing.T) {
+	ctx := new_test_context()
+	defer destroy_context(&ctx)
+	TGT :: u64(0x5A9001)
+	OWN :: u64(0x5A9002)
+
+	begin_frame(&ctx, {200, 200}, 1, 0)
+	row(&ctx, {width = sizing_fixed(200), height = sizing_fixed(100)})
+	push_inert(&ctx, true, {.Keyboard})
+	box(&ctx, {key = TGT, width = sizing_fixed(50), height = sizing_fixed(20), focusable = true})
+	pop_inert(&ctx)
+	box(&ctx, {key = OWN, width = sizing_fixed(50), height = sizing_fixed(20), focusable = true})
+	set_focus(&ctx, OWN)
+	testing.expect(tst, !declared_focusable(&ctx, TGT), "inert-keyboard node must not be declared_focusable")
+	testing.expect(tst, !focus_restore(&ctx, OWN, TGT), "focus_restore must reject inert-keyboard target")
+	end(&ctx)
+	_ = end_frame(&ctx)
+}

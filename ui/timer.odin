@@ -1,6 +1,6 @@
 package ui
 
-// One-shot timing helpers over the frame clock (plan §2.7). The zero
+// One-shot timing helpers over the frame clock. The zero
 // value is idle: `active` distinguishes a timer started at now_ms == 0
 // from an unset one. All deadlines use Context.now_ms, the same domain
 // as wake().
