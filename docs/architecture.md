@@ -24,7 +24,8 @@
 | `bindings` | Flat C-ABI / language-neutral UI & plugin binding surface | Scripting VM internals |
 | `luau` / `luau/analysis` | Sandboxed Luau 0.660 scripting runtime, state-preserving reload, remote step debugger, optional `--!strict` static analysis | Platform windowing |
 | `hot` | DLL hot-reload host library (swap, keep-migration, IPC supervisor) | — |
-| `inspect` / `inspect/remote` | Dev overlay, tree/state/logs/profile inspection, JSON-RPC remote server (`script.reload`, `debug.*`) | — |
+| `inspect` / `inspect/remote` | Shared overlay/companion inspector UI, capture/pick/extensions, JSON-RPC remote server (`snapshot.get`, pick/capture, `script.reload`, `debug.*`) | — |
+| `logging` | Thread-safe `Log_Ring` + UI snapshots usable in release builds without importing `inspect` | — |
 | `dev` | Shared DX orchestration (devices, sessions, manifest, scaffolding, launcher, doctor, machine-local config) used by `chiib`, `chiib-rpc`, `chiib-dap`, and `chiib-inspect` | — |
 
 Collections: build with `-collection:chiib=.`; import as `chiib:ui`.

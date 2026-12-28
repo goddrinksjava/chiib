@@ -69,7 +69,7 @@ Network_Config :: struct {
 	max_body_bytes: int,  // per-body preview cap, default 64 KiB
 }
 
-@(private = "file")
+@(private = "package")
 Pending_Event :: struct {
 	kind:        http.Event_Kind,
 	req_id:      u64,
@@ -105,9 +105,15 @@ Network_Inspector :: struct {
 	search:        wdg.Text_Input_State,
 	list_scroll:   ui.Scroll_State,
 	detail_scroll: ui.Scroll_State,
+
+	// Remote-view hooks (companion renders from snapshots via RPC).
+	remote_mode:   bool,
+	remote_user:   rawptr,
+	remote_clear:  proc(user: rawptr),
+	remote_config: proc(user: rawptr, retain_details: bool, max_entries: int),
 }
 
-@(private = "file")
+@(private = "package")
 free_headers :: proc(hdrs: ^[dynamic]http.Header, al: mem.Allocator) {
 	for h in hdrs {
 		if len(h.name) > 0 { delete(h.name, al) }
@@ -116,7 +122,7 @@ free_headers :: proc(hdrs: ^[dynamic]http.Header, al: mem.Allocator) {
 	delete(hdrs^)
 }
 
-@(private = "file")
+@(private = "package")
 free_exchange :: proc(ex: ^Exchange, al: mem.Allocator) {
 	if len(ex.url) > 0 { delete(ex.url, al) }
 	if len(ex.status_text) > 0 { delete(ex.status_text, al) }
@@ -127,7 +133,7 @@ free_exchange :: proc(ex: ^Exchange, al: mem.Allocator) {
 	ex^ = {}
 }
 
-@(private = "file")
+@(private = "package")
 free_pending :: proc(pe: ^Pending_Event, al: mem.Allocator) {
 	if len(pe.url) > 0 { delete(pe.url, al) }
 	if len(pe.status_text) > 0 { delete(pe.status_text, al) }
@@ -188,7 +194,7 @@ detach :: proc(ni: ^Network_Inspector) {
 	ins.inspect_unregister_extension(ni.ctrl, NETWORK_EXT_ID)
 }
 
-@(private = "file")
+@(private = "package")
 net_observer_cb :: proc(ev: ^http.Event, user: rawptr) {
 	ni := cast(^Network_Inspector)user
 	if ni == nil || ev == nil { return }
@@ -376,7 +382,7 @@ net_on_focus :: proc(item_id: u64, user: rawptr) {
 	ni.selected_id = item_id
 }
 
-@(private = "file")
+@(private = "package")
 net_badge :: proc(user: rawptr) -> (int, ui.Packed_Color) {
 	ni := cast(^Network_Inspector)user
 	if ni == nil { return 0, 0 }
@@ -391,7 +397,7 @@ net_badge :: proc(user: rawptr) -> (int, ui.Packed_Color) {
 	return 0, 0
 }
 
-@(private = "file")
+@(private = "package")
 net_on_clear :: proc(user: rawptr) {
 	ni := cast(^Network_Inspector)user
 	if ni == nil { return }
@@ -401,7 +407,7 @@ net_on_clear :: proc(user: rawptr) {
 	ni.selected_id = 0
 }
 
-@(private = "file")
+@(private = "package")
 net_on_destroy :: proc(user: rawptr) {
 	ni := cast(^Network_Inspector)user
 	if ni == nil { return }
@@ -452,7 +458,7 @@ net_pill :: proc(ctx: ^ui.Context, key: u64, label: string, active: bool) -> boo
 	return sig.left_clicked
 }
 
-@(private = "file")
+@(private = "package")
 net_draw_settings :: proc(ctx: ^ui.Context, key: u64, user: rawptr) {
 	ni := cast(^Network_Inspector)user
 	if ni == nil { return }
@@ -464,7 +470,11 @@ net_draw_settings :: proc(ctx: ^ui.Context, key: u64, user: rawptr) {
 		if net_pill(ctx, ui.key_from(key, "ret"), ni.cfg.retain_details ? "ON" : "OFF", ni.cfg.retain_details) {
 			sync.mutex_lock(&ni.mu)
 			ni.cfg.retain_details = !ni.cfg.retain_details
+			new_retain := ni.cfg.retain_details
 			sync.mutex_unlock(&ni.mu)
+			if ni.remote_mode && ni.remote_config != nil {
+				ni.remote_config(ni.remote_user, new_retain, ni.cfg.max_entries)
+			}
 		}
 	}
 
@@ -483,6 +493,9 @@ net_draw_settings :: proc(ctx: ^ui.Context, key: u64, user: rawptr) {
 		if wdg.segmented_control(ctx, ui.key_from(key, "hist"), hist_items[:], &hist_sel) {
 			caps := [3]int{100, 250, 1000}
 			ni.cfg.max_entries = caps[clamp(int(hist_sel), 0, 2)]
+			if ni.remote_mode && ni.remote_config != nil {
+				ni.remote_config(ni.remote_user, ni.cfg.retain_details, ni.cfg.max_entries)
+			}
 		}
 	}
 }
@@ -570,7 +583,7 @@ net_section_title :: proc(ctx: ^ui.Context, mono: t.Font_Id, title: string) {
 	}
 }
 
-@(private = "file")
+@(private = "package")
 net_draw_tab :: proc(ctx: ^ui.Context, key: u64, user: rawptr) {
 	ni := cast(^Network_Inspector)user
 	if ni == nil { return }
@@ -603,7 +616,11 @@ net_draw_tab :: proc(ctx: ^ui.Context, key: u64, user: rawptr) {
 			hit    = .Ignore,
 		})
 		if ins.icon_button(ctx, ui.key_from(key, "clr"), .Clear, "Clear network requests", false, theme.colors.error, cnt_all == 0, 24, ni.ctrl) {
-			net_on_clear(ni)
+			if ni.remote_mode && ni.remote_clear != nil {
+				ni.remote_clear(ni.remote_user)
+			} else {
+				net_on_clear(ni)
+			}
 		}
 	}
 

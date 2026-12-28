@@ -15,7 +15,7 @@ import vk_backend "chiib:backends/vulkan"
 import vk "vendor:vulkan"
 
 // HOT_ABI_VERSION guards host/DLL layout compatibility alongside ui_ctx_size.
-HOT_ABI_VERSION :: u32(5)
+HOT_ABI_VERSION :: u32(7)
 
 // Keep_Proc registers one app global for cross-reload RTTI migration.
 Keep_Proc :: #type proc(user: rawptr, ptr: rawptr, ti: ^runtime.Type_Info, name: string)
@@ -67,6 +67,7 @@ Host_Api :: struct {
 	status:         Status_Proc,
 	generation:     u64,
 	inspector:      rawptr,     // ^inspect.Controller owned by chiib-hot (nil when unavailable)
+	remote_server:  rawptr,     // ^inspect/remote.Server owned by chiib-hot (nil in standalone builds)
 	default_logger: log.Logger, // host logger routing into inspector Logs + console
 }
 
@@ -180,6 +181,15 @@ generation :: proc() -> u64 {
 inspector :: proc() -> rawptr {
 	when #config(CHIIB_HOT, false) {
 		if active_api != nil { return active_api.inspector }
+	}
+	return nil
+}
+
+// remote_server returns an opaque pointer to chiib-hot's remote inspector
+// Server (nil in standalone builds).
+remote_server :: proc() -> rawptr {
+	when #config(CHIIB_HOT, false) {
+		if active_api != nil { return active_api.remote_server }
 	}
 	return nil
 }

@@ -1,6 +1,6 @@
 #!/bin/sh
 # Reusable Android APK packaging script (Slice A2).
-# Usage: sh scripts/build-android-apk.sh <app_dir> [--abi arm64|x86_64|all] [--out path.apk] [--validation]
+# Usage: sh scripts/build-android-apk.sh <app_dir> [--abi arm64|x86_64|all] [--out path.apk] [--validation] [--inspect]
 # --validation enables VK_LAYER_KHRONOS_validation and bundles
 # libVkLayer_khronos_validation.so for each ABI. Supply Android Bionic
 # validation layer builds via ODIN_ANDROID_VK_VALIDATION_LAYER (directory
@@ -18,7 +18,7 @@ ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 
 usage() {
 	cat >&2 <<'EOF'
-usage: build-android-apk.sh <app_dir> [--abi arm64|x86_64|arm64,x86_64|all] [--out path.apk] [--manifest AndroidManifest.xml] [--validation]
+usage: build-android-apk.sh <app_dir> [--abi arm64|x86_64|arm64,x86_64|all] [--out path.apk] [--manifest AndroidManifest.xml] [--validation] [--inspect]
 EOF
 	exit 2
 }
@@ -35,6 +35,7 @@ ABI=
 OUT_APK=
 MANIFEST_ARG=
 VALIDATION=0
+INSPECT_FLAG=
 while [ $# -gt 0 ]; do
 	case "$1" in
 		--abi)
@@ -56,6 +57,7 @@ while [ $# -gt 0 ]; do
 			;;
 		--manifest=*) MANIFEST_ARG=${1#--manifest=}; shift ;;
 		--validation) VALIDATION=1; shift ;;
+		--inspect) INSPECT_FLAG="-define:CHIIB_INSPECT=true"; shift ;;
 		-h|--help) usage ;;
 		-*) echo "unknown option: $1" >&2; usage ;;
 		*)
@@ -192,7 +194,7 @@ for abi in $ABIS; do
 	fi
 	odin build "$APP_DIR" -collection:chiib="$ROOT" \
 		-target:"$target" -subtarget:android -minimum-os-version:34 \
-		-build-mode:shared -no-entry-point $validation_flag \
+		-build-mode:shared -no-entry-point $validation_flag $INSPECT_FLAG \
 		-extra-linker-flags:"-L$libdir -lz" -out:"$so"
 	needed=$(readelf -d "$so" | sed -n 's/.*Shared library: \[\(.*\)\]/\1/p')
 	for lib in $needed; do

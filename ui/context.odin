@@ -269,6 +269,7 @@ Context :: struct {
 	profile_pause_us:   u32,
 	profile_stack:      [dynamic]i32,
 	pass_timings:       Pass_Timings_Us,
+	last_pass_timings:  Pass_Timings_Us, // completed previous frame (for remote/paused readers)
 }
 
 Open_Frame :: struct {

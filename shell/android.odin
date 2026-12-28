@@ -456,6 +456,17 @@ host_event :: proc(user: rawptr, ev: ui.Event, history: []ui.Pointer_Sample) {
 		}
 		if consumed && e.kind == .Move { return }
 	}
+	// Route through the shell event ingress when a frame-hook overlay is
+	// active (e.g. remote pick gate) so pointer/touch events are intercepted
+	// before reaching the app context.
+	if host.shell.frame_hook.overlay.get_ctx != nil {
+		if ov := host.shell.frame_hook.overlay.get_ctx(&host.shell, ANDROID_WINDOW_KEY, host.shell.frame_hook.user); ov != nil {
+			shell_push_event(&host.shell, ANDROID_WINDOW_KEY, e)
+			host.idle_logged = false
+			and.android_activity_schedule_frame(0)
+			return
+		}
+	}
 	if len(history) > 0 {
 		hist: [64]ui.Pointer_Sample
 		n := min(len(history), len(hist))

@@ -27,11 +27,15 @@ Hotkey :: struct {
 	disabled: bool,
 }
 
+// Inspector_Hotkeys configures optional global key chords for the overlay.
+// In dev builds (`CHIIB_INSPECT=true`) an unset chord uses the defaults (F12
+// toggle, Ctrl+Shift+C pick, Ctrl+Shift+F freeze); set `disabled = true` to opt
+// out. Release builds leave unset chords unbound.
 Inspector_Hotkeys :: struct {
-	toggle_inspector: Hotkey, // default F12
-	toggle_pick:      Hotkey, // default Ctrl+Shift+C
-	toggle_freeze:    Hotkey, // default Ctrl+Shift+F
-	toggle_capture:   Hotkey, // default unbound
+	toggle_inspector: Hotkey,
+	toggle_pick:      Hotkey,
+	toggle_freeze:    Hotkey,
+	toggle_capture:   Hotkey,
 }
 
 Inspector_Tab :: enum i32 {
@@ -81,6 +85,13 @@ Controller :: struct {
 	tree_hover_node: i32,
 	pinned_node:     i32,
 	pinned_key:      u64,
+	pick_serial:     u64, // increments on each completed pick (local or remote)
+	last_wake:       ui.Wake_Reason,
+
+	// Optional per-step UI-thread callback (remote inspector polling while
+	// the app frame is frozen/parked).
+	tick_cb:         proc(ctx: ^ui.Context, user: rawptr),
+	tick_user:       rawptr,
 
 	// Capture, playback & decoded scrub frame:
 	capture:            Frame_Capture,
@@ -196,22 +207,57 @@ inspect_destroy :: proc(ctrl: ^Controller) {
 @(private = "file")
 resolve_hotkeys :: proc(ctrl: ^Controller) {
 	ctrl.shell_hk_len = 0
-	add :: proc(ctrl: ^Controller, hk: Hotkey, def: ui.Chord_Spec, action: u32) {
+	add :: proc(ctrl: ^Controller, hk: Hotkey, action: u32) {
 		if hk.disabled { return }
 		ch := hk.chord
-		if ch.code == .Unknown && ch.base == 0 {
-			ch = def
-		}
 		if ch.code == .Unknown && ch.base == 0 { return }
 		if ctrl.shell_hk_len < len(ctrl.shell_hotkeys) {
 			ctrl.shell_hotkeys[ctrl.shell_hk_len] = sh.Shell_Hotkey{chord = ch, action = action}
 			ctrl.shell_hk_len += 1
 		}
 	}
-	add(ctrl, ctrl.hotkeys_cfg.toggle_inspector, ui.Chord_Spec{code = .F12, exact_mods = true}, HOTKEY_ACTION_TOGGLE_INSPECTOR)
-	add(ctrl, ctrl.hotkeys_cfg.toggle_pick, ui.Chord_Spec{base = 'c', mods = ui.Mods_Ctrl | ui.Mods_Shift, exact_mods = true}, HOTKEY_ACTION_TOGGLE_PICK)
-	add(ctrl, ctrl.hotkeys_cfg.toggle_freeze, ui.Chord_Spec{base = 'f', mods = ui.Mods_Ctrl | ui.Mods_Shift, exact_mods = true}, HOTKEY_ACTION_TOGGLE_FREEZE)
-	add(ctrl, ctrl.hotkeys_cfg.toggle_capture, ui.Chord_Spec{}, HOTKEY_ACTION_TOGGLE_CAPTURE)
+	// Explicit chords work in any build. Unset chords get dev defaults only
+	// when CHIIB_INSPECT is enabled; a caller can disable defaults per chord.
+	when ui.CHIIB_INSPECT {
+		if !ctrl.hotkeys_cfg.toggle_inspector.disabled {
+			hk := ctrl.hotkeys_cfg.toggle_inspector
+			if hk.chord.code == .Unknown && hk.chord.base == 0 {
+				hk.chord = ui.Chord_Spec{code = .F12, exact_mods = true}
+			}
+			add(ctrl, hk, HOTKEY_ACTION_TOGGLE_INSPECTOR)
+		}
+		if !ctrl.hotkeys_cfg.toggle_pick.disabled {
+			hk := ctrl.hotkeys_cfg.toggle_pick
+			if hk.chord.code == .Unknown && hk.chord.base == 0 {
+				hk.chord = ui.Chord_Spec{base = 'c', mods = ui.Mods_Ctrl | ui.Mods_Shift, exact_mods = true}
+			}
+			add(ctrl, hk, HOTKEY_ACTION_TOGGLE_PICK)
+		}
+		if !ctrl.hotkeys_cfg.toggle_freeze.disabled {
+			hk := ctrl.hotkeys_cfg.toggle_freeze
+			if hk.chord.code == .Unknown && hk.chord.base == 0 {
+				hk.chord = ui.Chord_Spec{base = 'f', mods = ui.Mods_Ctrl | ui.Mods_Shift, exact_mods = true}
+			}
+			add(ctrl, hk, HOTKEY_ACTION_TOGGLE_FREEZE)
+		}
+	} else {
+		add(ctrl, ctrl.hotkeys_cfg.toggle_inspector, HOTKEY_ACTION_TOGGLE_INSPECTOR)
+		add(ctrl, ctrl.hotkeys_cfg.toggle_pick, HOTKEY_ACTION_TOGGLE_PICK)
+		add(ctrl, ctrl.hotkeys_cfg.toggle_freeze, HOTKEY_ACTION_TOGGLE_FREEZE)
+	}
+	add(ctrl, ctrl.hotkeys_cfg.toggle_capture, HOTKEY_ACTION_TOGGLE_CAPTURE)
+}
+
+// inspect_set_tick_callback registers a UI-thread callback invoked once per
+// shell step while a host is attached, including frozen/skipped frames.
+inspect_set_tick_callback :: proc(
+	ctrl: ^Controller,
+	cb: proc(ctx: ^ui.Context, user: rawptr),
+	user: rawptr = nil,
+) {
+	if ctrl == nil { return }
+	ctrl.tick_cb = cb
+	ctrl.tick_user = user
 }
 
 // inspect_attach registers `ctrl` with `s` via the public shell.Frame_Hook seam.
@@ -234,6 +280,7 @@ inspect_attach :: proc(ctrl: ^Controller, s: ^sh.Shell) {
 		},
 		on_frame_start = hook_on_frame_start,
 		on_frame       = hook_on_frame,
+		on_tick        = hook_on_tick,
 		hotkeys        = ctrl.shell_hotkeys[:ctrl.shell_hk_len],
 		on_hotkey      = hook_on_hotkey,
 		user           = ctrl,
@@ -346,22 +393,26 @@ inspect_clear_dll_views :: proc(ctrl: ^Controller) {
 hook_get_ctx :: proc(s: ^sh.Shell, key: sh.Window_Key, user: rawptr) -> ^ui.Context {
 	_ = s; _ = key
 	ctrl := cast(^Controller)user
-	if ctrl == nil || !ctrl.open || !ctrl.overlay_inited { return nil }
-	return &ctrl.overlay_ctx
+	if ctrl == nil || !ctrl.overlay_inited { return nil }
+	// A hidden controller still owns an overlay context while armed for a
+	// remote pick so target pointer events can be intercepted without drawing
+	// the overlay panel.
+	if ctrl.open || ctrl.pick_armed { return &ctrl.overlay_ctx }
+	return nil
 }
 
 @(private = "file")
 hook_frozen :: proc(s: ^sh.Shell, key: sh.Window_Key, user: rawptr) -> bool {
 	_ = s; _ = key
 	ctrl := cast(^Controller)user
-	return ctrl != nil && ctrl.open && (ctrl.frozen || ctrl.scrub_index >= 0)
+	return ctrl != nil && (ctrl.frozen || ctrl.scrub_index >= 0)
 }
 
 @(private = "file")
 hook_pick_armed :: proc(s: ^sh.Shell, key: sh.Window_Key, user: rawptr) -> bool {
 	_ = s; _ = key
 	ctrl := cast(^Controller)user
-	return ctrl != nil && ctrl.open && ctrl.pick_armed
+	return ctrl != nil && ctrl.pick_armed
 }
 
 @(private = "file")
@@ -464,12 +515,22 @@ hook_on_hotkey :: proc(s: ^sh.Shell, key: sh.Window_Key, action: u32, user: rawp
 }
 
 @(private = "file")
+hook_on_tick :: proc(s: ^sh.Shell, key: sh.Window_Key, ctx: ^ui.Context, now_ms: i64, user: rawptr) {
+	_ = s; _ = key; _ = now_ms
+	ctrl := cast(^Controller)user
+	if ctrl != nil && ctrl.tick_cb != nil {
+		ctrl.tick_cb(ctx, ctrl.tick_user)
+	}
+}
+
+@(private = "file")
 hook_on_frame_start :: proc(s: ^sh.Shell, key: sh.Window_Key, ctx: ^ui.Context, frame_seq: u64, now_ms: i64, user: rawptr) {
 	ctrl := cast(^Controller)user
 	if ctrl == nil { return }
-	// Keep instrumentation flags synced with active inspector / capture state.
-	ctx.inspect_enabled = ctrl.open || ctrl.capture.enabled
-	ctx.profile_enabled = ctrl.open || ctrl.capture.enabled
+	// Keep instrumentation flags synced with active inspector/capture/remote host.
+	remote_on := ctrl.tick_cb != nil || ctrl.frozen
+	ctx.inspect_enabled = ctrl.open || ctrl.capture.enabled || remote_on
+	ctx.profile_enabled = ctrl.open || ctrl.capture.enabled || remote_on
 	if ctrl.capture.enabled {
 		capture_snapshot_early_events(&ctrl.capture, ctx)
 		if capture_should_request_thumb(&ctrl.capture, now_ms) {
@@ -482,6 +543,7 @@ hook_on_frame_start :: proc(s: ^sh.Shell, key: sh.Window_Key, ctx: ^ui.Context, 
 hook_on_frame :: proc(s: ^sh.Shell, key: sh.Window_Key, obs: sh.Frame_Observation, user: rawptr) {
 	ctrl := cast(^Controller)user
 	if ctrl == nil { return }
+	ctrl.last_wake = obs.wake
 	// Harvest any completed pre-overlay thumbnails.
 	for {
 		ready, ok := sh.shell_thumb_poll(s, key)
@@ -503,7 +565,49 @@ hook_on_frame :: proc(s: ^sh.Shell, key: sh.Window_Key, obs: sh.Frame_Observatio
 hook_overlay_build :: proc(s: ^sh.Shell, key: sh.Window_Key, overlay_ctx: ^ui.Context, app_ctx: ^ui.Context, user: rawptr) {
 	_ = s; _ = key
 	ctrl := cast(^Controller)user
-	if ctrl == nil || !ctrl.open { return }
+	if ctrl == nil { return }
+	if !ctrl.open {
+		// Hidden remote pick gate: the shell routes the next pointer press here
+		// (the app receives only a Pointer_Left notification). Resolve it
+		// against the last completed frame and disarm.
+		if ctrl.pick_armed {
+			tr: ^ui.Frame_Tree = nil
+			if app_ctx != nil {
+				tr = ui.cur_tree(app_ctx)
+				// During an app build the current tree is mid-declaration; the
+				// previous buffer is the last completed frame.
+				if app_ctx.in_frame { tr = ui.prev_tree(app_ctx) }
+			}
+			hit := false
+			for ev in overlay_ctx.events {
+				if ev.kind == .Press {
+					idx := ui.inspect_hit_pick(tr, ev.pos, ctrl.include_layout)
+					if idx >= 0 && tr != nil && int(idx) < len(tr.nodes) {
+						ctrl.pinned_node = idx
+						ctrl.pinned_key = tr.nodes[idx].key
+						hit = true
+					} else {
+						ctrl.pinned_node = -1
+						ctrl.pinned_key = 0
+					}
+					ctrl.pick_armed = false
+					ctrl.hover_node = -1
+					ctrl.overlay_dirty = true
+					break
+				}
+			}
+			if !ctrl.pick_armed {
+				// Consume all events routed to the hidden pick gate so they cannot
+				// leak into a later overlay open.
+				for _, ei in overlay_ctx.events {
+					overlay_ctx.events[ei].consumed = true
+				}
+				_ = hit
+				ctrl.pick_serial += 1
+			}
+		}
+		return
+	}
 	ctrl.overlay_dirty = false
 	inspector_build_overlay(ctrl, overlay_ctx, app_ctx)
 }

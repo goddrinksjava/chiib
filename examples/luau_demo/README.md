@@ -12,12 +12,18 @@ sh scripts/build-luau-shim.sh
 ## Run
 
 ```sh
-odin run examples/luau_demo -collection:chiib=. -o:none
+# dev build: enables remote script.reload for `chiib push` and the companion
+chiib run examples/luau_demo --inspect
+# or directly:
+odin run examples/luau_demo -collection:chiib=. -define:CHIIB_INSPECT=true -o:none
 ```
 
+Building without `-define:CHIIB_INSPECT=true` omits the remote inspector server.
 Push edits explicitly from another terminal (add `--watch` only if you want continuous updates):
 ```sh
 chiib push examples/luau_demo/applet.luau
+# discard preserved state and start from applet defaults:
+chiib push examples/luau_demo/applet.luau --fresh
 # or, opt-in continuous push while editing:
 chiib push examples/luau_demo/applet.luau --watch
 ```

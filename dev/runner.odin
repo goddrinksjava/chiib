@@ -13,13 +13,14 @@ Run_Config :: struct {
 	backend:     string,      // "", "auto", "vulkan", "software"
 	abis:        []string,    // Android ABIs (e.g. {"arm64", "x86_64"}); empty = manifest or "arm64"
 	android_pkg: string,      // Android package id; empty = manifest or "org.chiib.app"
-	inspect:     bool,        // pass -define:CHIIB_INSPECT=true on standalone runs
+	inspect:     bool,        // pass -define:CHIIB_INSPECT=true (desktop standalone / Android APK)
 	extra_flags: []string,
 }
 
 // Managed_Process tracks a desktop app process launched by `start_app`.
 Managed_Process :: struct {
 	handle:    os.Process,
+	pid:       int,
 	running:   bool,
 	target_id: string,
 	app_dir:   string,
@@ -452,6 +453,7 @@ start_desktop_app :: proc(
 	}
 	return Managed_Process{
 		handle    = p,
+		pid       = p.pid,
 		running   = true,
 		target_id = strings.clone("desktop", allocator),
 		app_dir   = strings.clone(cfg.app_dir, allocator),
@@ -476,11 +478,14 @@ build_android_apk :: proc(
 	script := fmt.tprintf("%s/scripts/build-android-apk.sh", root)
 	apk := len(out_apk) > 0 ? strings.clone(out_apk, allocator) : fmt.aprintf("%s/build/%s.apk", root, filepath.base(cfg.app_dir), allocator = allocator)
 
-	argv := make([dynamic]string, 0, 10, context.temp_allocator)
+	argv := make([dynamic]string, 0, 12, context.temp_allocator)
 	append(&argv, "sh", script, cfg.app_dir, "--out", apk)
 	if len(cfg.abis) > 0 {
 		joined := strings.join(cfg.abis, ",", context.temp_allocator)
 		append(&argv, "--abi", joined)
+	}
+	if cfg.inspect {
+		append(&argv, "--inspect")
 	}
 
 	st, out, err_b, perr := os.process_exec(os.Process_Desc{
@@ -496,8 +501,8 @@ build_android_apk :: proc(
 }
 
 // run_android_app builds an APK with `build_android_apk`, installs it onto
-// `cfg.target_id`, launches `org.chiib.ChiibActivity`, and sets up
-// `adb forward` on port 9229 for remote inspection.
+// `cfg.target_id`, launches `org.chiib.ChiibActivity`, and (when `cfg.inspect`
+// is set) forwards port 9229 for remote inspection.
 run_android_app :: proc(cfg: Run_Config, allocator := context.allocator) -> (ok: bool, err_msg: string) {
 	apk_path, bok, berr := build_android_apk(cfg, "", context.temp_allocator)
 	if !bok { return false, strings.clone(berr, allocator) }
@@ -518,7 +523,9 @@ run_android_app :: proc(cfg: Run_Config, allocator := context.allocator) -> (ok:
 		allocator,
 	)
 	if !inst_ok { return false, inst_err }
-	_ = adb_forward(cfg.target_id, 9229, 9229)
+	if cfg.inspect {
+		_ = adb_forward(cfg.target_id, 9229, 9229)
+	}
 	return true, ""
 }
 

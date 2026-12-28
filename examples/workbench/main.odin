@@ -19,6 +19,7 @@ import t "chiib:text"
 import hot "chiib:hot"
 import http "chiib:http"
 import ins "chiib:inspect"
+import remote "chiib:inspect/remote"
 import http_ins "chiib:http/inspect"
 
 TAB_TITLES := [?]string{"schema.sql", "notes.md", "queries.sql", "scratch.txt"}
@@ -120,6 +121,7 @@ State :: struct {
 
 	http_client:      http.Client,
 	http_inited:      bool,
+	net_remote:       ^remote.Server,
 	active_calls:     [dynamic]^http.Call,
 	last_http_status: [96]u8,
 	last_http_len:    int,
@@ -159,13 +161,25 @@ workbench_http_init :: proc(st: ^State, al := context.allocator) {
 	http.client_init(&st.http_client, http.Client_Config{timeout_ms = 12_000}, al)
 	st.active_calls = make([dynamic]^http.Call, 0, 8, al)
 	st.http_inited = true
-	if ctrl := ins.inspect_from_hot(); ctrl != nil {
-		_ = http_ins.attach(&st.http_client, ctrl, owner_gen = hot.generation(), allocator = al)
+	when ui.CHIIB_INSPECT {
+		if ctrl := ins.inspect_from_hot(); ctrl != nil {
+			ni := http_ins.attach(&st.http_client, ctrl, owner_gen = hot.generation(), allocator = al)
+			if rs := cast(^remote.Server)hot.remote_server(); rs != nil {
+				http_ins.attach_remote_bridge(ni, rs)
+				st.net_remote = rs
+			}
+		}
 	}
 }
 
 @(private = "file")
 workbench_http_shutdown :: proc(st: ^State) {
+	when ui.CHIIB_INSPECT {
+		if st.net_remote != nil {
+			http_ins.detach_remote_bridge(st.net_remote)
+			st.net_remote = nil
+		}
+	}
 	if !st.http_inited { return }
 	for c in st.active_calls { http.call_destroy(c) }
 	delete(st.active_calls)

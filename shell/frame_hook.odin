@@ -56,12 +56,18 @@ Overlay_Hook :: struct {
 	wants_frame: proc(s: ^Shell, key: Window_Key, now_ms: i64, user: rawptr) -> bool,
 }
 
+// Frame_Tick_Proc runs on the UI thread once per shell step, even when the app
+// frame itself is frozen or skipped (before freeze/overlay gating). Hosts use
+// it to pump remote inspector/RPC work while frozen or parked.
+Frame_Tick_Proc :: #type proc(s: ^Shell, key: Window_Key, ctx: ^ui.Context, now_ms: i64, user: rawptr)
+
 // Frame_Hook registers optional overlay, frame-start/post-present observation,
-// and global hotkey interception callbacks on a Shell.
+// tick, and global hotkey interception callbacks on a Shell.
 Frame_Hook :: struct {
 	overlay:        Overlay_Hook,
 	on_frame_start: Frame_Start_Proc,
 	on_frame:       Frame_Hook_Proc,
+	on_tick:        Frame_Tick_Proc,
 	hotkeys:        []Shell_Hotkey,
 	on_hotkey:      Frame_Hotkey_Proc,
 	user:           rawptr,

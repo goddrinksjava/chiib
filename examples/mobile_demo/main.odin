@@ -12,6 +12,7 @@ package main
 import "core:fmt"
 import "core:os"
 import inspect "chiib:inspect"
+import logging "chiib:logging"
 import remote "chiib:inspect/remote"
 import plug "chiib:plugin"
 import sh "chiib:shell"
@@ -22,7 +23,8 @@ import mob "chiib:widgets/mobile"
 
 State :: struct {
 	store:        stor.Store,
-	logs:         inspect.Log_Ring,
+	logs:         logging.Log_Ring,
+	inspector:      inspect.Controller,
 	remote_srv:   remote.Server,
 	shell_handle: sh.Shell_Handle,
 	nav:          mob.Nav_Stack,
@@ -45,6 +47,11 @@ wake_remote :: proc(user: rawptr) {
 	if st != nil { sh.handle_request_frame(st.shell_handle) }
 }
 
+tick_remote :: proc(ctx: ^ui.Context, user: rawptr) {
+	st := cast(^State)user
+	if st != nil { _ = remote.server_poll(&st.remote_srv, ctx, &st.inspector, &st.logs) }
+}
+
 persist_prefs :: proc(st: ^State) {
 	_ = stor.kv_set(&st.store, "dark_mode", st.dark_mode)
 	_ = stor.kv_set(&st.store, "saved_count", st.saved_count)
@@ -52,7 +59,6 @@ persist_prefs :: proc(st: ^State) {
 
 build :: proc(ctx: ^ui.Context, state_raw: rawptr) {
 	st := cast(^State)state_raw
-	_ = remote.server_poll(&st.remote_srv, ctx, nil, &st.logs)
 
 	theme := st.dark_mode ? mob.theme_material3_dark() : mob.theme_material3_light()
 	route, _, _ := mob.nav_stack_step(ctx, &st.nav)
@@ -72,7 +78,7 @@ build :: proc(ctx: ^ui.Context, state_raw: rawptr) {
 					if wdg.button(ctx, ui.key(ctx, "inc"), "Increment & Save to chiib:storage", .Primary) {
 						st.saved_count += 1
 						persist_prefs(st)
-						inspect.log_ring_push(&st.logs, .Info, "storage", fmt.tprintf("saved_count=%d", st.saved_count))
+						logging.log_ring_push(&st.logs, .Info, "storage", fmt.tprintf("saved_count=%d", st.saved_count))
 						mob.snackbar_show(&st.snackbar, ctx.now_ms, fmt.tprintf("Saved count: %d", st.saved_count), "Undo")
 					}
 					if wdg.button(ctx, ui.key(ctx, "open_dlg"), "Show Alert Dialog", .Danger) {
@@ -170,16 +176,26 @@ main :: proc() {
 		plug.value_destroy(v)
 	}
 
-	inspect.log_ring_init(&st.logs)
-	defer inspect.log_ring_destroy(&st.logs)
+	logging.log_ring_init(&st.logs)
+	defer logging.log_ring_destroy(&st.logs)
 	mob.nav_stack_init(&st.nav, "home")
 	defer mob.nav_stack_destroy(&st.nav)
 	defer mob.snackbar_destroy(&st.snackbar)
 
-	if remote.server_start(&st.remote_srv, {app_name = "mobile_demo", port = 9229, wake = wake_remote, wake_user = &st}) {
-		fmt.printf("mobile_demo: Remote Inspector listening on 127.0.0.1:%d token=%s\n", st.remote_srv.port, st.remote_srv.token)
+	when ui.CHIIB_INSPECT {
+		inspect.inspect_init(&st.inspector, allocator = context.allocator)
+		inspect.inspect_state_register(&st.inspector, "saved_count", &st.saved_count)
+		inspect.inspect_set_tick_callback(&st.inspector, tick_remote, &st)
+		if remote.server_start(&st.remote_srv, {app_name = "mobile_demo", port = 9229, dev_mode = true, wake = wake_remote, wake_user = &st}) {
+			fmt.printf("mobile_demo: Remote Inspector listening on 127.0.0.1:%d token=%s\n", st.remote_srv.port, st.remote_srv.token)
+		}
 	}
-	defer remote.server_stop(&st.remote_srv)
+	defer {
+		when ui.CHIIB_INSPECT {
+			remote.server_stop(&st.remote_srv)
+			inspect.inspect_destroy(&st.inspector)
+		}
+	}
 
 	font_path := ""
 	if env := os.get_env_alloc("CHIIB_FONT", context.allocator); env != "" { font_path = env }
@@ -191,6 +207,7 @@ main :: proc() {
 		os.exit(1)
 	}
 	st.shell_handle = sh.shell_handle(&s)
+	when ui.CHIIB_INSPECT { inspect.inspect_attach(&st.inspector, &s) }
 	defer sh.shell_deinit(&s)
 	if err := sh.open_window(&s, "chiib Mobile Demo", "chiib-mobile-demo", 390, 844); err != .None {
 		fmt.eprintf("mobile_demo: window failed (%v)\n", err)

@@ -18,6 +18,7 @@ import "core:log"
 import "core:mem"
 import "core:net"
 import "core:os"
+import "core:path/filepath"
 import "core:strings"
 import "core:sync"
 import "core:thread"
@@ -26,6 +27,7 @@ import ui "chiib:ui"
 import sh "chiib:shell"
 import hot "chiib:hot"
 import ins "chiib:inspect"
+import remote "chiib:inspect/remote"
 import vk_backend "chiib:backends/vulkan"
 
 Kept_Entry :: struct {
@@ -88,6 +90,9 @@ Host :: struct {
 	inspector:         ins.Controller,
 	inspect_handles:   [dynamic]ins.State_Handle,
 	inspect_log_data:  ins.Logger_Data,
+
+	remote_srv:        remote.Server,
+	remote_started:    bool,
 
 	// IPC state (loopback TCP acceptor thread -> main thread handoff)
 	pid:             int,
@@ -397,6 +402,7 @@ load_and_swap :: proc(h: ^Host, prebuilt_so: string = "") -> (ok: bool, err_msg:
 		status         = host_status_cb,
 		generation     = gen,
 		inspector      = &h.inspector,
+		remote_server  = h.remote_started ? &h.remote_srv : nil,
 		default_logger = h.default_logger,
 	}
 
@@ -480,6 +486,7 @@ host_reset_state :: proc(h: ^Host) -> (ok: bool, err_msg: string) {
 		status         = host_status_cb,
 		generation     = sl.generation,
 		inspector      = &h.inspector,
+		remote_server  = h.remote_started ? &h.remote_srv : nil,
 		default_logger = h.default_logger,
 	}
 	h.init_slot = saved_active
@@ -493,6 +500,20 @@ host_reset_state :: proc(h: ^Host) -> (ok: bool, err_msg: string) {
 	}
 	sh.shell_mark_all_dirty(&h.shell)
 	return true, ""
+}
+
+@(private = "file")
+host_remote_wake :: proc(user: rawptr) {
+	h := cast(^Host)user
+	if h != nil { sh.handle_request_frame(h.shell_handle) }
+}
+
+@(private = "file")
+host_remote_tick :: proc(ctx: ^ui.Context, user: rawptr) {
+	h := cast(^Host)user
+	if h != nil && h.remote_started {
+		_ = remote.server_poll(&h.remote_srv, ctx, &h.inspector, &h.inspector.log_ring)
+	}
 }
 
 @(private = "file")
@@ -819,6 +840,17 @@ main :: proc() {
 	ins.inspect_attach(&h.inspector, &h.shell)
 	h.default_logger = ins.inspect_logger(&h.inspect_log_data, &h.inspector, "app", h.default_logger)
 	context.logger = h.default_logger
+	if remote.server_start(&h.remote_srv, {
+		app_name = filepath.base(h.app_dir),
+		port = 0,
+		dev_mode = true,
+		wake = host_remote_wake,
+		wake_user = &h,
+	}, h.allocator) {
+		h.remote_started = true
+		ins.inspect_set_tick_callback(&h.inspector, host_remote_tick, &h)
+	}
+	defer if h.remote_started { remote.server_stop(&h.remote_srv) }
 	host_sync_logger(&h)
 	defer {
 		delete(h.inspect_handles)

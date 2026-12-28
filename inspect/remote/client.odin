@@ -107,6 +107,7 @@ response_destroy :: proc(r: ^Rpc_Response, allocator := context.allocator) {
 	delete(r.hello.platform, allocator)
 	for n in r.tree {
 		delete(n.text, allocator)
+		delete(n.debug_name, allocator)
 		delete(n.file, allocator)
 	}
 	delete(r.tree, allocator)
@@ -125,8 +126,24 @@ response_destroy :: proc(r: ^Rpc_Response, allocator := context.allocator) {
 	delete(r.logs, allocator)
 	for sp in r.profile.spans {
 		delete(sp.name, allocator)
+		delete(sp.file, allocator)
 	}
 	delete(r.profile.spans, allocator)
+	for sp in r.profile_spans {
+		delete(sp.name, allocator)
+		delete(sp.file, allocator)
+	}
+	delete(r.profile_spans, allocator)
+	for t in r.log_tags { delete(t, allocator) }
+	delete(r.log_tags, allocator)
+	for e in r.extensions {
+		delete(e.name, allocator)
+		delete(e.tab_label, allocator)
+		delete(e.tab_tooltip, allocator)
+	}
+	delete(r.extensions, allocator)
+	delete(r.capture_blob, allocator)
+	delete(r.capture_rgba, allocator)
 	delete(r.ext_out, allocator)
 	delete(r.debug.source, allocator)
 	delete(r.debug_json, allocator)

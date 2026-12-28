@@ -20,6 +20,7 @@ Opts :: struct {
 	as_json:      bool,
 	target:       string,
 	session:      string,
+	pid:          int,
 	host:          string,
 	port:          int,
 	token:         string,
@@ -41,6 +42,7 @@ Opts :: struct {
 	no_vendor:     bool,
 	inspect_def:   bool,
 	watch:         bool,
+	fresh:         bool,
 	app_arg:       string,
 	cmd:           string,
 	pos:           [dynamic]string,
@@ -65,13 +67,15 @@ Project:
 Build & run:
   run [<app_dir>] [flags]           Run app (reads chiib.json when <app_dir> omitted)
   build-apk [<app_dir>] [flags]     Build Android APK using chiib.json (abis/permissions)
-  push [<file.luau>] [--watch]      Explicitly push Luau source (reads luau_entry from chiib.json)
+  push [<file.luau>] [--watch] [--fresh]
+                                    Explicitly push Luau source (reads luau_entry; --fresh discards module state)
   devtools [--app <dir>]            Launch native chiib-inspect companion window
   debug [<app_dir>] [--target ID]   Prepare Odin LLDB debug binary (desktop) or lldb-server (Android)
 
 Targets & devices:
   devices                           List desktop and connected Android targets
   sessions                          List live chiib-hot and remote-inspector sessions
+  stop [--pid N] [--target ID]      Stop a chiib-hot host, --pid process, or Android app
   android pair <addr> <code>        Pair an Android device wirelessly with a code
   android connect <addr>            Connect ADB over Wi-Fi
   android emulators                 List Android emulator AVDs
@@ -334,21 +338,24 @@ cmd_run :: proc(o: ^Opts) -> int {
 				app:    string `json:"app"`,
 			}
 			print_json(Out{ok = true, target = cfg.target_id, app = cfg.app_dir})
-		} else {
+		} else if o.inspect_def {
 			fmt.printf("chiib: launched on %s (remote inspector forwarded on 127.0.0.1:9229)\n", cfg.target_id)
+		} else {
+			fmt.printf("chiib: launched on %s (remote inspector disabled; pass --inspect for dev builds)\n", cfg.target_id)
 		}
 		return 0
 	}
 
 	if o.as_json {
-		_, err_msg := dev.start_desktop_app(cfg, false, context.temp_allocator)
+		proc_h, err_msg := dev.start_desktop_app(cfg, false, context.temp_allocator)
 		if len(err_msg) > 0 { return fail(o, fmt.tprintf("run: %s", err_msg)) }
 		Out :: struct {
 			ok:     bool   `json:"ok"`,
 			target: string `json:"target"`,
 			app:    string `json:"app"`,
+			pid:    int    `json:"pid,omitempty"`,
 		}
-		print_json(Out{ok = true, target = "desktop", app = cfg.app_dir})
+		print_json(Out{ok = true, target = "desktop", app = cfg.app_dir, pid = proc_h.pid})
 		return 0
 	}
 	proc_h, err_msg := dev.start_desktop_app(cfg, true, context.temp_allocator)
@@ -375,7 +382,7 @@ cmd_push :: proc(o: ^Opts) -> int {
 			if !o.as_json { fmt.eprintln("chiib: push: no live remote inspector session found") }
 			return false
 		}
-		pok, perr := dev.push_luau_file(sess, path, o.module_name, context.temp_allocator)
+		pok, perr := dev.push_luau_file(sess, path, o.module_name, context.temp_allocator, o.fresh)
 		if !pok {
 			if !o.as_json { fmt.eprintf("chiib: push: %s\n", perr) }
 			return false
@@ -608,6 +615,54 @@ cmd_android :: proc(o: ^Opts) -> int {
 	}
 }
 
+cmd_stop :: proc(o: ^Opts) -> int {
+	if o.pid > 0 {
+		p, oerr := os.process_open(o.pid)
+		if oerr != nil { return fail(o, fmt.tprintf("stop: cannot open pid %d: %v", o.pid, oerr)) }
+		_ = os.process_kill(p)
+		_, _ = os.process_wait(p)
+		if o.as_json {
+			Out :: struct { ok: bool `json:"ok"`, pid: int `json:"pid"` }
+			print_json(Out{ok = true, pid = o.pid})
+		} else {
+			fmt.printf("stopped pid %d\n", o.pid)
+		}
+		return 0
+	}
+	m, pdir, has_m := resolve_manifest_defaults(o)
+	target := o.target
+	if len(target) > 0 && target != "desktop" {
+		pkg := len(o.android_pkg) > 0 ? o.android_pkg : (has_m ? m.android.pkg : "")
+		if len(pkg) == 0 { return fail(o, "stop: no android package (set android.package in chiib.json or pass --package)") }
+		ok, msg := dev.adb_force_stop(target, pkg, context.temp_allocator)
+		if !ok { return fail(o, fmt.tprintf("stop: %s", msg)) }
+		if o.as_json {
+			Out :: struct { ok: bool `json:"ok"`, target: string `json:"target"`, pkg: string `json:"package"` }
+			print_json(Out{ok = true, target = target, pkg = pkg})
+		} else {
+			fmt.println(msg)
+		}
+		return 0
+	}
+	// Desktop: ask a live chiib-hot host (matching --session/app or unique) to quit.
+	sessions := dev.discover_sessions(context.temp_allocator)
+	defer dev.sessions_destroy(&sessions, context.temp_allocator)
+	sel := o.session
+	if len(sel) == 0 && has_m && len(m.name) > 0 { sel = m.name }
+	if s, ok := dev.resolve_session(sessions[:], sel, .Hot_Host); ok {
+		_, rok := dev.hot_ipc_call(s, "quit", "", "", context.temp_allocator)
+		if !rok { return fail(o, "stop: chiib-hot IPC quit failed") }
+		if o.as_json {
+			Out :: struct { ok: bool `json:"ok"`, session: string `json:"session"` }
+			print_json(Out{ok = true, session = s.id})
+		} else {
+			fmt.printf("stopped chiib-hot host %s\n", s.id)
+		}
+		return 0
+	}
+	return fail(o, "stop: no live chiib-hot host found; pass --pid <pid> or --target <adb_serial>")
+}
+
 cmd_debug :: proc(o: ^Opts) -> int {
 	m, pdir, has_m := resolve_manifest_defaults(o)
 	app_dir := len(o.pos) > 0 ? o.pos[0] : ""
@@ -761,6 +816,11 @@ run :: proc() -> int {
 			o.inspect_def = true; i += 1
 		case a == "--watch" || a == "-w":
 			o.watch = true; i += 1
+		case a == "--fresh":
+			o.fresh = true; i += 1
+		case a == "--pid" && i + 1 < len(args):
+			if n, ok := strconv.parse_int(args[i + 1]); ok { o.pid = n }
+			i += 2
 		case a == "--target" && i + 1 < len(args):
 			o.target = args[i + 1]; i += 2
 		case a == "--session" && i + 1 < len(args):
@@ -824,6 +884,7 @@ run :: proc() -> int {
 	case "build-apk":  return cmd_build_apk(&o)
 	case "devices":    return cmd_devices(&o)
 	case "sessions":   return cmd_sessions(&o)
+	case "stop":       return cmd_stop(&o)
 	case "run":        return cmd_run(&o)
 	case "push":       return cmd_push(&o)
 	case "open":       return cmd_open(&o)

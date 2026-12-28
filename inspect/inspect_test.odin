@@ -399,16 +399,23 @@ test_controller_hotkeys_freeze_and_all_tabs :: proc(tst: ^testing.T) {
 	}
 
 	ctrl: Controller
-	inspect_init(&ctrl, Capture_Config{max_bytes = 64 * 1024, thumbs = {disabled = true}})
+	inspect_init(
+		&ctrl,
+		Capture_Config{max_bytes = 64 * 1024, thumbs = {disabled = true}},
+		hotkeys = Inspector_Hotkeys{
+			toggle_inspector = {chord = ui.Chord_Spec{code = .F12, exact_mods = true}},
+			toggle_freeze    = {chord = ui.Chord_Spec{base = 'f', mods = ui.Mods_Ctrl | ui.Mods_Shift, exact_mods = true}},
+		},
+	)
 	defer inspect_destroy(&ctrl)
 	inspect_attach(&ctrl, &s)
 
-	// F12 opens inspector and is consumed (app receives nothing).
+	// Configured F12 opens inspector and is consumed (app receives nothing).
 	sh.shell_push_event(&s, sh.Window_Key(1), ui.Event{kind = .Key, code = .F12})
 	testing.expect(tst, ctrl.open, "F12 opens inspector")
 	testing.expect_value(tst, len(s.ctx.events), 0)
 
-	// Ctrl+Shift+F freezes; subsequent events route exclusively to overlay_ctx, not app_ctx.
+	// Configured Ctrl+Shift+F freezes; subsequent events route exclusively to overlay_ctx, not app_ctx.
 	sh.shell_push_event(&s, sh.Window_Key(1), ui.Event{kind = .Key, base = 'f', mods = ui.Mods_Ctrl | ui.Mods_Shift})
 	testing.expect(tst, ctrl.frozen, "Ctrl+Shift+F freezes")
 	sh.shell_push_event(&s, sh.Window_Key(1), ui.Event{kind = .Press, pos = {10, 10}, button = .Left})
@@ -421,6 +428,32 @@ test_controller_hotkeys_freeze_and_all_tabs :: proc(tst: ^testing.T) {
 		ui.begin_frame(&ctrl.overlay_ctx, {800, 600}, 1, i64(tab * 16))
 		inspector_build_overlay(&ctrl, &ctrl.overlay_ctx, &s.ctx)
 		_ = ui.end_frame(&ctrl.overlay_ctx)
+	}
+}
+
+@(test)
+test_controller_default_hotkeys_follow_build_mode :: proc(tst: ^testing.T) {
+	s: sh.Shell
+	ui.init(&s.ctx)
+	defer {
+		ui.destroy_context(&s.ctx)
+		r.cmdlist_free(&s.single_present_cmds)
+		delete(s.single_thumb_scratch)
+	}
+
+	ctrl: Controller
+	inspect_init(&ctrl, Capture_Config{max_bytes = 64 * 1024, thumbs = {disabled = true}})
+	defer inspect_destroy(&ctrl)
+	inspect_attach(&ctrl, &s)
+
+	// Dev builds default F12 on; release builds leave it unbound.
+	sh.shell_push_event(&s, sh.Window_Key(1), ui.Event{kind = .Key, code = .F12})
+	when ui.CHIIB_INSPECT {
+		testing.expect(tst, ctrl.open, "dev build binds F12 by default")
+		testing.expect_value(tst, len(s.ctx.events), 0)
+	} else {
+		testing.expect(tst, !ctrl.open, "release build leaves F12 unbound")
+		testing.expect_value(tst, len(s.ctx.events), 1)
 	}
 }
 
@@ -688,4 +721,73 @@ test_extension_registration_log_ring_and_focus_jump :: proc(tst: ^testing.T) {
 	inspect_unregister_extensions_owner(&ctrl, 7)
 	testing.expect(tst, es.destroyed && len(ctrl.extensions) == 0 && ctrl.active_tab == 0,
 		"owner_gen unregister calls on_destroy and clamps active_tab")
+}
+
+@(test)
+test_hidden_remote_pick_intercepts_target_pointer :: proc(tst: ^testing.T) {
+	s: sh.Shell
+	ui.init(&s.ctx)
+	defer {
+		ui.destroy_context(&s.ctx)
+		r.cmdlist_free(&s.single_present_cmds)
+		delete(s.single_thumb_scratch)
+	}
+	ctrl: Controller
+	inspect_init(&ctrl, Capture_Config{max_bytes = 64 * 1024, thumbs = {disabled = true}})
+	defer inspect_destroy(&ctrl)
+	inspect_attach(&ctrl, &s)
+	// Hidden controller: no overlay panel, remote pick gate only.
+	ctrl.open = false
+
+	// Last completed app frame with a clickable box.
+	s.ctx.inspect_enabled = true
+	ui.begin_frame(&s.ctx, {400, 300}, 1, 0)
+	ui.column(&s.ctx, ui.Options{key = ui.key_from(0, "root"), width = ui.sizing_fixed(400), height = ui.sizing_fixed(300)})
+	box_idx := ui.box(&s.ctx, ui.Options{key = ui.key_from(0, "btn"), width = ui.sizing_fixed(200), height = ui.sizing_fixed(100), clickable = true})
+	ui.end(&s.ctx)
+	_ = ui.end_frame(&s.ctx)
+	box_key := ui.cur_tree(&s.ctx).nodes[box_idx].key
+
+	ctrl.pick_armed = true
+	sh.shell_push_event(&s, sh.Window_Key(1), ui.Event{kind = .Press, pos = {50, 50}, button = .Left})
+	testing.expect(tst, len(ctrl.overlay_ctx.events) > 0, "press routed to overlay gate")
+
+	// The shell invokes the overlay build hook between overlay begin/end_frame.
+	ui.begin_frame(&ctrl.overlay_ctx, {400, 300}, 1, 16)
+	s.frame_hook.overlay.build(&s, sh.Window_Key(1), &ctrl.overlay_ctx, &s.ctx, s.frame_hook.user)
+	_ = ui.end_frame(&ctrl.overlay_ctx)
+
+	testing.expect(tst, !ctrl.pick_armed, "pick disarms after press")
+	testing.expect_value(tst, ctrl.pick_serial, u64(1))
+	testing.expect(tst, ctrl.pinned_node == box_idx, "picked node matches hit box")
+	testing.expect_value(tst, ctrl.pinned_key, box_key)
+	testing.expect_value(tst, len(ctrl.overlay_ctx.events), 0)
+}
+
+@(test)
+test_workspace_panel_renders_all_tabs :: proc(tst: ^testing.T) {
+	ctx: ui.Context
+	ui.init(&ctx)
+	defer ui.destroy_context(&ctx)
+
+	ctrl: Controller
+	inspect_init(&ctrl, Capture_Config{max_bytes = 64 * 1024, thumbs = {disabled = true}})
+	defer inspect_destroy(&ctrl)
+
+	view := Panel_View{
+		state_hint = "No remote state.",
+		capture_w = 400,
+		capture_h = 300,
+	}
+	for tab in 0 ..< 7 {
+		ctrl.active_tab = i32(tab)
+		ui.begin_frame(&ctx, {900, 700}, 1, i64(tab * 16))
+		inspect_build_workspace(&ctrl, &ctx, view)
+		testing.expect_value(tst, ui.end_frame(&ctx), ui.Error.None)
+	}
+	// Settings panel in workspace mode as well.
+	ctrl.settings_open = true
+	ui.begin_frame(&ctx, {900, 700}, 1, 200)
+	inspect_build_workspace(&ctrl, &ctx, view)
+	testing.expect_value(tst, ui.end_frame(&ctx), ui.Error.None)
 }

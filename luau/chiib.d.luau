@@ -237,5 +237,6 @@ declare chiib: {
 		),
 		default: <T>(schema: Schema<T>) -> T,
 		migrate: <T>(schema: Schema<T>, old_value: any) -> T,
+		merge_defaults: <T>(old_value: any, defaults: T) -> T,
 	},
 }

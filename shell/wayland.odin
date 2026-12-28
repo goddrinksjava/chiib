@@ -488,10 +488,22 @@ handle_step_status :: proc(status: Step_Status, win: ^pl.Window, surf_w, surf_h:
 	return true
 }
 
+// take_cross_thread_wake drains pending worker wake signals (Wayland eventfd
+// and atomic flag); host loops mark their window schedule dirty when true.
+@(private = "package")
+take_cross_thread_wake :: proc(s: ^Shell) -> bool {
+	if s == nil { return false }
+	woken := false
+	if s.disp != nil && pl.display_take_woken(wl_disp(s)) { woken = true }
+	if sync.atomic_exchange(&s.wake_flag, u32(0)) != 0 { woken = true }
+	return woken
+}
+
 // run drives the loop until close. build declares frames. The loop is
 // event-driven: it rebuilds and presents only when input, resize, wake
 // deadlines, or pending paint state require a frame; an idle window
-// parks in pump with no timeout.
+// parks in pump with no timeout. Cross-thread wakes mark the single
+// schedule dirty before the next shell_step so parked apps rebuild.
 run :: proc(s: ^Shell, build: Build_Proc, state: rawptr) -> Error {
 	win := wl_win(s)
 	ctx := &s.ctx
@@ -499,6 +511,9 @@ run :: proc(s: ^Shell, build: Build_Proc, state: rawptr) -> Error {
 	s.single_sched = Frame_Schedule{dirty = true, presented_once = false}
 	hidden_built := false
 	for !win.close_requested {
+		if sync.atomic_exchange(&s.wake_flag, u32(0)) != 0 {
+			s.single_sched.dirty = true
+		}
 		sync_window_resize(win, &s.single_surface_w, &s.single_surface_h, &s.single_surface_scale, &s.single_surface_resized, &s.single_sched, false)
 		s.single_surface_configured = win.configured
 		s.single_surface_attached = win.surface != nil
@@ -516,7 +531,9 @@ run :: proc(s: ^Shell, build: Build_Proc, state: rawptr) -> Error {
 		if nd < 0 { return .Display_Lost } // protocol/display error: surface lost (v1 exits typed)
 		if s.disp != nil {
 			_ = pl.dbus_pump(wl_disp(s))
-			_ = pl.display_take_woken(wl_disp(s))
+		}
+		if take_cross_thread_wake(s) {
+			s.single_sched.dirty = true
 		}
 		if win.close_requested { break }
 		was_suspended := win.suspended
@@ -1559,7 +1576,7 @@ shell_tick_multi :: proc(
 		shell_mark_all_dirty(s)
 	}
 	forward_atspi_actions(s)
-	if pl.display_take_woken(wl_disp(s)) || sync.atomic_exchange(&s.wake_flag, u32(0)) != 0 {
+	if take_cross_thread_wake(s) {
 		shell_mark_all_dirty(s)
 	}
 

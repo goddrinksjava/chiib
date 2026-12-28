@@ -51,19 +51,20 @@ chiib devtools [--app <dir>] [--session <id>] [--host h] [--port p] [--token t]
 chiib debug [<app_dir>] [--target <desktop|adb_serial>] [--abi <abi>] [--inspect] [--json]
 ```
 
-- `run` reads `entry`, `hot`, `backend`, and `android.*` from `chiib.json` when `<app_dir>` is omitted. Desktop launches block until the app exits (except with `--json`, which starts the app and prints its launch info); Android builds, installs, launches, and forwards the inspector port on `9229`.
-- `build-apk` uses `android.abis`, `android.package`, and `android/AndroidManifest.xml` from `chiib.json`, building through `scripts/build-android-apk.sh`.
-- `devtools` starts the native `chiib-inspect` window; `chiib-inspect --help` lists its direct connection flags.
+- `run` reads `entry`, `hot`, `backend`, and `android.*` from `chiib.json` when `<app_dir>` is omitted. Desktop launches block until the app exits (except with `--json`, which starts the app in the background and prints its launch info including `pid`); Android builds, installs, and launches the APK. Pass `--inspect` to enable the remote inspector for a dev run (desktop standalone builds compile with `CHIIB_INSPECT=true`; Android APKs build with the same define and forward port `9229`). Release builds without `--inspect` compile out inspector instrumentation and do not start the remote server.
+- `stop` terminates a desktop process by `--pid` (e.g. the `pid` printed by `chiib run --json`), stops an Android app with `--target <serial>` (using `android.package`), or sends `quit` to a live `chiib-hot` host.
+- `build-apk` uses `android.abis`, `android.package`, and `android/AndroidManifest.xml` from `chiib.json`, building a release APK through `scripts/build-android-apk.sh` (no inspector listener).
+- `devtools` starts the native `chiib-inspect` window; `chiib-inspect --help` lists its direct connection flags. See [inspector.md](inspector.md) for companion vs in-app overlay capabilities and limitations.
 - `debug` prepares an Odin debug binary for desktop LLDB or pushes/starts `lldb-server` on Android and prints the connection info.
 
 ### Luau push
 
 ```sh
-chiib push [<file.luau>] [--watch] [--module <name>]
+chiib push [<file.luau>] [--watch] [--fresh] [--module <name>]
            [--session <id|pid|app>] [--host h] [--port p] [--token t] [--json]
 ```
 
-`push` sends the file through the remote inspector's `script.reload` method using the target's live remote session. With no file argument it uses `luau_entry` from `chiib.json`. **Luau is never pushed or reloaded automatically**; `--watch` is an explicit opt-in continuous push loop.
+`push` sends the file through the remote inspector's `script.reload` method using the target's live remote session. With no file argument it uses `luau_entry` from `chiib.json`. Normally reload preserves module state via `migrate`/`schema`/`init()` defaults; `--fresh` discards old state and starts from the module's initial state. **Luau is never pushed or reloaded automatically**; `--watch` is an explicit opt-in continuous push loop.
 
 ### Targets and Android devices
 
@@ -124,15 +125,26 @@ chiib-rpc hot inspect <toggle|on|off|freeze|unfreeze|pick|capture>
 
 ### Remote inspector commands
 
+These commands require a target running a remote inspector server (a dev run
+built with `--inspect` / `-define:CHIIB_INSPECT=true`).
+
 ```sh
+chiib-rpc snapshot [--limit N]
 chiib-rpc hello
 chiib-rpc tree
 chiib-rpc state
 chiib-rpc profile
 chiib-rpc logs [--limit N] [--tag T]
+chiib-rpc logs clear
 chiib-rpc freeze
 chiib-rpc unfreeze
-chiib-rpc pick <x> <y>
+chiib-rpc pick <x> <y>              # hit-test last completed frame
+chiib-rpc pick begin|cancel|state   # direct pick from target app/phone
+chiib-rpc capture start|stop|clear|info|config [--max-bytes N] [--window-ms N]
+chiib-rpc capture frame <slot> --out frame.png [--max-side 640]
+chiib-rpc input move|press|release <x> <y> | key <code> | text <s>
+chiib-rpc ext list
+chiib-rpc ext call <name> <cmd> [arg]
 ```
 
 ### Global flags
@@ -161,7 +173,16 @@ It owns the window, backend, and two DLL slots (current + previous-good), migrat
 
 ## `chiib-inspect`
 
-Native DevTools Companion / Remote Inspector window with target picker, Run/Stop/Reload controls, and live Tree, State, Logs, and Profile views. For headless/scripted inspection use `chiib-rpc` instead.
+Native DevTools Companion / Remote Inspector window with target picker,
+attach/detach, Run/Stop/Reload controls, and the shared inspector workspace
+(Tree, Box, Profile flame graph, Input, State, Logs, Capture/Replay, and remote
+extension tabs). It attaches to `chiib:inspect/remote` targets (desktop dev
+builds, chiib-hot hosts, and Android via `adb forward`). Picking can be done in
+Tree or directly in the running app/phone via the Pick button; Capture records
+on the target and renders frame previews in the companion. Attached external
+apps show Detach instead of Run, and Stop only appears for apps the companion
+launched itself. For headless/scripted inspection use `chiib-rpc` instead. See
+[inspector.md](inspector.md) for the full capability matrix and extension model.
 
 ```text
 chiib-inspect [--app <dir>] [--session <id>] [--host <h> --port <p> --token <t>]
@@ -197,6 +218,7 @@ Defaults: `--pkg icons`, `--enum Icon`, `--flatness 0.12`. Output is a zero-allo
 ## Related documentation
 
 - [architecture.md](architecture.md) — package responsibilities and `chiib:dev` shared layer
+- [inspector.md](inspector.md) — overlay vs remote inspector vs DevTools Companion, hotkeys, and dev/release gating
 - [hot-reload.md](hot-reload.md) — `chiib-hot` DLL swap and failure contract
 - [luau.md](luau.md) — Luau scripting, schema reload, and explicit push behavior
 - [Extension README](../editors/vscode/README.md) — VS Code commands and settings

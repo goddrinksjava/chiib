@@ -7,14 +7,14 @@ import "core:thread"
 import http "chiib:http"
 import ins "chiib:inspect"
 
-@(private = "file")
+@(private = "package")
 Echo_Srv :: struct {
 	listener: net.TCP_Socket,
 	port:     int,
 	thr:      ^thread.Thread,
 }
 
-@(private = "file")
+@(private = "package")
 echo_srv_proc :: proc(t: ^thread.Thread) {
 	s := cast(^Echo_Srv)t.data
 	for _ in 0 ..< 2 {

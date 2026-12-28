@@ -144,3 +144,23 @@ launch_emulator :: proc(avd: string, allocator := context.allocator) -> (ok: boo
 	if perr != nil { return false, fmt.aprintf("failed to launch emulator: %v", perr, allocator = allocator) }
 	return true, ""
 }
+
+// adb_force_stop force-stops the Android package `pkg` on `serial`.
+adb_force_stop :: proc(serial, pkg: string, allocator := context.allocator) -> (ok: bool, message: string) {
+	if len(serial) == 0 || len(pkg) == 0 {
+		return false, strings.clone("adb force-stop: missing serial or package", allocator)
+	}
+	adb_bin, found := find_tool_binary("adb", context.temp_allocator)
+	if !found { return false, strings.clone("adb not found on PATH", allocator) }
+	st, out, err_b, perr := os.process_exec(os.Process_Desc{
+		command = {adb_bin, "-s", serial, "shell", "am", "force-stop", pkg},
+	}, context.temp_allocator)
+	msg := len(err_b) > 0 ? string(err_b) : string(out)
+	if perr != nil {
+		return false, fmt.aprintf("adb force-stop failed: %v", perr, allocator = allocator)
+	}
+	if st.exit_code != 0 {
+		return false, fmt.aprintf("adb force-stop failed: %s", strings.trim_space(msg), allocator = allocator)
+	}
+	return true, fmt.aprintf("stopped %s on %s", pkg, serial, allocator = allocator)
+}

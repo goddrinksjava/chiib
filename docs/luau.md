@@ -9,38 +9,81 @@ state hooks:
 --!strict
 type State = { count: number }
 
-local s = chiib.schema
-local schema: Schema<State> = s.object({
-	count = s.number(0),
-})
+local function init(): State
+	return { count = 0 }
+end
 
 local function frame(state: State)
 	ui.column({ pad = 16, gap = 12 }, function()
 		wdg.text("Count: " .. tostring(state.count))
-		if wdg.button("inc", "Increment", "primary") then
+		if wdg.button("inc", "Increment") then
 			state.count += 1
 		end
 	end)
 end
 
-return { schema = schema, frame = frame }
+return { init = init, frame = frame }
 ```
 
 - `frame(state)` (required) declares the UI every frame.
-- `schema` (optional) is the runtime `chiib.schema` tree used for default
-  state and hot-reload migration.
-- `init()` (optional) returns initial state; when both `init` and `schema`
-  exist, `init` supplies the initial state and `schema` drives migration.
-- `migrate(old, defaults)` (optional) overrides schema migration.
-- Without `schema` or `migrate`, reload preserves keys present in the new
-  `init()` defaults (a shallow merge). Use `schema` when array/nullable/union
-  fields need deterministic migration.
+- `init()` (optional) returns initial state.
+- `schema` (optional) is a runtime `chiib.schema` tree for strict shape
+  normalization and type-aware migration.
+- `migrate(old, defaults)` (optional) overrides schema/default migration.
+- Persistent state must live in the `state` table (or runtime-owned widget state
+  keyed by stable widget keys). Module globals, upvalues, and closures are
+  recreated on reload.
+
+## Hot reload and state preservation
+
+`chiib push` sends the script to a live target via `script.reload`; reloading
+compiles/validates the new module and atomically swaps it into place. If the new
+module fails to compile, init, validate its schema, or migrate, the previous
+live module and its state remain untouched. Runtime frame errors are isolated
+(see below) but state mutations made before the error are not rolled back.
+
+On a successful reload, state migration uses the first applicable rule:
+
+1. **`migrate(old, defaults)`** — fully custom migration. Runs instead of
+   schema/default merging. `defaults` is the new module's `init()` result, or
+   its schema default when there is no `init()`, or `nil` otherwise.
+2. **`schema` (`chiib.schema`)** — strict schema migration. Fields missing from
+   the new schema are dropped, new fields get schema defaults, nested objects
+   and arrays migrate recursively, and nullable/union fields use their declared
+   variants. Invalid schema or migration fails the reload atomically.
+3. **`init()` defaults** — recursive default-filling merge, requiring no schema:
+   existing scalar and array values are preserved, newly added fields (including
+   nested object fields) are filled from the defaults, and scalar type changes
+   fall back to the new default. Tables are treated as arrays when the default
+   table is a non-empty sequence; existing arrays are preserved as-is. Dynamic
+   keys already present in the old state are kept, so map-like state survives.
+4. **No state hooks** — old state is preserved unchanged (or `{}` on first load).
+
+For iteration, most state-shape changes only need `init()`: add/remove fields in
+the returned table and reload. Use `migrate()` for renames, transforms, or
+breaking changes, and `schema` when you want strict normalization or
+element-wise array migration.
+
+Use `chiib push --fresh <file.luau>` (or `script.reload` with
+`reset_state = true`) to discard old state and reinitialize from `init()`, the
+schema default, or an empty table. Remote `script.reload` requires a dev build
+with the remote inspector enabled (`chiib run --inspect` or
+`-define:CHIIB_INSPECT=true`).
+
+Reload also cancels pending timers belonging to the old module generation.
+State preservation is in-memory across reload only; it is not persisted across
+process restarts. Runtime-owned widget state (`Text_Input_State`, scroll states,
+list/grid states, mobile sheets/swipes/refresh) survives reload when widget keys
+are stable.
 
 ## Typed state and schema
 
-`type State` is static-only (Luau erases types at runtime). `Schema<T>` is
-parameterised by a phantom `_value` field used only for static inference, and
-the constructors propagate element types:
+`type State` is static-only (Luau erases types at runtime), so `init()` gives
+runtime defaults while `State` gives static typing. Keep them in sync; `--!strict`
+catches mismatches when the state shape changes.
+
+For strict schema migration, `chiib.schema` builds runtime schema trees with
+phantom typing for static analysis:
 
 ```lua
 local s = chiib.schema

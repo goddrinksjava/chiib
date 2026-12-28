@@ -176,6 +176,7 @@ profile_add_pause_us :: proc(ctx: ^Context, us: u32) {
 
 @(private)
 profile_frame_reset :: proc(ctx: ^Context) {
+	ctx.last_pass_timings = ctx.pass_timings
 	when CHIIB_INSPECT {
 		clear(&ctx.profile_stack)
 		ctx.pass_timings = {}

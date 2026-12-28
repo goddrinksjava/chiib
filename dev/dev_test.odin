@@ -100,7 +100,7 @@ test_discover_and_push_luau_end_to_end :: proc(t: ^testing.T) {
 		src:  string,
 	}
 	got: Got
-	remote.server_set_script_reloader(&srv, proc(name, src: string, user: rawptr, al: mem.Allocator) -> (bool, string) {
+	remote.server_set_script_reloader(&srv, proc(name, src: string, reset_state: bool, user: rawptr, al: mem.Allocator) -> (bool, string) {
 		g := cast(^Got)user
 		g.ok = true
 		g.name = name
@@ -203,8 +203,9 @@ test_manifest_and_android_xml_and_scaffold :: proc(t: ^testing.T) {
 	testing.expect(t, luau_err == nil)
 	luau_src := string(luau_bytes)
 	testing.expect(t, strings.contains(luau_src, "type State = {\n\tcount: number,\n}"))
-	testing.expect(t, strings.contains(luau_src, "local schema: Schema<State> = s.object("))
+	testing.expect(t, strings.contains(luau_src, "local function init(): State"))
 	testing.expect(t, strings.contains(luau_src, "local function frame(state: State)"))
+	testing.expect(t, strings.contains(luau_src, "init = init,"))
 
 	main_bytes, main_err := os.read_entire_file_from_path(fmt.tprintf("%s/src/main.odin", tmp), context.allocator)
 	defer delete(main_bytes)
@@ -213,6 +214,7 @@ test_manifest_and_android_xml_and_scaffold :: proc(t: ^testing.T) {
 	testing.expect(t, strings.contains(main_src, "on_log"))
 	testing.expect(t, strings.contains(main_src, "log.errorf"))
 	testing.expect(t, strings.contains(main_src, "wake = wake_remote"))
+	testing.expect(t, strings.contains(main_src, "when ui.CHIIB_INSPECT"))
 
 	// Pure desktop Odin project should NOT create an android/ folder.
 	tmp_desk := fmt.tprintf("/tmp/chiib-dev-desk-%d", os.get_pid())
@@ -228,10 +230,10 @@ test_shim_archive_url_uses_release_tag :: proc(t: ^testing.T) {
 	if v, ok := os.lookup_env("CHIIB_SHIMS_URL", context.temp_allocator); ok && len(v) > 0 {
 		return // explicit environment override takes precedence
 	}
-	url := shim_archive_url("0.3.0", context.temp_allocator)
-	testing.expect(t, strings.contains(url, "/releases/download/v0.3.0/chiib-shims-linux-x86_64.tar.gz"))
-	url_v := shim_archive_url("v0.3.0", context.temp_allocator)
-	testing.expect(t, strings.contains(url_v, "/releases/download/v0.3.0/"))
+	url := shim_archive_url("0.4.0", context.temp_allocator)
+	testing.expect(t, strings.contains(url, "/releases/download/v0.4.0/chiib-shims-linux-x86_64.tar.gz"))
+	url_v := shim_archive_url("v0.4.0", context.temp_allocator)
+	testing.expect(t, strings.contains(url_v, "/releases/download/v0.4.0/"))
 }
 
 @(test)

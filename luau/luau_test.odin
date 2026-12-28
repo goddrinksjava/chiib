@@ -762,3 +762,198 @@ return {
 	ui.end(&ctx)
 	testing.expect_value(t, ui.end_frame(&ctx), ui.Error.None)
 }
+
+@(test)
+test_init_defaults_deep_merge_and_type_heal :: proc(t: ^testing.T) {
+	rt: Runtime
+	testing.expect(t, init(&rt))
+	defer destroy(&rt)
+
+	logged: string
+	rt.on_log = proc(mod, msg: string, user: rawptr) {
+		out := (^string)(user)
+		delete(out^)
+		out^ = strings.clone(msg)
+	}
+	rt.log_user = &logged
+	defer delete(logged)
+
+	v1 := `
+local function init()
+	return {
+		count = 0,
+		profile = { name = "init", age = 1, theme = "dark" },
+		items = { "a", "b" },
+		tag = 1,
+	}
+end
+return {
+	init = init,
+	frame = function(st)
+		chiib.log(string.format("%d|%s|%d|%d|%s", st.count, st.profile.name, st.profile.age, #st.items, tostring(st.tag)))
+		st.count += 1
+		st.profile.name = "changed"
+	end,
+}
+`
+	mod_id, lerr := load_module(&rt, "merge.luau", v1)
+	testing.expect_value(t, lerr.kind, Error_Kind.None)
+
+	ctx: ui.Context
+	ui.keymap_init(&ctx)
+	defer ui.destroy_context(&ctx)
+	run_frame :: proc(rt: ^Runtime, ctx: ^ui.Context, id: Module_Id) {
+		ui.begin_frame(ctx, {400, 300}, 1, 0)
+		ui.column(ctx, ui.Options{key = ui.key_from(0, "host"), width = ui.fill(), height = ui.fill()})
+		_ = render(rt, ctx, id)
+		ui.end(ctx)
+		_ = ui.end_frame(ctx)
+	}
+	run_frame(&rt, &ctx, mod_id)
+	testing.expect_value(t, logged, "0|init|1|2|1")
+
+	// Adding nested fields and changing a field type needs no schema/migrate.
+	v2 := `
+local function init()
+	return {
+		count = 0,
+		profile = { name = "init", age = 1, theme = "dark", density = 2 },
+		items = { "x" },
+		tag = "tag",
+	}
+end
+return {
+	init = init,
+	frame = function(st)
+		chiib.log(string.format("%d|%s|%d|%d|%d|%s", st.count, st.profile.name, st.profile.age, st.profile.density, #st.items, st.tag))
+	end,
+}
+`
+	testing.expect_value(t, reload_module(&rt, mod_id, v2).kind, Error_Kind.None)
+	run_frame(&rt, &ctx, mod_id)
+	testing.expect_value(t, logged, "1|changed|1|2|2|tag")
+
+	// A throwing init() on reload leaves the live module and state intact.
+	bad := `return { init = function() error("init boom") end, frame = function(_st) end }`
+	rerr := reload_module(&rt, mod_id, bad)
+	testing.expect_value(t, rerr.kind, Error_Kind.Runtime)
+	testing.expect(t, strings.contains(rerr.message, "init boom"))
+	run_frame(&rt, &ctx, mod_id)
+	testing.expect_value(t, logged, "1|changed|1|2|2|tag")
+}
+
+@(test)
+test_custom_migrate_overrides_schema :: proc(t: ^testing.T) {
+	rt: Runtime
+	testing.expect(t, init(&rt))
+	defer destroy(&rt)
+
+	logged: string
+	rt.on_log = proc(mod, msg: string, user: rawptr) {
+		out := (^string)(user)
+		delete(out^)
+		out^ = strings.clone(msg)
+	}
+	rt.log_user = &logged
+	defer delete(logged)
+
+	v1 := `
+local s = chiib.schema
+local schema = s.object({ count = s.number(0) })
+return {
+	schema = schema,
+	init = function() return { count = 5 } end,
+	frame = function(st) chiib.log(tostring(st.count)) end,
+}
+`
+	mod_id, lerr := load_module(&rt, "migrate.luau", v1)
+	testing.expect_value(t, lerr.kind, Error_Kind.None)
+
+	ctx: ui.Context
+	ui.keymap_init(&ctx)
+	defer ui.destroy_context(&ctx)
+	run_frame :: proc(rt: ^Runtime, ctx: ^ui.Context, id: Module_Id) {
+		ui.begin_frame(ctx, {400, 300}, 1, 0)
+		ui.column(ctx, ui.Options{key = ui.key_from(0, "host"), width = ui.fill(), height = ui.fill()})
+		_ = render(rt, ctx, id)
+		ui.end(ctx)
+		_ = ui.end_frame(ctx)
+	}
+	run_frame(&rt, &ctx, mod_id)
+	testing.expect_value(t, logged, "5")
+
+	// migrate() overrides schema migration and receives schema defaults when
+	// no init() is present.
+	v2 := `
+local s = chiib.schema
+local schema = s.object({ count = s.number(0), extra = s.string("d") })
+return {
+	schema = schema,
+	migrate = function(old, defaults)
+		return { count = old.count * 10, extra = defaults.extra .. "!" }
+	end,
+	frame = function(st) chiib.log(string.format("%d|%s", st.count, st.extra)) end,
+}
+`
+	testing.expect_value(t, reload_module(&rt, mod_id, v2).kind, Error_Kind.None)
+	run_frame(&rt, &ctx, mod_id)
+	testing.expect_value(t, logged, "50|d!")
+}
+
+@(test)
+test_fresh_reload_resets_state :: proc(t: ^testing.T) {
+	rt: Runtime
+	testing.expect(t, init(&rt))
+	defer destroy(&rt)
+
+	logged: string
+	rt.on_log = proc(mod, msg: string, user: rawptr) {
+		out := (^string)(user)
+		delete(out^)
+		out^ = strings.clone(msg)
+	}
+	rt.log_user = &logged
+	defer delete(logged)
+
+	src := `
+local function init() return { count = 7 } end
+return {
+	init = init,
+	frame = function(st)
+		chiib.log(tostring(st.count))
+		st.count += 1
+	end,
+}
+`
+	mod_id, lerr := load_module(&rt, "fresh.luau", src)
+	testing.expect_value(t, lerr.kind, Error_Kind.None)
+
+	ctx: ui.Context
+	ui.keymap_init(&ctx)
+	defer ui.destroy_context(&ctx)
+	run_frame :: proc(rt: ^Runtime, ctx: ^ui.Context, id: Module_Id) {
+		ui.begin_frame(ctx, {400, 300}, 1, 0)
+		ui.column(ctx, ui.Options{key = ui.key_from(0, "host"), width = ui.fill(), height = ui.fill()})
+		_ = render(rt, ctx, id)
+		ui.end(ctx)
+		_ = ui.end_frame(ctx)
+	}
+	run_frame(&rt, &ctx, mod_id)
+	testing.expect_value(t, logged, "7")
+
+	// Normal reload preserves the incremented state.
+	testing.expect_value(t, reload_module(&rt, mod_id, src).kind, Error_Kind.None)
+	run_frame(&rt, &ctx, mod_id)
+	testing.expect_value(t, logged, "8")
+
+	// Fresh reload discards old state and starts from init().
+	testing.expect_value(t, reload_module(&rt, mod_id, src, true).kind, Error_Kind.None)
+	run_frame(&rt, &ctx, mod_id)
+	testing.expect_value(t, logged, "7")
+
+	// Fresh reload with no init/schema starts from an empty table.
+	empty := `return { frame = function(st) chiib.log(tostring(st.count)) end }`
+	testing.expect_value(t, reload_module(&rt, mod_id, empty, true).kind, Error_Kind.None)
+	run_frame(&rt, &ctx, mod_id)
+	testing.expect_value(t, logged, "nil")
+}

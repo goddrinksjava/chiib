@@ -57,6 +57,15 @@ chiib run --inspect
 
 Run `chiib doctor` to verify Odin, tools, Luau shims, Android SDK/NDK, and LSP setup.
 
+Dev inspection is opt-in at build time via `-define:CHIIB_INSPECT=true`
+(`chiib run --inspect`, or VS Code's default `chiib.runWithInspector`). Release
+builds and `chiib build-apk` omit debug names/profiling and scaffolded hosts do
+not start the remote inspector listener; inspector/RPC code is compiled out.
+The in-app overlay and native DevTools Companion now render the same inspector
+workspace (Tree, Box, flame graph, Input, State, Logs, Capture/Replay, remote
+extension tabs), with direct in-app picking on desktop/mobile and headless CLI
+equivalents via `chiib-rpc`. See [docs/inspector.md](docs/inspector.md).
+
 ## Optional Native Shims
 
 - **SVG / Lottie (`chiib:images`)**: builds a static ThorVG shim (requires `meson`, `ninja`, C++ compiler):
@@ -95,6 +104,7 @@ chiib run examples/mobile_demo --target <adb_serial>
 
 - Architecture: [docs/architecture.md](docs/architecture.md)
 - CLI tools: [docs/cli.md](docs/cli.md)
+- Inspector & DevTools Companion: [docs/inspector.md](docs/inspector.md)
 - Roadmap: [docs/roadmap.md](docs/roadmap.md)
 - Hot reload: [docs/hot-reload.md](docs/hot-reload.md)
 - Luau scripting: [docs/luau.md](docs/luau.md)

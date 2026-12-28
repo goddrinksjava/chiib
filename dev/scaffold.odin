@@ -289,10 +289,9 @@ type State = {{
 	count: number,
 }}
 
-local s = chiib.schema
-local schema: Schema<State> = s.object({{
-	count = s.number(0),
-}})
+local function init(): State
+	return {{ count = 0 }}
+end
 
 local function frame(state: State)
 	mobile.top_bar("top", "%s")
@@ -306,7 +305,7 @@ local function frame(state: State)
 end
 
 return {{
-	schema = schema,
+	init = init,
 	frame = frame,
 }}
 `, app_name, allocator = al)
@@ -320,10 +319,9 @@ type State = {{
 	count: number,
 }}
 
-local s = chiib.schema
-local schema: Schema<State> = s.object({{
-	count = s.number(0),
-}})
+local function init(): State
+	return {{ count = 0 }}
+end
 
 local function frame(state: State)
 	if chiib.platform == "android" then
@@ -340,7 +338,7 @@ local function frame(state: State)
 end
 
 return {{
-	schema = schema,
+	init = init,
 	frame = frame,
 }}
 `, app_name, app_name, allocator = al)
@@ -354,10 +352,9 @@ type State = {{
 	count: number,
 }}
 
-local s = chiib.schema
-local schema: Schema<State> = s.object({{
-	count = s.number(0),
-}})
+local function init(): State
+	return {{ count = 0 }}
+end
 
 local function frame(state: State)
 	ui.column({{ pad = 20, gap = 12 }}, function()
@@ -371,7 +368,7 @@ local function frame(state: State)
 end
 
 return {{
-	schema = schema,
+	init = init,
 	frame = frame,
 }}
 `, app_name, allocator = al)
@@ -454,6 +451,7 @@ when hot.CHIIB_HOT {{
 
 import "core:fmt"
 import inspect "chiib:inspect"
+import logging "chiib:logging"
 import remote "chiib:inspect/remote"
 import sh "chiib:shell"
 import ui "chiib:ui"
@@ -461,7 +459,8 @@ import wdg "chiib:widgets"
 import mob "chiib:widgets/mobile"
 
 State :: struct {{
-	logs:         inspect.Log_Ring,
+	logs:         logging.Log_Ring,
+	inspector:    inspect.Controller,
 	remote_srv:   remote.Server,
 	shell_handle: sh.Shell_Handle,
 	count:        int,
@@ -474,26 +473,41 @@ wake_remote :: proc(user: rawptr) {{
 	if st != nil {{ sh.handle_request_frame(st.shell_handle) }}
 }}
 
+tick_remote :: proc(ctx: ^ui.Context, user: rawptr) {{
+	st := cast(^State)user
+	if st != nil {{ _ = remote.server_poll(&st.remote_srv, ctx, &st.inspector, &st.logs) }}
+}}
+
 app_init :: proc(raw: rawptr) {{
 	st := cast(^State)raw
-	inspect.log_ring_init(&st.logs)
+	logging.log_ring_init(&st.logs)
+	when ui.CHIIB_INSPECT {{
+		inspect.inspect_init(&st.inspector, allocator = context.allocator)
+		inspect.inspect_state_register(&st.inspector, "count", &st.count)
+		inspect.inspect_set_tick_callback(&st.inspector, tick_remote, st)
+	}}
 	when ODIN_PLATFORM_SUBTARGET == .Android {{
 		if s := sh.shell_android_shell(); s != nil {{
 			st.shell_handle = sh.shell_handle(s)
+			when ui.CHIIB_INSPECT {{ inspect.inspect_attach(&st.inspector, s) }}
 		}}
 	}}
-	_ = remote.server_start(&st.remote_srv, {{app_name = "%s", port = 9229, dev_mode = true, wake = wake_remote, wake_user = st}})
+	when ui.CHIIB_INSPECT {{
+		_ = remote.server_start(&st.remote_srv, {{app_name = "%s", port = 9229, dev_mode = true, wake = wake_remote, wake_user = st}})
+	}}
 }}
 
 app_deinit :: proc(raw: rawptr) {{
 	st := cast(^State)raw
-	remote.server_stop(&st.remote_srv)
-	inspect.log_ring_destroy(&st.logs)
+	when ui.CHIIB_INSPECT {{
+		remote.server_stop(&st.remote_srv)
+		inspect.inspect_destroy(&st.inspector)
+	}}
+	logging.log_ring_destroy(&st.logs)
 }}
 
 build :: proc(ctx: ^ui.Context, raw: rawptr) {{
 	st := cast(^State)raw
-	_ = remote.server_poll(&st.remote_srv, ctx, nil, &st.logs)
 	compact := f32(ctx.avail.x) < 600
 	theme := mob.theme_material3_dark()
 	if wdg.theme_scope(ctx, &theme) {{
@@ -510,7 +524,7 @@ build :: proc(ctx: ^ui.Context, raw: rawptr) {{
 				wdg.text(ctx, fmt.tprintf("Count: %%d", st.count), .Title)
 				if wdg.button(ctx, ui.key(ctx, "tap"), "Increment", .Primary) {{
 					st.count += 1
-					inspect.log_ring_push(&st.logs, .Info, "app", fmt.tprintf("count=%%d", st.count))
+					logging.log_ring_push(&st.logs, .Info, "app", fmt.tprintf("count=%%d", st.count))
 				}}
 			}}
 		}}
@@ -536,6 +550,8 @@ when ODIN_PLATFORM_SUBTARGET == .Android {{
 		s: sh.Shell
 		if sh.shell_init(&s, context.allocator, "") != .None {{ return }}
 		g_state.shell_handle = sh.shell_handle(&s)
+		defer g_state.shell_handle = {{}}
+		when ui.CHIIB_INSPECT {{ inspect.inspect_attach(&g_state.inspector, &s) }}
 		defer sh.shell_deinit(&s)
 		if sh.open_window(&s, "%s", "%s", %d, %d) != .None {{ return }}
 		_ = sh.run(&s, build, &g_state)
@@ -561,6 +577,7 @@ import "core:log"
 import "core:mem"
 import "core:strings"
 import inspect "chiib:inspect"
+import logging "chiib:logging"
 import remote "chiib:inspect/remote"
 import luau "chiib:luau"
 import plug "chiib:plugin"
@@ -577,7 +594,8 @@ State :: struct {{
 	host:              capabilities.Host,
 	store:             stor.Store,
 	rt:                luau.Runtime,
-	logs:              inspect.Log_Ring,
+	logs:              logging.Log_Ring,
+	inspector:         inspect.Controller,
 	remote_srv:        remote.Server,
 	shell_handle:      sh.Shell_Handle,
 	dbg_bridge:        rawptr,
@@ -592,22 +610,27 @@ wake_remote :: proc(user: rawptr) {{
 	if st != nil {{ sh.handle_request_frame(st.shell_handle) }}
 }}
 
+tick_remote :: proc(ctx: ^ui.Context, user: rawptr) {{
+	st := cast(^State)user
+	if st != nil {{ _ = remote.server_poll(&st.remote_srv, ctx, &st.inspector, &st.logs) }}
+}}
+
 on_luau_log :: proc(mod, msg: string, user: rawptr) {{
 	st := cast(^State)user
 	if st == nil {{ return }}
-	inspect.log_ring_push(&st.logs, .Info, mod, msg)
+	logging.log_ring_push(&st.logs, .Info, mod, msg)
 	log.infof("[%%s] %%s", mod, msg)
 }}
 
-on_script_reload :: proc(name, src: string, user: rawptr, al: mem.Allocator) -> (bool, string) {{
+on_script_reload :: proc(name, src: string, reset_state: bool, user: rawptr, al: mem.Allocator) -> (bool, string) {{
 	st := cast(^State)user
-	rerr := luau.reload_module(&st.rt, st.mod_id, src)
+	rerr := luau.reload_module(&st.rt, st.mod_id, src, reset_state)
 	if rerr.kind != .None {{
-		inspect.log_ring_push(&st.logs, .Error, "luau", rerr.message)
+		logging.log_ring_push(&st.logs, .Error, "luau", rerr.message)
 		log.errorf("[luau] reload %%s failed: %%s", name, rerr.message)
 		return false, rerr.message
 	}}
-	inspect.log_ring_push(&st.logs, .Info, "luau", fmt.tprintf("reloaded %%s", name))
+	logging.log_ring_push(&st.logs, .Info, "luau", fmt.tprintf("reloaded %%s", name))
 	return true, ""
 }}
 
@@ -623,10 +646,15 @@ app_init :: proc(raw: rawptr) {{
 	}}
 	_ = stor.store_open(&st.store, {{root_dir = storage_root, namespace = "%s"}})
 	stor.register_plugin_methods(&st.reg, &st.store)
-	inspect.log_ring_init(&st.logs)
+	logging.log_ring_init(&st.logs)
+	when ui.CHIIB_INSPECT {{
+		inspect.inspect_init(&st.inspector, allocator = context.allocator)
+		inspect.inspect_set_tick_callback(&st.inspector, tick_remote, st)
+	}}
 	when ODIN_PLATFORM_SUBTARGET == .Android {{
 		if s := sh.shell_android_shell(); s != nil {{
 			st.shell_handle = sh.shell_handle(s)
+			when ui.CHIIB_INSPECT {{ inspect.inspect_attach(&st.inspector, s) }}
 		}}
 	}}
 	if !luau.init(&st.rt, {{plugins = &st.reg, on_log = on_luau_log, log_user = st}}) {{
@@ -638,25 +666,30 @@ app_init :: proc(raw: rawptr) {{
 		allowed_channels = {{"storage", "device", "clipboard", "haptics", "permissions", "launcher"}},
 	}})
 	if lerr.kind != .None {{
-		inspect.log_ring_push(&st.logs, .Error, "luau", lerr.message)
+		logging.log_ring_push(&st.logs, .Error, "luau", lerr.message)
 		log.errorf("[luau] load failed: %%s", lerr.message)
 		return
 	}}
 	st.mod_id = mod_id
 
-	if remote.server_start(&st.remote_srv, {{app_name = "%s", port = 9229, dev_mode = true, wake = wake_remote, wake_user = st}}) {{
-		remote.server_set_script_reloader(&st.remote_srv, on_script_reload, st)
-		luau.debug_attach_remote(&st.rt, &st.remote_srv, &st.dbg_bridge)
+	when ui.CHIIB_INSPECT {{
+		if remote.server_start(&st.remote_srv, {{app_name = "%s", port = 9229, dev_mode = true, wake = wake_remote, wake_user = st}}) {{
+			remote.server_set_script_reloader(&st.remote_srv, on_script_reload, st)
+			luau.debug_attach_remote(&st.rt, &st.remote_srv, &st.dbg_bridge)
+		}}
 	}}
 }}
 
 app_deinit :: proc(raw: rawptr) {{
 	st := cast(^State)raw
-	luau.debug_detach_remote(&st.rt, &st.remote_srv, &st.dbg_bridge)
-	remote.server_stop(&st.remote_srv)
+	when ui.CHIIB_INSPECT {{
+		luau.debug_detach_remote(&st.rt, &st.remote_srv, &st.dbg_bridge)
+		remote.server_stop(&st.remote_srv)
+		inspect.inspect_destroy(&st.inspector)
+	}}
 	luau.destroy(&st.rt)
 	delete(st.last_render_error)
-	inspect.log_ring_destroy(&st.logs)
+	logging.log_ring_destroy(&st.logs)
 	stor.store_close(&st.store)
 	capabilities.host_destroy(&st.host)
 	plug.registry_destroy(&st.reg)
@@ -664,7 +697,6 @@ app_deinit :: proc(raw: rawptr) {{
 
 build :: proc(ctx: ^ui.Context, raw: rawptr) {{
 	st := cast(^State)raw
-	_ = remote.server_poll(&st.remote_srv, ctx, nil, &st.logs)
 	if ui.column_scope(ctx, ui.Options{{
 		key = ui.key_from(0, "root"), width = ui.fill(), height = ui.fill(),
 		bg = wdg.current_theme(ctx).colors.background,
@@ -674,7 +706,7 @@ build :: proc(ctx: ^ui.Context, raw: rawptr) {{
 			if rerr.message != st.last_render_error {{
 				delete(st.last_render_error)
 				st.last_render_error = strings.clone(rerr.message)
-				inspect.log_ring_push(&st.logs, .Error, "luau", rerr.message)
+				logging.log_ring_push(&st.logs, .Error, "luau", rerr.message)
 				log.errorf("[luau] %%s", rerr.message)
 			}}
 			wdg.badge(ctx, "LUAU ERROR", .Error)
@@ -708,6 +740,8 @@ when ODIN_PLATFORM_SUBTARGET == .Android {{
 		s: sh.Shell
 		if sh.shell_init(&s, context.allocator, "") != .None {{ return }}
 		g_state.shell_handle = sh.shell_handle(&s)
+		defer g_state.shell_handle = {{}}
+		when ui.CHIIB_INSPECT {{ inspect.inspect_attach(&g_state.inspector, &s) }}
 		defer sh.shell_deinit(&s)
 		if sh.open_window(&s, "%s", "%s", %d, %d) != .None {{ return }}
 		_ = sh.run(&s, build, &g_state)

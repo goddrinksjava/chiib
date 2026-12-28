@@ -599,6 +599,7 @@ Frame_Preview_Data :: struct {
 	accent:      ui.Packed_Color,
 	font:        t.Font_Id,
 	font_sz:     ui.Px,
+	empty_text:  string,
 }
 
 @(private = "file")
@@ -608,7 +609,7 @@ frame_preview_draw :: proc(dl: ^ui.Draw_List, vp: ui.Rect, user: rawptr) {
 	ui.dl_rect(dl, {0, 0, vp.w, vp.h}, ui.linear(d.bg), rad, ui.linear(d.border), 1)
 
 	if (!d.has_tex && (d.cmds == nil || len(d.cmds.cmds) == 0)) || d.src_w <= 0 || d.src_h <= 0 {
-		msg := "No captured frame — interact with the app while recording"
+		msg := len(d.empty_text) > 0 ? d.empty_text : "No captured frame — interact with the app while recording"
 		tw := ui.Px(f32(len(msg)) * f32(d.font_sz) * 0.58)
 		ui.dl_text(dl, {max((vp.w - tw) * 0.5, 8), vp.h * 0.5 - 6}, msg, d.font, f32(d.font_sz), ui.linear(ui.pack_srgb8(140, 150, 170, 200)))
 		return
@@ -981,7 +982,7 @@ node_tree :: proc(ctrl: ^Controller, ctx: ^ui.Context, key: u64, tr: ^ui.Frame_T
 
 // node_details renders clickable ancestor breadcrumbs, visual box-model diagram,
 // and structured layout/sizing metadata for the pinned node in `tr`.
-node_details :: proc(ctrl: ^Controller, ctx: ^ui.Context, key: u64, tr: ^ui.Frame_Tree, scale: f32) {
+node_details :: proc(ctrl: ^Controller, ctx: ^ui.Context, key: u64, tr: ^ui.Frame_Tree, scale: f32, actions: Panel_Actions = {}) {
 	if tr == nil || ctrl.pinned_node < 0 || int(ctrl.pinned_node) >= len(tr.nodes) {
 		wdg.text(ctx, "Use Pick (Ctrl+Shift+C) or select a node in Tree.", .Caption)
 		return
@@ -1131,6 +1132,14 @@ node_details :: proc(ctrl: ^Controller, ctx: ^ui.Context, key: u64, tr: ^ui.Fram
 				prop_row(ctx, "Hit / Clip", fmt.aprintf("%v / %v", hm, cm, allocator = al), ui.key_from(key, "p_hc"))
 				if cp, has_c := find_container_params(tr, idx); has_c {
 					prop_row(ctx, "Container", fmt.aprintf("gap=%.0f  children=%d", f32(cp.gap), cp.child_count, allocator = al), ui.key_from(key, "p_ct"))
+				}
+				if dbg, has_d := ui.debug_node_find(tr, idx); has_d && len(dbg.loc.file_path) > 0 {
+					prop_row(ctx, "Source", fmt.aprintf("%s:%d", filepath.base(dbg.loc.file_path), dbg.loc.line, allocator = al), ui.key_from(key, "p_src"))
+					if actions.open_source != nil {
+						if wdg.button(ctx, ui.key_from(key, "open_src"), "Open in Editor", .Secondary) {
+							actions.open_source(actions.user, dbg.loc.file_path, dbg.loc.line)
+						}
+					}
 				}
 			}
 		}
@@ -1441,20 +1450,19 @@ profile_panel :: proc(ctrl: ^Controller, ctx: ^ui.Context, key: u64, tr: ^ui.Fra
 }
 
 // input_monitor renders structured cards for wake, pointer, modifiers, focus, and claimant.
-input_monitor :: proc(ctx: ^ui.Context, app_ctx: ^ui.Context, wake: ui.Wake_Reason) {
-	if app_ctx == nil { return }
+input_monitor :: proc(ctx: ^ui.Context, input: Panel_Input, wake: ui.Wake_Reason) {
 	al := ui.frame_allocator(ctx)
 	theme := wdg.current_theme(ctx)
 	IN_KEY :: u64(0x1A59EC75)
 	if ui.column_scope(ctx, ui.Options{width = ui.sizing_fill(1), height = ui.sizing_fit(), gap = ui.dp(ctx, 8)}) {
 		if ui.row_scope(ctx, ui.Options{width = ui.sizing_fill(1), height = ui.sizing_fit(), gap = ui.dp(ctx, 4), cross = .Center}) {
-			status_chip(ctx, "CTRL", theme.colors.accent, (app_ctx.mods & ui.Mods_Ctrl) != 0)
-			status_chip(ctx, "SHIFT", theme.colors.accent, (app_ctx.mods & ui.Mods_Shift) != 0)
-			status_chip(ctx, "ALT", theme.colors.accent, (app_ctx.mods & ui.Mods_Alt) != 0)
-			status_chip(ctx, "SUPER", theme.colors.accent, (app_ctx.mods & ui.Mods_Super) != 0)
+			status_chip(ctx, "CTRL", theme.colors.accent, (input.mods & ui.Mods_Ctrl) != 0)
+			status_chip(ctx, "SHIFT", theme.colors.accent, (input.mods & ui.Mods_Shift) != 0)
+			status_chip(ctx, "ALT", theme.colors.accent, (input.mods & ui.Mods_Alt) != 0)
+			status_chip(ctx, "SUPER", theme.colors.accent, (input.mods & ui.Mods_Super) != 0)
 			ui.box(ctx, ui.Options{width = ui.sizing_fill(1), height = ui.sizing_fixed(1)})
-			if app_ctx.grab_active { status_chip(ctx, "GRAB", theme.colors.warn) }
-			if app_ctx.pointer_locked { status_chip(ctx, "LOCKED", theme.colors.error) }
+			if input.grab_active { status_chip(ctx, "GRAB", theme.colors.warn) }
+			if input.pointer_locked { status_chip(ctx, "LOCKED", theme.colors.error) }
 		}
 
 		if ui.selection_area_scope(ctx, ui.Options{
@@ -1471,9 +1479,9 @@ input_monitor :: proc(ctx: ^ui.Context, app_ctx: ^ui.Context, wake: ui.Wake_Reas
 		}) {
 			if ui.column_scope(ctx, ui.Options{width = ui.sizing_fill(1), height = ui.sizing_fit(), gap = ui.dp(ctx, 5)}) {
 				prop_row(ctx, "Wake", fmt.aprintf("%v", wake, allocator = al), ui.key_from(IN_KEY, "wake"))
-				prop_row(ctx, "Pointer", fmt.aprintf("(%.1f, %.1f)  cursor=%v", f32(app_ctx.mouse.x), f32(app_ctx.mouse.y), app_ctx.cursor_shape, allocator = al), ui.key_from(IN_KEY, "ptr"))
-				prop_row(ctx, "Focus", fmt.aprintf("0x%X  (prev 0x%X)", app_ctx.focus_id, app_ctx.focus_id_prev, allocator = al), ui.key_from(IN_KEY, "foc"))
-				prop_row(ctx, "Claimant", fmt.aprintf("0x%X  seq=%d", app_ctx.claimant_key, app_ctx.claimant_seq, allocator = al), ui.key_from(IN_KEY, "clm"))
+				prop_row(ctx, "Pointer", fmt.aprintf("(%.1f, %.1f)  cursor=%v", f32(input.mouse.x), f32(input.mouse.y), input.cursor_shape, allocator = al), ui.key_from(IN_KEY, "ptr"))
+				prop_row(ctx, "Focus", fmt.aprintf("0x%X  (prev 0x%X)", input.focus_id, input.focus_id_prev, allocator = al), ui.key_from(IN_KEY, "foc"))
+				prop_row(ctx, "Claimant", fmt.aprintf("0x%X  seq=%d", input.claimant_key, input.claimant_seq, allocator = al), ui.key_from(IN_KEY, "clm"))
 			}
 		}
 	}
@@ -1481,9 +1489,10 @@ input_monitor :: proc(ctx: ^ui.Context, app_ctx: ^ui.Context, wake: ui.Wake_Reas
 
 // state_dump_pane renders the hierarchical State_Snapshot with widgets.tree,
 // inline summaries, inline RGBA color swatches, and k vs k-1 diff badges.
-state_dump_pane :: proc(ctrl: ^Controller, ctx: ^ui.Context, key: u64, snap: ^State_Snapshot) {
+state_dump_pane :: proc(ctrl: ^Controller, ctx: ^ui.Context, key: u64, snap: ^State_Snapshot, diff: []State_Diff_Kind, hint := "") {
 	if snap == nil || len(snap.nodes) == 0 {
-		wdg.text(ctx, "No app state registered. Call inspect.inspect_state_register(&ctrl, \"app\", &state).", .Caption)
+		msg := len(hint) > 0 ? hint : "No app state registered. Call inspect.inspect_state_register(&ctrl, \"app\", &state)."
+		wdg.text(ctx, msg, .Caption)
 		return
 	}
 	al := ui.frame_allocator(ctx)
@@ -1511,8 +1520,8 @@ state_dump_pane :: proc(ctrl: ^Controller, ctx: ^ui.Context, key: u64, snap: ^St
 		vstr := state_node_val(snap, sn)
 		lbl := len(vstr) > 0 ? fmt.aprintf("%s: %s", kstr, vstr, allocator = al) : kstr
 		badge := ""
-		if i < len(ctrl.state_diff) {
-			switch ctrl.state_diff[i] {
+		if i < len(diff) {
+			switch diff[i] {
 			case .Unchanged:
 			case .Added:         badge = "+"
 			case .Changed:       badge = "Δ"
@@ -1613,7 +1622,7 @@ settings_section_header :: proc(ctx: ^ui.Context, title: string, desc: string = 
 }
 
 @(private = "file")
-inspector_settings_panel :: proc(ctrl: ^Controller, ctx: ^ui.Context, key: u64, panel_w: ui.Px) {
+inspector_settings_panel :: proc(ctrl: ^Controller, ctx: ^ui.Context, key: u64, panel_w: ui.Px, mode: Panel_Mode = .Overlay, actions: Panel_Actions = {}) {
 	al := ui.frame_allocator(ctx)
 	theme := wdg.current_theme(ctx)
 	pos := ctrl.panel_cfg.position
@@ -1645,7 +1654,7 @@ inspector_settings_panel :: proc(ctrl: ^Controller, ctx: ^ui.Context, key: u64, 
 	render_sections :: proc(
 		ctrl: ^Controller, ctx: ^ui.Context, key: u64, al: mem.Allocator,
 		theme: ^wdg.Theme, pos: Inspector_Position, cur_mb: int, cur_win: i64,
-		ext_indices: []int,
+		ext_indices: []int, mode: Panel_Mode, actions: Panel_Actions,
 	) {
 		sec := ctrl.settings_section
 		sopts := ui.Scroll_Opts{
@@ -1670,22 +1679,24 @@ inspector_settings_panel :: proc(ctrl: ^Controller, ctx: ^ui.Context, key: u64, 
 						pad      = ui.dp_inset(ctx, 10, 8, 10, 8),
 						gap      = ui.dp(ctx, 8),
 					}) {
-						// Dock position
-						if ui.row_scope(ctx, ui.Options{width = ui.sizing_fill(1), height = ui.sizing_fit(), gap = ui.dp(ctx, 6), cross = .Center}) {
-							wdg.settings_row_label(ctx, "Dock position", "Window edge where the inspector attaches")
-							if ui.row_scope(ctx, ui.Options{width = ui.sizing_fit(), height = ui.sizing_fit(), gap = ui.dp(ctx, 3), cross = .Center}) {
-								if icon_button(ctx, ui.key_from(key, "d_l"), .Dock_Left, "Dock Left", pos == .Left, 0, false, 24, ctrl) {
-									ctrl.panel_cfg.position = .Left
-								}
-								if icon_button(ctx, ui.key_from(key, "d_b"), .Dock_Bottom, "Dock Bottom", pos == .Bottom, 0, false, 24, ctrl) {
-									ctrl.panel_cfg.position = .Bottom
-								}
-								if icon_button(ctx, ui.key_from(key, "d_r"), .Dock_Right, "Dock Right", pos == .Right, 0, false, 24, ctrl) {
-									ctrl.panel_cfg.position = .Right
+						// Dock position (overlay only)
+						if mode == .Overlay {
+							if ui.row_scope(ctx, ui.Options{width = ui.sizing_fill(1), height = ui.sizing_fit(), gap = ui.dp(ctx, 6), cross = .Center}) {
+								wdg.settings_row_label(ctx, "Dock position", "Window edge where the inspector attaches")
+								if ui.row_scope(ctx, ui.Options{width = ui.sizing_fit(), height = ui.sizing_fit(), gap = ui.dp(ctx, 3), cross = .Center}) {
+									if icon_button(ctx, ui.key_from(key, "d_l"), .Dock_Left, "Dock Left", pos == .Left, 0, false, 24, ctrl) {
+										ctrl.panel_cfg.position = .Left
+									}
+									if icon_button(ctx, ui.key_from(key, "d_b"), .Dock_Bottom, "Dock Bottom", pos == .Bottom, 0, false, 24, ctrl) {
+										ctrl.panel_cfg.position = .Bottom
+									}
+									if icon_button(ctx, ui.key_from(key, "d_r"), .Dock_Right, "Dock Right", pos == .Right, 0, false, 24, ctrl) {
+										ctrl.panel_cfg.position = .Right
+									}
 								}
 							}
+							panel_divider(ctx)
 						}
-						panel_divider(ctx)
 						// Pick anonymous layout boxes
 						if ui.row_scope(ctx, ui.Options{width = ui.sizing_fill(1), height = ui.sizing_fit(), gap = ui.dp(ctx, 8), cross = .Center}) {
 							wdg.settings_row_label(ctx, "Pick layout boxes", "Include anonymous row/column containers while picking")
@@ -1693,13 +1704,15 @@ inspector_settings_panel :: proc(ctrl: ^Controller, ctx: ^ui.Context, key: u64, 
 								ctrl.include_layout = !ctrl.include_layout
 							}
 						}
-						panel_divider(ctx)
-						// Panel collapse
-						if ui.row_scope(ctx, ui.Options{width = ui.sizing_fill(1), height = ui.sizing_fit(), gap = ui.dp(ctx, 8), cross = .Center}) {
-							wdg.settings_row_label(ctx, "Compact header", "Collapse the inspector body down to the top bar")
-							if seg_pill(ctx, ui.key_from(key, "col"), ctrl.collapsed ? "Expand" : "Collapse", ctrl.collapsed) {
-								ctrl.collapsed = !ctrl.collapsed
-								ctrl.settings_open = false
+						if mode == .Overlay {
+							panel_divider(ctx)
+							// Panel collapse
+							if ui.row_scope(ctx, ui.Options{width = ui.sizing_fill(1), height = ui.sizing_fit(), gap = ui.dp(ctx, 8), cross = .Center}) {
+								wdg.settings_row_label(ctx, "Compact header", "Collapse the inspector body down to the top bar")
+								if seg_pill(ctx, ui.key_from(key, "col"), ctrl.collapsed ? "Expand" : "Collapse", ctrl.collapsed) {
+									ctrl.collapsed = !ctrl.collapsed
+									ctrl.settings_open = false
+								}
 							}
 						}
 					}
@@ -1726,8 +1739,7 @@ inspector_settings_panel :: proc(ctrl: ^Controller, ctx: ^ui.Context, key: u64, 
 							mb_items := [3]wdg.Segmented_Item{{label = "16M"}, {label = "32M"}, {label = "64M"}}
 							if wdg.segmented_control(ctx, ui.key_from(key, "ring_mb"), mb_items[:], &mb_sel) {
 								mbs := [3]int{16, 32, 64}
-								capture_reconfigure(&ctrl.capture, mbs[clamp(int(mb_sel), 0, 2)] * 1024 * 1024, cur_win)
-								ctrl.scrub_index = -1; ctrl.decoded_slot = -1; ctrl.hover_decoded_slot = -1
+								panel_action_capture_reconfigure(ctrl, mbs[clamp(int(mb_sel), 0, 2)] * 1024 * 1024, cur_win, actions)
 							}
 						}
 						panel_divider(ctx)
@@ -1737,7 +1749,7 @@ inspector_settings_panel :: proc(ctrl: ^Controller, ctx: ^ui.Context, key: u64, 
 							win_items := [3]wdg.Segmented_Item{{label = "15s"}, {label = "30s"}, {label = "∞"}}
 							if wdg.segmented_control(ctx, ui.key_from(key, "win_seg"), win_items[:], &win_sel) {
 								wins := [3]i64{15_000, 30_000, -1}
-								capture_reconfigure(&ctrl.capture, len(ctrl.capture.ring.buf), wins[clamp(int(win_sel), 0, 2)])
+								panel_action_capture_reconfigure(ctrl, len(ctrl.capture.ring.buf), wins[clamp(int(win_sel), 0, 2)], actions)
 							}
 						}
 					}
@@ -1791,14 +1803,295 @@ inspector_settings_panel :: proc(ctrl: ^Controller, ctx: ^ui.Context, key: u64, 
 				render_nav(ctrl, ctx, key, ext_indices[:], true)
 			}
 			_ = ui.box(ctx, ui.Options{width = ui.sizing_fixed(1), height = ui.sizing_fill(1), bg = wdg.with_alpha(theme.colors.border_raised, 140), hit = .Ignore})
-			render_sections(ctrl, ctx, key, al, &theme, pos, cur_mb, cur_win, ext_indices[:])
+			render_sections(ctrl, ctx, key, al, &theme, pos, cur_mb, cur_win, ext_indices[:], mode, actions)
 		}
 	} else {
 		if ui.row_scope(ctx, ui.Options{width = ui.sizing_fill(1), height = ui.sizing_fit(), gap = ui.dp(ctx, 3), cross = .Center, clip = .Local}) {
 			render_nav(ctrl, ctx, key, ext_indices[:], false)
 		}
-		render_sections(ctrl, ctx, key, al, &theme, pos, cur_mb, cur_win, ext_indices[:])
+		render_sections(ctrl, ctx, key, al, &theme, pos, cur_mb, cur_win, ext_indices[:], mode, actions)
 	}
+}
+
+// --- Shared panel chrome & tab body -----------------------------------------
+
+@(private = "file")
+panel_top_row :: proc(
+	ctrl: ^Controller,
+	ctx: ^ui.Context,
+	key: u64,
+	view: ^Panel_View,
+	panel_w: ui.Px,
+	mode: Panel_Mode,
+	actions: Panel_Actions,
+) {
+	al := ui.frame_allocator(ctx)
+	theme := wdg.current_theme(ctx)
+	gear_key := ui.key_from(key, "gear")
+	if ui.row_scope(ctx, ui.Options{width = ui.sizing_fill(1), height = ui.sizing_fit(), gap = ui.dp(ctx, 4), cross = .Center}) {
+		if icon_button(ctx, ui.key_from(key, "pick"), .Pick, ctrl.pick_armed ? "Cancel pick (Esc)" : "Pick node from app", ctrl.pick_armed, theme.colors.info, false, 24, ctrl) {
+			panel_action_pick(ctrl, !ctrl.pick_armed, actions)
+		}
+		if icon_button(ctx, ui.key_from(key, "freeze"), view.target_frozen ? .Play : .Freeze, view.target_frozen ? "Resume app" : "Freeze app", view.target_frozen, theme.colors.warn, false, 24, ctrl) {
+			panel_action_freeze(ctrl, !view.target_frozen, actions)
+		}
+
+		v_divider(ctx, 16)
+
+		tab_defs := make([dynamic]Inspector_Tab_Def, 0, int(BUILTIN_TAB_COUNT) + len(ctrl.extensions), al)
+		append(&tab_defs,
+			Inspector_Tab_Def{icon = .Tab_Tree,    label = "Tree",  tooltip = "UI Node Tree"},
+			Inspector_Tab_Def{icon = .Tab_Details, label = "Box",   tooltip = "Box Model & Details"},
+			Inspector_Tab_Def{icon = .Tab_Profile, label = "Prof",  tooltip = "Profiler & Flame Graph"},
+			Inspector_Tab_Def{icon = .Tab_Input,   label = "In",    tooltip = "Input & Focus"},
+			Inspector_Tab_Def{icon = .Tab_State,   label = "State", tooltip = "App State"},
+			Inspector_Tab_Def{icon = .Tab_Logs,    label = "Logs",  tooltip = "Log Stream"},
+			Inspector_Tab_Def{icon = .Tab_Capture, label = "Cap",   tooltip = "Frame Capture & Replay"},
+		)
+		for &ext in ctrl.extensions {
+			if tb, has_tab := ext.tab.?; has_tab {
+				bc := 0
+				bcol: ui.Packed_Color = 0
+				if tb.badge != nil {
+					bc, bcol = tb.badge(ext.user)
+				}
+				append(&tab_defs, Inspector_Tab_Def{
+					icon        = tb.icon,
+					draw_icon   = tb.draw_icon,
+					icon_user   = ext.user,
+					label       = tb.label,
+					tooltip     = len(tb.tooltip) > 0 ? tb.tooltip : tb.label,
+					badge_count = bc,
+					badge_color = bcol,
+				})
+			}
+		}
+		compact_tabs := panel_w < ui.dp(ctx, 560) || len(tab_defs) > 8
+		if icon_tab_bar(ctx, ui.key_from(key, "tabs"), tab_defs[:], &ctrl.active_tab, compact_tabs, ctrl) {
+			ctrl.settings_open = false
+		}
+
+		ui.box(ctx, ui.Options{width = ui.sizing_fill(1), height = ui.sizing_fixed(1)})
+
+		if ctrl.scrub_index >= 0 {
+			if icon_button(ctx, ui.key_from(key, "live"), .Live, fmt.aprintf("Replaying #%d — click for Live", ctrl.scrub_index + 1, allocator = al), true, theme.colors.ok, false, 24, ctrl) {
+				ctrl.scrub_index = -1
+				ctrl.frozen = false
+				ctrl.playing = false
+			}
+		}
+		if icon_button(ctx, gear_key, .Settings, ctrl.settings_open ? "Close settings (Esc)" : "Inspector settings", ctrl.settings_open, 0, false, 24, ctrl) {
+			ctrl.settings_open = !ctrl.settings_open
+			if ctrl.settings_open { ctrl.collapsed = false }
+		}
+		if mode == .Overlay {
+			if icon_button(ctx, ui.key_from(key, "cls"), .Close, "Close inspector", false, 0, false, 24, ctrl) {
+				ctrl.open = false
+				ctrl.settings_open = false
+				ctrl.frozen = false
+				ctrl.pick_armed = false
+				ctrl.hover_node = -1
+				ctrl.tree_hover_node = -1
+				ctrl.scrub_index = -1
+				ctrl.playing = false
+				controller_mark_dirty(ctrl)
+				if actions.close != nil { actions.close(actions.user) }
+			}
+		}
+	}
+}
+
+@(private = "file")
+panel_logs_tab :: proc(ctrl: ^Controller, ctx: ^ui.Context, key: u64, view: ^Panel_View, actions: Panel_Actions, mode: Panel_Mode) {
+	log_lines := view.logs
+	log_tags := view.log_tags
+	using_ring := view.log_ring != nil && len(log_lines) == 0
+	if using_ring {
+		log_lines, log_tags = log_ring_sync_ui(view.log_ring)
+	}
+	if ui.row_scope(ctx, ui.Options{width = ui.sizing_fill(1), height = ui.sizing_fit(), gap = ui.dp(ctx, 5), cross = .Center}) {
+		ti_opts := wdg.text_input_default()
+		ti_opts.placeholder = "Filter logs…"
+		res := wdg.text_input(ctx, ui.key_from(key, "l_srch"), ui.Options{
+			width  = ui.sizing_fill(1),
+			height = ui.sizing_fixed(ui.dp(ctx, 24)),
+		}, ti_opts, &ctrl.log_filter.search)
+		if res.changed {
+			ctrl.log_filter.filter_gen += 1
+		}
+		if using_ring || actions.log_clear != nil {
+			v_divider(ctx, 16)
+			if icon_button(ctx, ui.key_from(key, "l_clr"), .Clear, "Clear logs", false, wdg.current_theme(ctx).colors.error, len(log_lines) == 0, 24, ctrl) {
+				if view.log_ring != nil {
+					log_ring_clear(view.log_ring)
+					ctrl.log_state.selected = -1
+					ctrl.log_filter.detail_open = false
+				} else if actions.log_clear != nil {
+					actions.log_clear(actions.user)
+				}
+			}
+		}
+	}
+	_ = wdg.log_filter_bar(ctx, ui.key_from(key, "l_flt"), &ctrl.log_filter, wdg.Log_Filter_Opts{tags = log_tags, show_search = false})
+	_ = wdg.log_view(ctx, ui.key_from(key, "l_view"), &ctrl.log_state, log_lines, true, {}, {}, &ctrl.log_filter)
+	det_out := wdg.log_detail_pane(ctx, ui.key_from(key, "l_detail"), &ctrl.log_state, &ctrl.log_filter, log_lines)
+	if det_out.jumped {
+		inspect_focus_extension_item(ctrl, det_out.jump_ref.ext_id, det_out.jump_ref.item_id)
+	}
+}
+
+@(private = "file")
+panel_tab_body :: proc(
+	ctrl: ^Controller,
+	ctx: ^ui.Context,
+	key: u64,
+	view: ^Panel_View,
+	panel_w: ui.Px,
+	panel_h: ui.Px,
+	mode: Panel_Mode,
+	actions: Panel_Actions,
+) {
+	if ctrl.settings_open {
+		inspector_settings_panel(ctrl, ctx, ui.key_from(key, "settings"), panel_w, mode, actions)
+		return
+	}
+	switch Inspector_Tab(ctrl.active_tab) {
+	case .Tree:
+		node_tree(ctrl, ctx, ui.key_from(key, "p_tree"), view.tree)
+	case .Details:
+		node_details(ctrl, ctx, ui.key_from(key, "p_det"), view.tree, view.scale, actions)
+	case .Profile:
+		profile_panel(ctrl, ctx, ui.key_from(key, "p_prof"), view.tree, view.timings)
+	case .Input:
+		input_monitor(ctx, view.input, view.wake)
+	case .State:
+		state_dump_pane(ctrl, ctx, ui.key_from(key, "p_state"), view.state, view.state_diff, view.state_hint)
+	case .Logs:
+		panel_logs_tab(ctrl, ctx, ui.key_from(key, "p_logs"), view, actions, mode)
+	case .Capture:
+		capture_scrubber(ctrl, ctx, ui.key_from(key, "p_cap"), actions, view.capture_w, view.capture_h, panel_w, panel_h)
+	}
+	// Extension tab body when active_tab >= BUILTIN_TAB_COUNT.
+	if ctrl.active_tab >= BUILTIN_TAB_COUNT {
+		ext_idx := ctrl.active_tab - BUILTIN_TAB_COUNT
+		cur_ext: i32 = 0
+		for &ext in ctrl.extensions {
+			if tb, has_tab := ext.tab.?; has_tab {
+				if cur_ext == ext_idx {
+					if tb.draw != nil {
+						tb.draw(ctx, ui.key_from_i(key, "ext_tab", ext.id), ext.user)
+					}
+					break
+				}
+				cur_ext += 1
+			}
+		}
+	}
+}
+
+@(private = "file")
+panel_footer :: proc(ctrl: ^Controller, ctx: ^ui.Context, view: ^Panel_View, mode: Panel_Mode) {
+	al := ui.frame_allocator(ctx)
+	if ui.row_scope(ctx, ui.Options{width = ui.sizing_fill(1), height = ui.sizing_fit(), gap = ui.dp(ctx, 8), cross = .Center}) {
+		tot_us := u64(view.timings.build_us) + u64(view.timings.measure_us) + u64(view.timings.solve_us) + u64(view.timings.emit_us) + u64(view.timings.render_us) + u64(view.timings.present_us)
+		n_nodes := view.tree != nil ? len(view.tree.nodes) : 0
+		mode_lbl := view.is_replay ? fmt.aprintf("REPLAY #%d/%d", ctrl.scrub_index + 1, len(ctrl.capture.slots), allocator = al) : (view.target_frozen ? "FROZEN" : "LIVE")
+		wdg.text(ctx, fmt.aprintf("%s · %.2f ms · %d nodes", mode_lbl, f64(tot_us) / 1000.0, n_nodes, allocator = al), .Caption)
+		ui.box(ctx, ui.Options{width = ui.sizing_fill(1), height = ui.sizing_fixed(1)})
+		hint := "Inspector"
+		if ctrl.pick_armed {
+			hint = mode == .Overlay ? "Click canvas · Esc cancels" : "Pick armed — tap/click the app · Esc cancels"
+		} else if view.is_replay {
+			hint = "←/→ step · Esc live"
+		}
+		wdg.text(ctx, hint, .Caption)
+	}
+}
+
+@(private = "file")
+panel_handle_escape :: proc(ctrl: ^Controller, ctx: ^ui.Context) {
+	esc_pressed := false
+	for ev in ctx.events {
+		if ev.kind == .Key && ev.code == .Escape && !ev.repeat {
+			esc_pressed = true
+			break
+		}
+	}
+	if !esc_pressed { return }
+	if ctrl.settings_open {
+		ctrl.settings_open = false
+	} else if ctrl.pick_armed {
+		ctrl.pick_armed = false
+		ctrl.hover_node = -1
+	} else if ctrl.pinned_node >= 0 {
+		ctrl.pinned_node = -1
+		ctrl.pinned_key = 0
+	} else if ctrl.scrub_index >= 0 || ctrl.frozen {
+		ctrl.frozen = false
+		ctrl.scrub_index = -1
+		ctrl.playing = false
+	}
+}
+
+// inspect_build_workspace renders the full shared inspector panel into a
+// regular window context (DevTools Companion). Overlay chrome/anchor logic is
+// skipped; tabs, controls, settings, and footer are identical to the overlay.
+inspect_build_workspace :: proc(
+	ctrl: ^Controller,
+	ctx: ^ui.Context,
+	view: Panel_View,
+	actions: Panel_Actions = {},
+) {
+	if ctrl == nil || ctx == nil { return }
+	KEY :: u64(0x1A59EC71)
+	ctrl.has_tip_pending = false
+	controller_step_playback(ctrl, ctx.now_ms)
+	for &ext in ctrl.extensions {
+		if ext.on_frame != nil { ext.on_frame(ctx.now_ms, ext.user) }
+	}
+	panel_handle_escape(ctrl, ctx)
+	theme := wdg.current_theme(ctx)
+	panel_w := max(ctx.avail.x - ui.dp(ctx, 18), ui.dp(ctx, 200))
+	panel_h := max(ctx.avail.y - ui.dp(ctx, 82), ui.dp(ctx, 160))
+	ui.column(ctx, ui.Options{
+		key       = KEY,
+		width     = ui.sizing_fill(1),
+		height    = ui.sizing_fill(1),
+		bg        = theme.colors.surface_raised,
+		border    = theme.colors.border_raised,
+		border_w  = max(ui.dp(ctx, theme.shapes.border_w), 1),
+		pad       = ui.dp_inset(ctx, 8, 0, 8, 6),
+		gap       = ui.dp(ctx, 6),
+		clip      = .Local,
+		clickable = true,
+		hit       = .Stop,
+	})
+	stripe_col := theme.colors.accent
+	if ctrl.pick_armed {
+		stripe_col = theme.colors.info
+	} else if view.is_replay || view.target_frozen {
+		stripe_col = theme.colors.warn
+	} else if ctrl.capture.enabled {
+		stripe_col = theme.colors.error
+	}
+	_ = ui.box(ctx, ui.Options{width = ui.sizing_fill(1), height = ui.sizing_fixed(2), bg = stripe_col, hit = .Ignore})
+	v := view
+	panel_top_row(ctrl, ctx, KEY, &v, panel_w, .Workspace, actions)
+	if !ctrl.collapsed {
+		panel_divider(ctx)
+		if ui.column_scope(ctx, ui.Options{
+			width  = ui.sizing_fill(1),
+			height = ui.sizing_fill(1),
+			gap    = ui.dp(ctx, 6),
+			clip   = .Local,
+		}) {
+			panel_tab_body(ctrl, ctx, KEY, &v, panel_w, panel_h, .Workspace, actions)
+		}
+		panel_divider(ctx)
+		panel_footer(ctrl, ctx, &v, .Workspace)
+	}
+	ui.end(ctx)
+	wdg.tooltip(ctx, ui.key_from(KEY, "tooltip"), &ctrl.tooltip_state, ctrl.tip_pending, ctrl.has_tip_pending)
 }
 
 // --- Single tabbed overlay panel --------------------------------------------
@@ -1809,45 +2102,16 @@ inspector_build_overlay :: proc(ctrl: ^Controller, overlay_ctx: ^ui.Context, app
 	PANEL_KEY :: u64(0x1A59EC70)
 	ctrl.has_tip_pending = false
 
-	// Advance playback if playing, before decoding the current scrub slot.
 	controller_step_playback(ctrl, overlay_ctx.now_ms)
-
-	// Tick registered extensions on the UI thread (e.g. drain background queues).
 	for &ext in ctrl.extensions {
-		if ext.on_frame != nil {
-			ext.on_frame(overlay_ctx.now_ms, ext.user)
-		}
+		if ext.on_frame != nil { ext.on_frame(overlay_ctx.now_ms, ext.user) }
 	}
-
-	// Handle Escape cleanly: close settings -> disarm Pick -> unpin -> exit Freeze/Replay.
-	esc_pressed := false
-	for ev in overlay_ctx.events {
-		if ev.kind == .Key && ev.code == .Escape && !ev.repeat {
-			esc_pressed = true
-			break
-		}
-	}
-	if esc_pressed {
-		if ctrl.settings_open {
-			ctrl.settings_open = false
-		} else if ctrl.pick_armed {
-			ctrl.pick_armed = false
-			ctrl.hover_node = -1
-		} else if ctrl.pinned_node >= 0 {
-			ctrl.pinned_node = -1
-			ctrl.pinned_key = 0
-		} else if ctrl.scrub_index >= 0 || ctrl.frozen {
-			ctrl.frozen = false
-			ctrl.scrub_index = -1
-			ctrl.playing = false
-		}
-	}
+	panel_handle_escape(ctrl, overlay_ctx)
 
 	// Pick target tree (scrubbed decoded frame vs live/frozen app frame).
 	active_tree := app_ctx != nil ? ui.cur_tree(app_ctx) : nil
 	active_timings := app_ctx != nil ? app_ctx.pass_timings : ui.Pass_Timings_Us{}
 	if ctrl.scrub_index < 0 && Inspector_Tab(ctrl.active_tab) == .State && len(ctrl.live_state.nodes) == 0 && len(ctrl.state_reg.roots) > 0 {
-		// On-demand first capture when opening State while the app is idle.
 		state_capture_all(&ctrl.state_reg, &ctrl.live_state)
 	}
 	active_state := &ctrl.live_state
@@ -1865,6 +2129,9 @@ inspector_build_overlay :: proc(ctrl: ^Controller, overlay_ctx: ^ui.Context, app
 			is_replay = true
 		}
 	}
+	view := panel_view_from_context(ctrl, app_ctx, active_tree, active_timings, active_state, is_replay)
+	view.state_diff = is_replay ? nil : ctrl.state_diff[:]
+	view.wake = is_replay ? ctrl.decoded.wake : .None
 
 	// Only hover-pick on canvas when Pick is explicitly armed AND pointer is
 	// outside the inspector panel itself. Never leave hover_node stuck on.
@@ -1876,12 +2143,12 @@ inspector_build_overlay :: proc(ctrl: ^Controller, overlay_ctx: ^ui.Context, app
 		if overlay_ctx.press_this_frame && overlay_ctx.claimant_key == 0 && ctrl.hover_node >= 0 {
 			ctrl.pinned_node = ctrl.hover_node
 			ctrl.pinned_key = active_tree.nodes[ctrl.hover_node].key
+			ctrl.pick_serial += 1
 			ctrl.pick_armed = false
 			ctrl.hover_node = -1
 			ctrl.settings_open = false
 			ctrl.active_tab = i32(Inspector_Tab.Tree)
 			clear(&ctrl.tree_search.text)
-			// Expand all collapsed ancestors so the picked node is visible in the Tree tab.
 			p := active_tree.nodes[ctrl.pinned_node].parent
 			for p >= 0 && int(p) < len(active_tree.nodes) {
 				for x, idx in ctrl.tree_expanded {
@@ -1898,7 +2165,6 @@ inspector_build_overlay :: proc(ctrl: ^Controller, overlay_ctx: ^ui.Context, app
 		ctrl.hover_node = -1
 	}
 
-	// Highlight node on canvas only when picking, hovering a Tree row, or inspecting Tree/Details.
 	hl_node: i32 = -1
 	if ctrl.pick_armed {
 		hl_node = ctrl.hover_node
@@ -1948,7 +2214,6 @@ inspector_build_overlay :: proc(ctrl: ^Controller, overlay_ctx: ^ui.Context, app
 		}, box_highlight_draw, hd)
 	}
 
-	// Single tabbed inspector panel anchored to configured edge.
 	theme := wdg.current_theme(overlay_ctx)
 	pos := ctrl.panel_cfg.position
 	is_bottom := pos == .Bottom
@@ -1958,7 +2223,6 @@ inspector_build_overlay :: proc(ctrl: ^Controller, overlay_ctx: ^ui.Context, app
 	def_sz := is_bottom ? ui.dp(overlay_ctx, 380) : ui.dp(overlay_ctx, 460)
 	sz := clamp(ctrl.panel_cfg.size > 0 ? ctrl.panel_cfg.size : def_sz, min_sz, max_sz)
 
-	// Strictly-interior mouse-resize strip: extends ONLY into the panel interior.
 	resize_key := ui.key_from(PANEL_KEY, "resize")
 	if !ctrl.collapsed {
 		rsig := ui.signal(overlay_ctx, resize_key)
@@ -2001,7 +2265,6 @@ inspector_build_overlay :: proc(ctrl: ^Controller, overlay_ctx: ^ui.Context, app
 		float       = ui.Float_Spec{viewport = true, at = anchor_at, dx = margin, dy = margin},
 	})
 
-	// Top 2px mode accent stripe.
 	stripe_col := theme.colors.accent
 	if ctrl.pick_armed {
 		stripe_col = theme.colors.info
@@ -2010,184 +2273,25 @@ inspector_build_overlay :: proc(ctrl: ^Controller, overlay_ctx: ^ui.Context, app
 	} else if ctrl.capture.enabled {
 		stripe_col = theme.colors.error
 	}
-	_ = ui.box(overlay_ctx, ui.Options{
-		width  = ui.sizing_fill(1),
-		height = ui.sizing_fixed(2),
-		bg     = stripe_col,
-		hit    = .Ignore,
-	})
+	_ = ui.box(overlay_ctx, ui.Options{width = ui.sizing_fill(1), height = ui.sizing_fixed(2), bg = stripe_col, hit = .Ignore})
 
-	// SINGLE TOP ROW: [Pick | Freeze] | [Tabs] ... [Live?] [Settings] [Close]
-	gear_key := ui.key_from(PANEL_KEY, "gear")
-	if ui.row_scope(overlay_ctx, ui.Options{width = ui.sizing_fill(1), height = ui.sizing_fit(), gap = ui.dp(overlay_ctx, 4), cross = .Center}) {
-		if icon_button(overlay_ctx, ui.key_from(PANEL_KEY, "pick"), .Pick, "Pick node (Ctrl+Shift+C)", ctrl.pick_armed, theme.colors.info, false, 24, ctrl) {
-			ctrl.pick_armed = !ctrl.pick_armed
-			if !ctrl.pick_armed { ctrl.hover_node = -1 }
-		}
-		if icon_button(overlay_ctx, ui.key_from(PANEL_KEY, "freeze"), ctrl.frozen ? .Play : .Freeze, ctrl.frozen ? "Resume app (Ctrl+Shift+F)" : "Freeze app (Ctrl+Shift+F)", ctrl.frozen, theme.colors.warn, false, 24, ctrl) {
-			ctrl.frozen = !ctrl.frozen
-			if !ctrl.frozen {
-				ctrl.scrub_index = -1
-				ctrl.playing = false
-			}
-		}
-
-		v_divider(overlay_ctx, 16)
-
-		tab_defs := make([dynamic]Inspector_Tab_Def, 0, int(BUILTIN_TAB_COUNT) + len(ctrl.extensions), al)
-		append(&tab_defs,
-			Inspector_Tab_Def{icon = .Tab_Tree,    label = "Tree",  tooltip = "UI Node Tree"},
-			Inspector_Tab_Def{icon = .Tab_Details, label = "Box",   tooltip = "Box Model & Details"},
-			Inspector_Tab_Def{icon = .Tab_Profile, label = "Prof",  tooltip = "Profiler & Flame Graph"},
-			Inspector_Tab_Def{icon = .Tab_Input,   label = "In",    tooltip = "Input & Focus"},
-			Inspector_Tab_Def{icon = .Tab_State,   label = "State", tooltip = "App State"},
-			Inspector_Tab_Def{icon = .Tab_Logs,    label = "Logs",  tooltip = "Log Stream"},
-			Inspector_Tab_Def{icon = .Tab_Capture, label = "Cap",   tooltip = "Frame Capture & Replay"},
-		)
-		for &ext in ctrl.extensions {
-			if tb, has_tab := ext.tab.?; has_tab {
-				bc := 0
-				bcol: ui.Packed_Color = 0
-				if tb.badge != nil {
-					bc, bcol = tb.badge(ext.user)
-				}
-				append(&tab_defs, Inspector_Tab_Def{
-					icon        = tb.icon,
-					draw_icon   = tb.draw_icon,
-					icon_user   = ext.user,
-					label       = tb.label,
-					tooltip     = len(tb.tooltip) > 0 ? tb.tooltip : tb.label,
-					badge_count = bc,
-					badge_color = bcol,
-				})
-			}
-		}
-		compact_tabs := pw < ui.dp(overlay_ctx, 560) || len(tab_defs) > 8
-		if icon_tab_bar(overlay_ctx, ui.key_from(PANEL_KEY, "tabs"), tab_defs[:], &ctrl.active_tab, compact_tabs, ctrl) {
-			ctrl.settings_open = false
-		}
-
-		ui.box(overlay_ctx, ui.Options{width = ui.sizing_fill(1), height = ui.sizing_fixed(1)})
-
-		if ctrl.scrub_index >= 0 {
-			if icon_button(overlay_ctx, ui.key_from(PANEL_KEY, "live"), .Live, fmt.aprintf("Replaying #%d — click for Live", ctrl.scrub_index + 1, allocator = al), true, theme.colors.ok, false, 24, ctrl) {
-				ctrl.scrub_index = -1
-				ctrl.frozen = false
-				ctrl.playing = false
-			}
-		}
-		if icon_button(overlay_ctx, gear_key, .Settings, ctrl.settings_open ? "Close settings (Esc)" : "Inspector settings", ctrl.settings_open, 0, false, 24, ctrl) {
-			ctrl.settings_open = !ctrl.settings_open
-			if ctrl.settings_open { ctrl.collapsed = false }
-		}
-		if icon_button(overlay_ctx, ui.key_from(PANEL_KEY, "cls"), .Close, "Close inspector (F12)", false, 0, false, 24, ctrl) {
-			ctrl.open = false
-			ctrl.settings_open = false
-			ctrl.frozen = false
-			ctrl.pick_armed = false
-			ctrl.hover_node = -1
-			ctrl.tree_hover_node = -1
-			ctrl.scrub_index = -1
-			ctrl.playing = false
-			controller_mark_dirty(ctrl)
-		}
-	}
+	panel_top_row(ctrl, overlay_ctx, PANEL_KEY, &view, pw, .Overlay, {})
 
 	if !ctrl.collapsed {
 		panel_divider(overlay_ctx)
-
-		// Main tab body (or dedicated Settings panel when settings_open).
 		if ui.column_scope(overlay_ctx, ui.Options{
 			width  = ui.sizing_fill(1),
 			height = ui.sizing_fill(1),
 			gap    = ui.dp(overlay_ctx, 6),
 			clip   = .Local,
 		}) {
-			if ctrl.settings_open {
-				inspector_settings_panel(ctrl, overlay_ctx, ui.key_from(PANEL_KEY, "settings"), pw)
-			} else {
-				switch Inspector_Tab(ctrl.active_tab) {
-				case .Tree:
-					node_tree(ctrl, overlay_ctx, ui.key_from(PANEL_KEY, "p_tree"), active_tree)
-				case .Details:
-					scale := app_ctx != nil ? app_ctx.scale : 1.0
-					node_details(ctrl, overlay_ctx, ui.key_from(PANEL_KEY, "p_det"), active_tree, scale)
-				case .Profile:
-					profile_panel(ctrl, overlay_ctx, ui.key_from(PANEL_KEY, "p_prof"), active_tree, active_timings)
-				case .Input:
-					input_monitor(overlay_ctx, app_ctx, is_replay ? ctrl.decoded.wake : .None)
-				case .State:
-					state_dump_pane(ctrl, overlay_ctx, ui.key_from(PANEL_KEY, "p_state"), active_state)
-				case .Logs:
-					log_lines := ctrl.logs
-					log_tags := ctrl.log_tags
-					using_ring := len(log_lines) == 0
-					if using_ring {
-						log_lines, log_tags = log_ring_sync_ui(&ctrl.log_ring)
-					}
-					// Top row: Search input + dedicated Clear icon button (consistent with Net tab).
-					if ui.row_scope(overlay_ctx, ui.Options{width = ui.sizing_fill(1), height = ui.sizing_fit(), gap = ui.dp(overlay_ctx, 5), cross = .Center}) {
-						ti_opts := wdg.text_input_default()
-						ti_opts.placeholder = "Filter logs…"
-						res := wdg.text_input(overlay_ctx, ui.key_from(PANEL_KEY, "l_srch"), ui.Options{
-							width  = ui.sizing_fill(1),
-							height = ui.sizing_fixed(ui.dp(overlay_ctx, 24)),
-						}, ti_opts, &ctrl.log_filter.search)
-						if res.changed {
-							ctrl.log_filter.filter_gen += 1
-						}
-						if using_ring {
-							v_divider(overlay_ctx, 16)
-							if icon_button(overlay_ctx, ui.key_from(PANEL_KEY, "l_clr"), .Clear, "Clear logs", false, theme.colors.error, len(log_lines) == 0, 24, ctrl) {
-								log_ring_clear(&ctrl.log_ring)
-								ctrl.log_state.selected = -1
-								ctrl.log_filter.detail_open = false
-							}
-						}
-					}
-					_ = wdg.log_filter_bar(overlay_ctx, ui.key_from(PANEL_KEY, "l_flt"), &ctrl.log_filter, wdg.Log_Filter_Opts{tags = log_tags, show_search = false})
-					_ = wdg.log_view(overlay_ctx, ui.key_from(PANEL_KEY, "l_view"), &ctrl.log_state, log_lines, true, {}, {}, &ctrl.log_filter)
-					det_out := wdg.log_detail_pane(overlay_ctx, ui.key_from(PANEL_KEY, "l_det"), &ctrl.log_state, &ctrl.log_filter, log_lines)
-					if det_out.jumped {
-						inspect_focus_extension_item(ctrl, det_out.jump_ref.ext_id, det_out.jump_ref.item_id)
-					}
-				case .Capture:
-					capture_scrubber(ctrl, overlay_ctx, ui.key_from(PANEL_KEY, "p_cap"), app_ctx, pw - ui.dp(overlay_ctx, 18), ph - ui.dp(overlay_ctx, 74))
-				}
-				// Extension tab body when active_tab >= BUILTIN_TAB_COUNT.
-				if ctrl.active_tab >= BUILTIN_TAB_COUNT {
-					ext_idx := ctrl.active_tab - BUILTIN_TAB_COUNT
-					cur_ext: i32 = 0
-					for &ext in ctrl.extensions {
-						if tb, has_tab := ext.tab.?; has_tab {
-							if cur_ext == ext_idx {
-								if tb.draw != nil {
-									tb.draw(overlay_ctx, ui.key_from_i(PANEL_KEY, "ext_tab", ext.id), ext.user)
-								}
-								break
-							}
-							cur_ext += 1
-						}
-					}
-				}
-			}
+			panel_tab_body(ctrl, overlay_ctx, PANEL_KEY, &view, pw - ui.dp(overlay_ctx, 16), ph - ui.dp(overlay_ctx, 76), .Overlay, {})
 		}
-
-		// Compact bottom status footer strip.
 		panel_divider(overlay_ctx)
-		if ui.row_scope(overlay_ctx, ui.Options{width = ui.sizing_fill(1), height = ui.sizing_fit(), gap = ui.dp(overlay_ctx, 8), cross = .Center}) {
-			tot_us := u64(active_timings.build_us) + u64(active_timings.measure_us) + u64(active_timings.solve_us) + u64(active_timings.emit_us) + u64(active_timings.render_us) + u64(active_timings.present_us)
-			n_nodes := active_tree != nil ? len(active_tree.nodes) : 0
-			mode_lbl := is_replay ? fmt.aprintf("REPLAY #%d/%d", ctrl.scrub_index + 1, len(ctrl.capture.slots), allocator = al) : (ctrl.frozen ? "FROZEN" : "LIVE")
-			wdg.text(overlay_ctx, fmt.aprintf("%s · %.2f ms · %d nodes", mode_lbl, f64(tot_us) / 1000.0, n_nodes, allocator = al), .Caption)
-			ui.box(overlay_ctx, ui.Options{width = ui.sizing_fill(1), height = ui.sizing_fixed(1)})
-			hint := ctrl.pick_armed ? "Click canvas · Esc cancels" : (is_replay ? "←/→ step · Esc live" : "F12 hide")
-			wdg.text(overlay_ctx, hint, .Caption)
-		}
+		panel_footer(ctrl, overlay_ctx, &view, .Overlay)
 	}
 	ui.end(overlay_ctx)
 
-	// Strictly-interior resize strip above the panel edge.
 	if !ctrl.collapsed {
 		grab_px := ui.dp(overlay_ctx, 6)
 		rx, ry, rw, rh: ui.Px
@@ -2227,7 +2331,6 @@ inspector_build_overlay :: proc(ctrl: ^Controller, overlay_ctx: ^ui.Context, app
 		}, resize_handle_draw, rhd)
 	}
 
-	// Hover tooltip (ui.Layer.Tooltip — floats above panel & resize strip).
 	wdg.tooltip(overlay_ctx, ui.key_from(PANEL_KEY, "tooltip"), &ctrl.tooltip_state, ctrl.tip_pending, ctrl.has_tip_pending)
 }
 
@@ -2260,7 +2363,9 @@ capture_scrubber :: proc(
 	ctrl: ^Controller,
 	ctx: ^ui.Context,
 	key: u64,
-	app_ctx: ^ui.Context = nil,
+	actions: Panel_Actions = {},
+	fallback_w: f32 = 0,
+	fallback_h: f32 = 0,
 	avail_w: ui.Px = 0,
 	avail_h: ui.Px = 0,
 ) {
@@ -2311,8 +2416,8 @@ capture_scrubber :: proc(
 
 	preview_cmds: ^r.CmdList = nil
 	preview_seq: u64 = 0
-	preview_w: f32 = app_ctx != nil && app_ctx.avail.x > 0 ? f32(app_ctx.avail.x) : 800
-	preview_h: f32 = app_ctx != nil && app_ctx.avail.y > 0 ? f32(app_ctx.avail.y) : 600
+	preview_w: f32 = fallback_w > 0 ? fallback_w : 800
+	preview_h: f32 = fallback_h > 0 ? fallback_h : 600
 	preview_has_ptr := false
 	preview_ptr := ui.Vec2{}
 	preview_pressed := false
@@ -2326,7 +2431,10 @@ capture_scrubber :: proc(
 	if n > 0 && disp_slot >= 0 && int(disp_slot) < n {
 		src_slot := thumb_slot >= 0 ? thumb_slot : disp_slot
 		dec_ptr: ^Decoded_Frame = nil
-		if src_slot == ctrl.decoded_slot {
+		if actions.capture_preview_slot != nil {
+			// Remote capture mirror has metadata only; target renders preview
+			// frames through the capture_preview_slot hook.
+		} else if src_slot == ctrl.decoded_slot {
 			dec_ptr = &ctrl.decoded
 		} else {
 			if ctrl.hover_decoded_slot != src_slot {
@@ -2369,7 +2477,12 @@ capture_scrubber :: proc(
 	tex_id: ui.Texture_Id
 	tex_w, tex_h: i32
 	has_tex := false
-	if n > 0 && preview_cmds != nil {
+	remote_preview := actions.capture_preview_slot != nil
+	if remote_preview {
+		if n > 0 && disp_slot >= 0 && int(disp_slot) < n {
+			tex_id, tex_w, tex_h, has_tex = actions.capture_preview_slot(actions.user, disp_slot)
+		}
+	} else if n > 0 && preview_cmds != nil {
 		if is_panning_tl && ctrl.thumb_preview.tex_valid {
 			tex_id = ui.Texture_Id{idx = ctrl.thumb_preview.tex.idx, gen = ctrl.thumb_preview.tex.gen}
 			tex_w = ctrl.thumb_preview.tex_w
@@ -2405,17 +2518,19 @@ capture_scrubber :: proc(
 	pd.accent = is_hover_preview ? theme.colors.info : theme.colors.accent
 	pd.font = theme.fonts.mono != t.FONT_NONE ? theme.fonts.mono : theme.fonts.body
 	pd.font_sz = ui.dp(ctx, 10)
+	if remote_preview { pd.empty_text = "Loading captured frame preview…" }
 
 	// Helper closure-less section renderer for transport + timeline + telemetry.
 	render_controls :: proc(
 		ctrl: ^Controller, ctx: ^ui.Context, key: u64, al: mem.Allocator,
 		theme: ^wdg.Theme, n: int, disp_slot: i32,
 		samples: []Timeline_Sample, tracks: []Timeline_Track, tl_h: ui.Px,
+		actions: Panel_Actions,
 	) {
 		// Record & Transport bar.
 		if ui.row_scope(ctx, ui.Options{width = ui.sizing_fill(1), height = ui.sizing_fit(), gap = ui.dp(ctx, 3), cross = .Center}) {
 			if icon_button(ctx, ui.key_from(key, "rec"), .Record, ctrl.capture.enabled ? "Recording frames — click to pause" : "Start recording frames", ctrl.capture.enabled, theme.colors.error, false, 24, ctrl) {
-				capture_set_enabled(&ctrl.capture, !ctrl.capture.enabled)
+				panel_action_capture_enabled(ctrl, !ctrl.capture.enabled, actions)
 			}
 			v_divider(ctx, 14)
 			if icon_button(ctx, ui.key_from(key, "play"), ctrl.playing ? .Freeze : .Play, ctrl.playing ? "Pause replay (Space)" : "Play captured frames (Space)", ctrl.playing, 0, n == 0, 24, ctrl) && n > 0 {
@@ -2478,13 +2593,7 @@ capture_scrubber :: proc(
 				}
 			}
 			if icon_button(ctx, ui.key_from(key, "clr"), .Clear, "Clear capture ring", false, 0, n == 0, 24, ctrl) {
-				capture_clear(&ctrl.capture)
-				thumb_preview_invalidate(&ctrl.thumb_preview)
-				ctrl.scrub_index = -1
-				ctrl.decoded_slot = -1
-				ctrl.hover_decoded_slot = -1
-				ctrl.hover_timeline_slot = -1
-				ctrl.playing = false
+				panel_action_capture_clear(ctrl, actions)
 			}
 		}
 
@@ -2596,7 +2705,7 @@ capture_scrubber :: proc(
 				hit    = .Ignore,
 			}, frame_preview_draw, pd)
 			if ui.column_scope(ctx, ui.Options{width = ui.sizing_fill(1), height = ui.sizing_fit(), gap = ui.dp(ctx, 6)}) {
-				render_controls(ctrl, ctx, key, al, &theme, n, disp_slot, samples, tracks[:], ui.dp(ctx, 145))
+				render_controls(ctrl, ctx, key, al, &theme, n, disp_slot, samples, tracks[:], ui.dp(ctx, 145), actions)
 			}
 		}
 	} else {
@@ -2609,7 +2718,7 @@ capture_scrubber :: proc(
 				height = ui.sizing_fixed(thumb_h),
 				hit    = .Ignore,
 			}, frame_preview_draw, pd)
-			render_controls(ctrl, ctx, key, al, &theme, n, disp_slot, samples, tracks[:], ui.dp(ctx, 160))
+			render_controls(ctrl, ctx, key, al, &theme, n, disp_slot, samples, tracks[:], ui.dp(ctx, 160), actions)
 		}
 	}
 

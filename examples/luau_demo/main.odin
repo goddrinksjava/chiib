@@ -11,6 +11,7 @@ import "core:fmt"
 import "core:mem"
 import "core:os"
 import inspect "chiib:inspect"
+import logging "chiib:logging"
 import remote "chiib:inspect/remote"
 import luau "chiib:luau"
 import plug "chiib:plugin"
@@ -23,7 +24,8 @@ APPLET_PATH :: "examples/luau_demo/applet.luau"
 State :: struct {
 	reg:            plug.Registry,
 	rt:             luau.Runtime,
-	logs:           inspect.Log_Ring,
+	logs:           logging.Log_Ring,
+	inspector:      inspect.Controller,
 	remote_srv:     remote.Server,
 	shell_handle:   sh.Shell_Handle,
 	dbg_bridge:     rawptr,
@@ -37,6 +39,11 @@ State :: struct {
 wake_remote :: proc(user: rawptr) {
 	st := cast(^State)user
 	if st != nil { sh.handle_request_frame(st.shell_handle) }
+}
+
+tick_remote :: proc(ctx: ^ui.Context, user: rawptr) {
+	st := cast(^State)user
+	if st != nil { _ = remote.server_poll(&st.remote_srv, ctx, &st.inspector, &st.logs) }
 }
 
 odin_status_pill :: proc(ctx: ^ui.Context, args: []plug.Value, user: rawptr, allocator: mem.Allocator) -> (plug.Value, string) {
@@ -72,8 +79,8 @@ plugin_greet :: proc(args: plug.Value, user: rawptr, allocator: mem.Allocator) -
 	return fmt.aprintf("Hello, %s! (from Odin chiib:plugin)", name, allocator = allocator), {}
 }
 
-try_reload_source :: proc(st: ^State, src: string) -> (bool, string) {
-	rerr := luau.reload_module(&st.rt, st.mod_id, src)
+try_reload_source :: proc(st: ^State, src: string, reset_state := false) -> (bool, string) {
+	rerr := luau.reload_module(&st.rt, st.mod_id, src, reset_state)
 	delete(st.last_err_owned)
 	st.last_err_owned = ""
 	if rerr.kind != .None {
@@ -92,19 +99,18 @@ try_reload_from_disk :: proc(st: ^State) {
 	_, _ = try_reload_source(st, string(data))
 }
 
-remote_script_reloader :: proc(name, src: string, user: rawptr, al: mem.Allocator) -> (bool, string) {
+remote_script_reloader :: proc(name, src: string, reset_state: bool, user: rawptr, al: mem.Allocator) -> (bool, string) {
 	st := cast(^State)user
 	if st == nil { return false, "nil state" }
-	ok, err_msg := try_reload_source(st, src)
+	ok, err_msg := try_reload_source(st, src, reset_state)
 	if ok {
-		inspect.log_ring_push(&st.logs, .Info, "luau", fmt.tprintf("reloaded %s (%d bytes)", name, len(src)))
+		logging.log_ring_push(&st.logs, .Info, "luau", fmt.tprintf("reloaded %s (%d bytes)", name, len(src)))
 	}
 	return ok, err_msg
 }
 
 build :: proc(ctx: ^ui.Context, state_raw: rawptr) {
 	st := cast(^State)state_raw
-	_ = remote.server_poll(&st.remote_srv, ctx, nil, &st.logs)
 
 	root := ui.key_from(0, "luau_demo")
 	if ui.column_scope(ctx, ui.Options{
@@ -157,8 +163,8 @@ main :: proc() {
 	plug.registry_init(&st.reg)
 	defer plug.registry_destroy(&st.reg)
 	plug.register_method(&st.reg, "host", "greet", plugin_greet)
-	inspect.log_ring_init(&st.logs)
-	defer inspect.log_ring_destroy(&st.logs)
+	logging.log_ring_init(&st.logs)
+	defer logging.log_ring_destroy(&st.logs)
 
 	if !luau.init(&st.rt, {
 		plugins  = &st.reg,
@@ -166,7 +172,7 @@ main :: proc() {
 		on_log      = proc(mod, msg: string, user: rawptr) {
 			fmt.printf("[%s] %s\n", mod, msg)
 			if s := cast(^State)user; s != nil {
-				inspect.log_ring_push(&s.logs, .Info, mod, msg)
+				logging.log_ring_push(&s.logs, .Info, mod, msg)
 			}
 		},
 	}) {
@@ -176,13 +182,23 @@ main :: proc() {
 	defer luau.destroy(&st.rt)
 	defer delete(st.last_err_owned)
 
-	if remote.server_start(&st.remote_srv, {app_name = "luau_demo", port = 0, dev_mode = true, wake = wake_remote, wake_user = &st}) {
-		remote.server_set_script_reloader(&st.remote_srv, remote_script_reloader, &st)
-		luau.debug_attach_remote(&st.rt, &st.remote_srv, &st.dbg_bridge)
-		fmt.printf("luau_demo: remote inspector listening on 127.0.0.1:%d\n", st.remote_srv.port)
+	when ui.CHIIB_INSPECT {
+		inspect.inspect_init(&st.inspector, allocator = context.allocator)
+		inspect.inspect_state_register(&st.inspector, "reload_count", &st.reload_count)
+		inspect.inspect_set_tick_callback(&st.inspector, tick_remote, &st)
+		if remote.server_start(&st.remote_srv, {app_name = "luau_demo", port = 0, dev_mode = true, wake = wake_remote, wake_user = &st}) {
+			remote.server_set_script_reloader(&st.remote_srv, remote_script_reloader, &st)
+			luau.debug_attach_remote(&st.rt, &st.remote_srv, &st.dbg_bridge)
+			fmt.printf("luau_demo: remote inspector listening on 127.0.0.1:%d\n", st.remote_srv.port)
+		}
 	}
-	defer luau.debug_detach_remote(&st.rt, &st.remote_srv, &st.dbg_bridge)
-	defer remote.server_stop(&st.remote_srv)
+	defer {
+		when ui.CHIIB_INSPECT {
+			luau.debug_detach_remote(&st.rt, &st.remote_srv, &st.dbg_bridge)
+			remote.server_stop(&st.remote_srv)
+			inspect.inspect_destroy(&st.inspector)
+		}
+	}
 
 	luau.register_proc(&st.rt, "odin_status_pill", odin_status_pill)
 
@@ -216,6 +232,7 @@ main :: proc() {
 		os.exit(1)
 	}
 	st.shell_handle = sh.shell_handle(&s)
+	when ui.CHIIB_INSPECT { inspect.inspect_attach(&st.inspector, &s) }
 	defer sh.shell_deinit(&s)
 	if err := sh.open_window(&s, "chiib Luau Demo", "chiib-luau-demo", 680, 480); err != .None {
 		fmt.eprintf("luau_demo: window failed (%v)\n", err)

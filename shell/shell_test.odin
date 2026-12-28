@@ -1120,10 +1120,13 @@ test_overlay_pointer_position_persists_across_event_batches :: proc(t: ^testing.
 	win: pl.Window
 	win.scale = 1
 
-	// Batch 1: pointer move over the overlay. App ctx receives nothing.
+	// Batch 1: pointer move over the overlay routes to overlay_ctx and sends
+	// the app a compositor-style pointer-leave notification only.
 	append(&win.events, pl.Platform_Event{kind = .Pointer_Move, x = 100, y = 100})
 	_ = translate_events(&s, &win)
-	testing.expect_value(t, len(s.ctx.events), 0)
+	testing.expect_value(t, len(s.ctx.events), 1)
+	testing.expect_value(t, s.ctx.events[0].kind, ui.Event_Kind.Pointer_Left)
+	clear(&s.ctx.events)
 	testing.expect_value(t, len(overlay.events), 1)
 	testing.expect_value(t, overlay.events[0].kind, ui.Event_Kind.Move)
 	testing.expect(t, overlay.events[0].pos.x == 100 && overlay.events[0].pos.y == 100, "move pos scaled")
@@ -1144,4 +1147,22 @@ test_overlay_pointer_position_persists_across_event_batches :: proc(t: ^testing.
 	testing.expect_value(t, release.kind, ui.Event_Kind.Release)
 	testing.expect(t, press.pos.x == 100 && press.pos.y == 100, "press uses persisted pointer position")
 	testing.expect(t, release.pos.x == 100 && release.pos.y == 100, "release uses persisted pointer position")
+}
+
+@(test)
+test_take_cross_thread_wake_drains_flag_and_display :: proc(t: ^testing.T) {
+	s: Shell
+	disp: pl.Display
+	s.disp = &disp
+	s.wake_flag = 0
+	testing.expect(t, !take_cross_thread_wake(&s), "no pending wake")
+
+	sync.atomic_store(&s.wake_flag, u32(1))
+	testing.expect(t, take_cross_thread_wake(&s), "atomic wake reported")
+	testing.expect_value(t, sync.atomic_load(&s.wake_flag), u32(0))
+	testing.expect(t, !take_cross_thread_wake(&s), "atomic wake drained once")
+
+	disp.woken = true
+	testing.expect(t, take_cross_thread_wake(&s), "display wake reported")
+	testing.expect(t, !disp.woken, "display wake consumed")
 }

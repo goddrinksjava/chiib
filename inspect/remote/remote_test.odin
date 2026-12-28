@@ -8,6 +8,7 @@ import "core:testing"
 import "core:thread"
 import "core:time"
 import inspect "chiib:inspect"
+import logging "chiib:logging"
 import ui "chiib:ui"
 
 @(test)
@@ -81,10 +82,10 @@ test_remote_inspector_tcp_roundtrip :: proc(t: ^testing.T) {
 	ui.end(&ctx)
 	testing.expect_value(t, ui.end_frame(&ctx), ui.Error.None)
 
-	ring: inspect.Log_Ring
-	inspect.log_ring_init(&ring)
-	defer inspect.log_ring_destroy(&ring)
-	inspect.log_ring_push(&ring, .Info, "net", "GET /items 200")
+	ring: logging.Log_Ring
+	logging.log_ring_init(&ring)
+	defer logging.log_ring_destroy(&ring)
+	logging.log_ring_push(&ring, .Info, "net", "GET /items 200")
 
 	srv: Server
 	testing.expect(t, server_start(&srv, {app_name = "test-app", port = 0}))
@@ -94,7 +95,7 @@ test_remote_inspector_tcp_roundtrip :: proc(t: ^testing.T) {
 	Poller :: struct {
 		srv:  ^Server,
 		ctx:  ^ui.Context,
-		ring: ^inspect.Log_Ring,
+		ring: ^logging.Log_Ring,
 		stop: bool,
 	}
 	p := Poller{srv = &srv, ctx = &ctx, ring = &ring}
@@ -165,19 +166,152 @@ test_remote_inspector_tcp_roundtrip :: proc(t: ^testing.T) {
 
 	// 4. script.reload RPC dispatches to registered reloader.
 	Reload_Capture :: struct {
-		called: bool,
-		name:   string,
-		source: string,
+		called:      bool,
+		name:        string,
+		source:      string,
+		reset_state: bool,
 	}
 	cap: Reload_Capture
-	server_set_script_reloader(&srv, proc(name, src: string, user: rawptr, al: mem.Allocator) -> (bool, string) {
+	server_set_script_reloader(&srv, proc(name, src: string, reset_state: bool, user: rawptr, al: mem.Allocator) -> (bool, string) {
 		c := cast(^Reload_Capture)user
 		c.called = true
 		c.name = name
 		c.source = src
+		c.reset_state = reset_state
 		return true, ""
 	}, &cap)
-	r_rel, ok6 := client_call(&c, {method = "script.reload", script_name = "applet.luau", script_source = "return 1"})
+	r_rel, ok6 := client_call(&c, {method = "script.reload", script_name = "applet.luau", script_source = "return 1", reset_state = true})
 	defer response_destroy(&r_rel)
-	testing.expect(t, ok6 && r_rel.ok && cap.called)
+	testing.expect(t, ok6 && r_rel.ok && cap.called && cap.reset_state)
+}
+
+@(test)
+test_remote_serves_previous_frame_during_build :: proc(t: ^testing.T) {
+	ctx: ui.Context
+	ui.keymap_init(&ctx)
+	defer ui.destroy_context(&ctx)
+
+	// Frame 1 completes with a node and pass timings.
+	ui.begin_frame(&ctx, {400, 300}, 1, 0)
+	ui.column(&ctx, ui.Options{key = ui.key_from(0, "root"), width = ui.fill(), height = ui.fill()})
+	ui.label(&ctx, "Prev Frame", ui.Options{key = ui.key_from(0, "lbl"), width = ui.fixed(120), height = ui.fixed(30)})
+	ui.end(&ctx)
+	testing.expect_value(t, ui.end_frame(&ctx), ui.Error.None)
+	ctx.pass_timings = ui.Pass_Timings_Us{build_us = 111, measure_us = 22, solve_us = 33, emit_us = 44, render_us = 55}
+
+	// Frame 2 begins (as it does at the top of an app build before
+	// server_poll): current tree is empty, previous frame is still intact.
+	ui.begin_frame(&ctx, {400, 300}, 1, 16)
+	testing.expect(t, ctx.in_frame)
+
+	srv: Server
+	testing.expect(t, server_start(&srv, {app_name = "frame-test", port = 0}))
+	defer server_stop(&srv)
+
+	Poller :: struct {
+		srv:  ^Server,
+		ctx:  ^ui.Context,
+		stop: bool,
+	}
+	p := Poller{srv = &srv, ctx = &ctx}
+	poller_th := thread.create_and_start_with_poly_data(&p, proc(pl: ^Poller) {
+		for !sync.atomic_load(&pl.stop) {
+			_ = server_poll(pl.srv, pl.ctx)
+			time.sleep(1 * time.Millisecond)
+		}
+	})
+	defer {
+		sync.atomic_store(&p.stop, true)
+		thread.destroy(poller_th)
+	}
+
+	c: Client
+	testing.expect(t, client_connect(&c, "127.0.0.1", srv.port, srv.token))
+	defer client_close(&c)
+
+	r_hello, ok1 := client_call(&c, {method = "hello"})
+	defer response_destroy(&r_hello)
+	testing.expect(t, ok1 && r_hello.ok)
+	testing.expect_value(t, r_hello.hello.node_count, 2)
+	testing.expect_value(t, r_hello.hello.frame_no, u64(1))
+
+	r_tree, ok2 := client_call(&c, {method = "tree.get"})
+	defer response_destroy(&r_tree)
+	testing.expect(t, ok2 && r_tree.ok && len(r_tree.tree) == 2)
+	testing.expect_value(t, r_tree.tree[1].text, "Prev Frame")
+
+	r_prof, ok3 := client_call(&c, {method = "profile.get"})
+	defer response_destroy(&r_prof)
+	testing.expect(t, ok3 && r_prof.ok)
+	testing.expect_value(t, r_prof.profile.frame_no, u64(1))
+	testing.expect_value(t, r_prof.profile.build_us, u32(111))
+	testing.expect_value(t, r_prof.profile.layout_us, u32(55))
+	testing.expect_value(t, r_prof.profile.walk_us, u32(44))
+	testing.expect_value(t, r_prof.profile.render_us, u32(55))
+}
+
+@(test)
+test_remote_snapshot_includes_shared_panel_fields :: proc(t: ^testing.T) {
+	ctx: ui.Context
+	ui.keymap_init(&ctx)
+	ctx.inspect_enabled = true
+	defer ui.destroy_context(&ctx)
+
+	ui.begin_frame(&ctx, {320, 200}, 1, 0)
+	ui.column(&ctx, ui.Options{key = ui.key_from(0, "root"), width = ui.fill(), height = ui.fill(), pad = ui.dp_pad(&ctx, 10), gap = ui.dp(&ctx, 6)})
+	ui.label(&ctx, "Hello Snapshot", ui.Options{key = ui.key_from(0, "lbl"), width = ui.fixed(160), height = ui.fixed(28)})
+	ui.end(&ctx)
+	testing.expect_value(t, ui.end_frame(&ctx), ui.Error.None)
+	ctx.pass_timings = ui.Pass_Timings_Us{build_us = 90, measure_us = 10, solve_us = 5, emit_us = 4, render_us = 30}
+
+	ctrl: inspect.Controller
+	inspect.inspect_init(&ctrl)
+	defer inspect.inspect_destroy(&ctrl)
+	Counters :: struct { count: int, dark: bool }
+	counters := Counters{count = 7, dark = true}
+	inspect.inspect_state_register(&ctrl, "app", &counters)
+
+	srv: Server
+	testing.expect(t, server_start(&srv, {app_name = "snapshot-test", port = 0}))
+	defer server_stop(&srv)
+
+	Poller :: struct { srv: ^Server, ctx: ^ui.Context, ctrl: ^inspect.Controller, stop: bool }
+	p := Poller{srv = &srv, ctx = &ctx, ctrl = &ctrl}
+	pth := thread.create_and_start_with_poly_data(&p, proc(pl: ^Poller) {
+		for !sync.atomic_load(&pl.stop) {
+			_ = server_poll(pl.srv, pl.ctx, pl.ctrl)
+			time.sleep(1 * time.Millisecond)
+		}
+	})
+	defer {
+		sync.atomic_store(&p.stop, true)
+		thread.destroy(pth)
+	}
+
+	c: Client
+	testing.expect(t, client_connect(&c, "127.0.0.1", srv.port, srv.token))
+	defer client_close(&c)
+	r, ok := client_call(&c, {method = "snapshot.get", limit = 10})
+	defer response_destroy(&r)
+	testing.expect(t, ok && r.ok)
+	testing.expect_value(t, r.hello.app, "snapshot-test")
+	testing.expect(t, len(r.tree) >= 2)
+	found_label := false
+	for nd in r.tree {
+		if nd.text == "Hello Snapshot" {
+			found_label = true
+			testing.expect(t, nd.debug_name != "" || nd.file != "" || nd.decl_header != 0)
+		}
+	}
+	testing.expect(t, found_label, "snapshot tree carries label text")
+	testing.expect(t, len(r.state) >= 1, "snapshot state carries registered roots")
+	testing.expect(t, r.profile.build_us == 90 && r.profile.timings.build_us == 90)
+	testing.expect(t, r.profile.walk_us == 4)
+
+	r_pick, okp := client_call(&c, {method = "control.pick_begin"})
+	defer response_destroy(&r_pick)
+	testing.expect(t, okp && r_pick.ok && r_pick.pick.armed)
+	r_cancel, okc := client_call(&c, {method = "control.pick_cancel"})
+	defer response_destroy(&r_cancel)
+	testing.expect(t, okc && r_cancel.ok && !r_cancel.pick.armed)
 }

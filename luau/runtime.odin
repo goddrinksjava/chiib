@@ -271,6 +271,45 @@ function s.migrate(schema, old_value)
 	return migrate_value(schema, old_value)
 end
 
+local function clone_value(v)
+	if type(v) ~= "table" then return v end
+	local out = {}
+	for k, val in pairs(v) do out[k] = clone_value(val) end
+	return out
+end
+
+local function is_array(t)
+	local n = #t
+	if n == 0 then return false end
+	local count = 0
+	for _ in pairs(t) do count += 1 end
+	return count == n
+end
+
+local function merge_defaults(old, defaults)
+	if type(defaults) ~= "table" then return clone_value(defaults) end
+	if type(old) ~= "table" then return clone_value(defaults) end
+	if is_array(defaults) then
+		if is_array(old) or next(old) == nil then return old end
+		return clone_value(defaults)
+	end
+	for k, dval in pairs(defaults) do
+		local oval = old[k]
+		if oval == nil then
+			old[k] = clone_value(dval)
+		elseif type(oval) == "table" and type(dval) == "table" then
+			old[k] = merge_defaults(oval, dval)
+		elseif type(oval) ~= type(dval) then
+			old[k] = clone_value(dval)
+		end
+	end
+	return old
+end
+
+function s.merge_defaults(old, defaults)
+	return merge_defaults(old, defaults)
+end
+
 return s
 `
 
@@ -565,11 +604,15 @@ load_module :: proc(rt: ^Runtime, name, source: string, policy: plug.Policy = {}
 	return slot.id, {}
 }
 
-// reload_module compiles `source` and atomically swaps it into module `id`,
-// migrating existing state via `schema` (if provided), `migrate(old, defaults)`
-// (if provided), or key-preserving shallow merge. If compilation or `init()`
-// fails, the previous live module and state remain untouched.
-reload_module :: proc(rt: ^Runtime, id: Module_Id, source: string) -> Error {
+// reload_module compiles `source` and atomically swaps it into module `id`.
+// Migrating state prefers a module-provided `migrate(old, defaults)` function,
+// then a `schema` (chiib.schema), then recursive default-filling from `init()`
+// (preserving existing values/arrays and filling missing fields), and finally
+// preserves the old state untouched. When `reset_state` is true the old state
+// is discarded and the new module starts from `init()`, schema defaults, or an
+// empty table. Compilation, init, schema, or migration failures leave the
+// previous live module and state untouched.
+reload_module :: proc(rt: ^Runtime, id: Module_Id, source: string, reset_state := false) -> Error {
 	m := find_module(rt, id)
 	if m == nil { return Error{kind = .Invalid_Module, message = "unknown module id"} }
 	L := rt.L
@@ -605,7 +648,7 @@ reload_module :: proc(rt: ^Runtime, id: Module_Id, source: string) -> Error {
 		if st != LUA_OK {
 			kind := classify_lua_error(L, st)
 			msg := strings.clone(lua_to_str(L, -1), context.temp_allocator)
-			lua_pop(L, 3)
+			lua_pop(L, 3) // err + new_mod + new_env
 			unref(L, new_env_ref)
 			unref(L, new_frame_ref)
 			if new_schema_ref != LUA_NOREF { unref(L, new_schema_ref) }
@@ -620,7 +663,87 @@ reload_module :: proc(rt: ^Runtime, id: Module_Id, source: string) -> Error {
 
 	// Migrate old state into new state. Failure rolls back to the live module.
 	new_state_ref := LUA_NOREF
-	if new_schema_ref != LUA_NOREF {
+	derived_defaults_ref := LUA_NOREF
+	if reset_state {
+		// Discard old state; start from init defaults, schema defaults, or {}.
+		if new_defaults_ref != LUA_NOREF {
+			new_state_ref = new_defaults_ref
+			new_defaults_ref = LUA_NOREF
+		} else if new_schema_ref != LUA_NOREF {
+			getglobal(L, "chiib")
+			getfield(L, -1, "schema")
+			getfield(L, -1, "default")
+			getref(L, new_schema_ref)
+			set_deadline_us(L, budget)
+			st := pcall(L, 1, 1)
+			clear_deadline(L)
+			if st != LUA_OK {
+				kind := classify_lua_error(L, st)
+				msg := strings.clone(lua_to_str(L, -1), context.temp_allocator)
+				lua_pop(L, 3) // err + schema + chiib
+				lua_pop(L, 2) // new_mod + new_env
+				unref(L, new_env_ref)
+				unref(L, new_frame_ref)
+				unref(L, new_schema_ref)
+				if new_migrate_ref != LUA_NOREF { unref(L, new_migrate_ref) }
+				return set_module_error(rt, m, kind, msg)
+			}
+			new_state_ref = ref(L, -1)
+			lua_pop(L, 3) // result + schema + chiib
+		} else {
+			createtable(L, 0, 0)
+			new_state_ref = ref(L, -1)
+			lua_pop(L, 1)
+		}
+	} else if new_migrate_ref != LUA_NOREF {
+		// Custom migrate(old, defaults) overrides schema migration and merging.
+		migrate_defaults_ref := new_defaults_ref
+		if migrate_defaults_ref == LUA_NOREF && new_schema_ref != LUA_NOREF {
+			getglobal(L, "chiib")
+			getfield(L, -1, "schema")
+			getfield(L, -1, "default")
+			getref(L, new_schema_ref)
+			set_deadline_us(L, budget)
+			st := pcall(L, 1, 1)
+			clear_deadline(L)
+			if st != LUA_OK {
+				kind := classify_lua_error(L, st)
+				msg := strings.clone(lua_to_str(L, -1), context.temp_allocator)
+				lua_pop(L, 3) // err + schema + chiib
+				lua_pop(L, 2) // new_mod + new_env
+				unref(L, new_env_ref)
+				unref(L, new_frame_ref)
+				unref(L, new_schema_ref)
+				unref(L, new_migrate_ref)
+				return set_module_error(rt, m, kind, msg)
+			}
+			derived_defaults_ref = ref(L, -1)
+			lua_pop(L, 3) // result + schema + chiib
+			migrate_defaults_ref = derived_defaults_ref
+		}
+		getref(L, new_migrate_ref)
+		getref(L, m.state_ref)
+		if migrate_defaults_ref != LUA_NOREF { getref(L, migrate_defaults_ref) } else { pushnil(L) }
+		set_deadline_us(L, budget)
+		st := pcall(L, 2, 1)
+		clear_deadline(L)
+		if st != LUA_OK {
+			kind := classify_lua_error(L, st)
+			msg := strings.clone(lua_to_str(L, -1), context.temp_allocator)
+			lua_pop(L, 1) // err
+			lua_pop(L, 2) // new_mod + new_env
+			unref(L, new_env_ref)
+			unref(L, new_frame_ref)
+			unref(L, new_schema_ref)
+			unref(L, new_migrate_ref)
+			if new_defaults_ref != LUA_NOREF { unref(L, new_defaults_ref) }
+			if derived_defaults_ref != LUA_NOREF { unref(L, derived_defaults_ref) }
+			return set_module_error(rt, m, kind, msg)
+		}
+		new_state_ref = ref(L, -1)
+		lua_pop(L, 1)
+		if derived_defaults_ref != LUA_NOREF { unref(L, derived_defaults_ref) }
+	} else if new_schema_ref != LUA_NOREF {
 		getglobal(L, "chiib")
 		getfield(L, -1, "schema")
 		getfield(L, -1, "migrate")
@@ -643,48 +766,31 @@ reload_module :: proc(rt: ^Runtime, id: Module_Id, source: string) -> Error {
 		}
 		new_state_ref = ref(L, -1)
 		lua_pop(L, 3) // result + schema + chiib
-	} else if new_migrate_ref != LUA_NOREF {
-		getref(L, new_migrate_ref)
+	} else if new_defaults_ref != LUA_NOREF {
+		// Recursive default-filling merge: preserve existing values/arrays,
+		// add newly introduced fields from init(), heal scalar type changes.
+		getglobal(L, "chiib")
+		getfield(L, -1, "schema")
+		getfield(L, -1, "merge_defaults")
 		getref(L, m.state_ref)
-		if new_defaults_ref != LUA_NOREF { getref(L, new_defaults_ref) } else { pushnil(L) }
+		getref(L, new_defaults_ref)
 		set_deadline_us(L, budget)
 		st := pcall(L, 2, 1)
 		clear_deadline(L)
 		if st != LUA_OK {
 			kind := classify_lua_error(L, st)
 			msg := strings.clone(lua_to_str(L, -1), context.temp_allocator)
-			lua_pop(L, 1) // err
+			lua_pop(L, 3) // err + schema + chiib
 			lua_pop(L, 2) // new_mod + new_env
 			unref(L, new_env_ref)
 			unref(L, new_frame_ref)
 			if new_schema_ref != LUA_NOREF { unref(L, new_schema_ref) }
-			unref(L, new_migrate_ref)
+			if new_migrate_ref != LUA_NOREF { unref(L, new_migrate_ref) }
 			if new_defaults_ref != LUA_NOREF { unref(L, new_defaults_ref) }
 			return set_module_error(rt, m, kind, msg)
 		}
 		new_state_ref = ref(L, -1)
-		lua_pop(L, 1)
-	} else if new_defaults_ref != LUA_NOREF {
-		// Key-preserving merge: start from new_defaults, copy matching keys from old_state.
-		getref(L, new_defaults_ref)
-		getref(L, m.state_ref)
-		if type(L, -2) == LUA_TTABLE && type(L, -1) == LUA_TTABLE {
-			pushnil(L)
-			for next(L, -3) != 0 { // iterate keys of new_defaults
-				lua_pop(L, 1) // drop default value, keep key
-				pushvalue(L, -1) // dup key
-				gettable(L, -3) // old_state[key]
-				if type(L, -1) != LUA_TNIL {
-					pushvalue(L, -2) // dup key
-					pushvalue(L, -2) // dup old val
-					settable(L, -6) // new_defaults[key] = old val
-				}
-				lua_pop(L, 1) // pop old val
-			}
-		}
-		lua_pop(L, 1) // pop old_state
-		new_state_ref = ref(L, -1)
-		lua_pop(L, 1)
+		lua_pop(L, 3) // result + schema + chiib
 	} else {
 		// Preserve old state directly.
 		getref(L, m.state_ref)

@@ -55,6 +55,9 @@ step_frame :: proc(s: ^Shell, f: Step_Frame, adapter: ^Step_Build_Adapter, now_m
 	resized := f.resized != nil && f.resized^
 
 	hook := &s.frame_hook
+	if hook.on_tick != nil {
+		hook.on_tick(s, f.key, f.ctx, now_ms, hook.user)
+	}
 	overlay_ctx: ^ui.Context
 	if hook.overlay.get_ctx != nil {
 		overlay_ctx = hook.overlay.get_ctx(s, f.key, hook.user)

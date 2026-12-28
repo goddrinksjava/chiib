@@ -208,11 +208,13 @@ remote_rpc_call :: proc(
 }
 
 // push_luau_source sends `source` to `s` via the `script.reload` RPC method.
+// `reset_state` asks the target to discard old module state instead of migrating.
 push_luau_source :: proc(
 	s: Session,
 	module_name: string,
 	source: string,
 	allocator := context.allocator,
+	reset_state := false,
 ) -> (ok: bool, err_msg: string) {
 	if s.port <= 0 { return false, strings.clone("invalid session port", allocator) }
 	host := len(s.host) > 0 ? s.host : "127.0.0.1"
@@ -225,6 +227,7 @@ push_luau_source :: proc(
 		method        = "script.reload",
 		script_name   = module_name,
 		script_source = source,
+		reset_state   = reset_state,
 	}, context.temp_allocator)
 	if !call_ok {
 		return false, strings.clone("RPC call failed", allocator)
@@ -237,16 +240,18 @@ push_luau_source :: proc(
 
 // push_luau_file reads `file_path` from disk and pushes its contents to `s`
 // via `script.reload`. If `module_name` is empty, uses the file basename.
+// `reset_state` asks the target to discard old module state instead of migrating.
 push_luau_file :: proc(
 	s: Session,
 	file_path: string,
 	module_name: string = "",
 	allocator := context.allocator,
+	reset_state := false,
 ) -> (ok: bool, err_msg: string) {
 	data, rerr := os.read_entire_file_from_path(file_path, context.temp_allocator)
 	if rerr != nil {
 		return false, fmt.aprintf("failed to read %s: %v", file_path, rerr, allocator = allocator)
 	}
 	name := len(module_name) > 0 ? module_name : filepath.base(file_path)
-	return push_luau_source(s, name, string(data), allocator)
+	return push_luau_source(s, name, string(data), allocator, reset_state)
 }

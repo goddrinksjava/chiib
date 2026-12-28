@@ -2,7 +2,7 @@
   "name": "chiib-vscode",
   "displayName": "chiib DevTools",
   "description": "VS Code integration for chiib (Odin + Luau UI): target picker, Run/Stop, Hot Reload, explicit Luau push, native DevTools Companion, and luau-lsp wiring.",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "publisher": "chiib",
   "license": "Zlib",
   "repository": {
@@ -17,10 +17,7 @@
     "Debuggers"
   ],
   "activationEvents": [
-    "workspaceContains:chiib.json",
-    "workspaceContains:ols.json",
-    "workspaceContains:ui/declare.odin",
-    "onCommand:chiib.newProject"
+    "workspaceContains:**/chiib.json"
   ],
   "main": "./out/extension.js",
   "scripts": {
@@ -109,6 +106,15 @@
         "icon": "$(inspect)"
       },
       {
+        "command": "chiib.pickInApp",
+        "title": "chiib: Pick in Running App",
+        "icon": "$(location)"
+      },
+      {
+        "command": "chiib.cancelPick",
+        "title": "chiib: Cancel App Pick"
+      },
+      {
         "command": "chiib.doctor",
         "title": "chiib: Run Doctor"
       },
@@ -168,39 +174,73 @@
     "menus": {
       "editor/title": [
         {
-          "command": "chiib.run",
-          "when": "chiib.isProject && (resourceExtname == .odin || resourceExtname == .luau)",
+          "command": "chiib.debugOdin",
+          "when": "chiib.isProject && resourceExtname == .odin",
           "group": "navigation@1"
         },
         {
           "command": "chiib.debugLuau",
           "when": "chiib.isProject && resourceExtname == .luau",
-          "group": "navigation@2"
-        },
-        {
-          "command": "chiib.reload",
-          "when": "chiib.isProject && resourceExtname == .odin",
-          "group": "navigation@2"
+          "group": "navigation@1"
         },
         {
           "command": "chiib.pushLuau",
           "when": "chiib.isProject && resourceExtname == .luau",
-          "group": "navigation@3"
-        },
-        {
-          "command": "chiib.openInspector",
-          "when": "chiib.isProject && (resourceExtname == .odin || resourceExtname == .luau)",
-          "group": "navigation@4"
+          "group": "navigation@2"
         }
       ],
       "commandPalette": [
+        {
+          "command": "chiib.run",
+          "when": "chiib.isProject"
+        },
+        {
+          "command": "chiib.stop",
+          "when": "chiib.isProject"
+        },
+        {
+          "command": "chiib.reload",
+          "when": "chiib.isProject"
+        },
+        {
+          "command": "chiib.pushLuau",
+          "when": "chiib.isProject"
+        },
+        {
+          "command": "chiib.selectTarget",
+          "when": "chiib.isProject"
+        },
+        {
+          "command": "chiib.openInspector",
+          "when": "chiib.isProject"
+        },
+        {
+          "command": "chiib.pickInApp",
+          "when": "chiib.isProject"
+        },
+        {
+          "command": "chiib.cancelPick",
+          "when": "chiib.isProject"
+        },
+        {
+          "command": "chiib.debugOdin",
+          "when": "chiib.isProject"
+        },
+        {
+          "command": "chiib.debugLuau",
+          "when": "chiib.isProject"
+        },
+        {
+          "command": "chiib.configureLuauLsp",
+          "when": "chiib.isProject"
+        },
         {
           "command": "chiib.buildApk",
           "when": "chiib.isProject && chiib.hasAndroid"
         },
         {
           "command": "chiib.forwardAndroid",
-          "when": "chiib.isProject && chiib.hasAndroid"
+          "when": "chiib.isProject && chiib.hasAndroidDevice"
         },
         {
           "command": "chiib.pairAndroidQr",
@@ -225,7 +265,7 @@
         "command": "chiib.reload",
         "key": "ctrl+shift+f5",
         "mac": "cmd+shift+f5",
-        "when": "chiib.isProject && editorTextFocus && (resourceExtname == .odin || resourceExtname == .luau)"
+        "when": "chiib.isProject && editorTextFocus && resourceExtname == .odin"
       }
     ],
     "configuration": {

@@ -12,19 +12,23 @@ import "core:time"
 import dev "chiib:dev"
 import remote "chiib:inspect/remote"
 
-INSPECTOR_RPC_TIMEOUT :: 750 * time.Millisecond
+INSPECTOR_RPC_TIMEOUT :: 2 * time.Second
 
 Worker_Job_Kind :: enum {
 	Discover,
 	Connect,
+	Disconnect,
 	Poll,
 	Command,
+	Ext_Call,
+	Capture_Frame,
 	Run_App,
 	Stop_App,
 }
 
 Worker_Job :: struct {
 	kind:       Worker_Job_Kind,
+	gen:        u64,
 	host:       string,
 	port:       int,
 	token:      string,
@@ -34,23 +38,37 @@ Worker_Job :: struct {
 	app_dir:    string,
 	target_id:  string,
 	target_abi: string,
+	armed:      bool,
+	max_bytes:  int,
+	window_ms:  i64,
+	slot:       i32,
+	max_side:   i32,
+	ext_id:     u64,
+	ext_name:   string,
+	ext_cmd:    string,
+	ext_arg:    string,
 }
 
 Worker_Result_Kind :: enum {
 	Discover,
 	Connect,
+	Disconnect,
 	Poll,
 	Command,
+	Ext_Call,
+	Capture_Frame,
 	Run_App,
 	Stop_App,
 }
 
 Worker_Result :: struct {
 	kind:        Worker_Result_Kind,
+	gen:         u64,
 	targets:     [dynamic]dev.Target,
 	sessions:    [dynamic]dev.Session,
 	connected:   bool,
 	hello:       remote.Rpc_Response,
+	snapshot:    remote.Rpc_Response,
 	tab_idx:     i32,
 	tab_resp:    remote.Rpc_Response,
 	error_msg:   string,
@@ -58,6 +76,8 @@ Worker_Result :: struct {
 	has_frozen:  bool,
 	run_ok:      bool,
 	run_android: bool,
+	slot:        i32,
+	ext_id:      u64,
 }
 
 Worker :: struct {
@@ -71,7 +91,39 @@ Worker :: struct {
 	// Worker-thread-only state.
 	client:          remote.Client,
 	connected:       bool,
+	conn_host:       string,
+	conn_port:       int,
+	conn_token:      string,
 	managed:         dev.Managed_Process,
+}
+
+@(private = "file")
+worker_clear_target :: proc(w: ^Worker) {
+	delete(w.conn_host, w.allocator)
+	delete(w.conn_token, w.allocator)
+	w.conn_host = ""
+	w.conn_token = ""
+	w.conn_port = 0
+}
+
+@(private = "file")
+worker_set_target :: proc(w: ^Worker, host: string, port: int, token: string) {
+	worker_clear_target(w)
+	w.conn_host = strings.clone(host, w.allocator)
+	w.conn_port = port
+	w.conn_token = strings.clone(token, w.allocator)
+}
+
+@(private = "file")
+worker_reconnect :: proc(w: ^Worker) -> bool {
+	remote.client_close(&w.client)
+	w.connected = false
+	if len(w.conn_host) == 0 || w.conn_port <= 0 { return false }
+	if remote.client_connect_with_timeout(&w.client, w.conn_host, w.conn_port, w.conn_token, INSPECTOR_RPC_TIMEOUT, w.allocator) {
+		w.connected = true
+		return true
+	}
+	return false
 }
 
 worker_job_destroy :: proc(j: ^Worker_Job, allocator := context.allocator) {
@@ -81,6 +133,9 @@ worker_job_destroy :: proc(j: ^Worker_Job, allocator := context.allocator) {
 	delete(j.app_dir, allocator)
 	delete(j.target_id, allocator)
 	delete(j.target_abi, allocator)
+	delete(j.ext_name, allocator)
+	delete(j.ext_cmd, allocator)
+	delete(j.ext_arg, allocator)
 	j^ = {}
 }
 
@@ -88,6 +143,7 @@ worker_result_destroy :: proc(r: ^Worker_Result, allocator := context.allocator)
 	dev.targets_destroy(&r.targets, allocator)
 	dev.sessions_destroy(&r.sessions, allocator)
 	remote.response_destroy(&r.hello, allocator)
+	remote.response_destroy(&r.snapshot, allocator)
 	remote.response_destroy(&r.tab_resp, allocator)
 	delete(r.error_msg, allocator)
 	r^ = {}
@@ -120,6 +176,7 @@ worker_stop :: proc(w: ^Worker) {
 	sync.mutex_unlock(&w.mu)
 	thread.destroy(w.th)
 	w.th = nil
+	worker_clear_target(w)
 	for i in 0 ..< len(w.jobs) { worker_job_destroy(&w.jobs[i], w.allocator) }
 	clear(&w.jobs)
 	delete(w.jobs)
@@ -164,6 +221,7 @@ worker_loop :: proc(w: ^Worker) {
 }
 
 worker_execute :: proc(w: ^Worker, job: ^Worker_Job) -> (res: Worker_Result) {
+	res.gen = job.gen
 	switch job.kind {
 	case .Discover:
 		res.kind = .Discover
@@ -173,8 +231,10 @@ worker_execute :: proc(w: ^Worker, job: ^Worker_Job) -> (res: Worker_Result) {
 	case .Connect:
 		remote.client_close(&w.client)
 		w.connected = false
+		worker_clear_target(w)
 		res.kind = .Connect
 		if len(job.host) > 0 && job.port > 0 {
+			worker_set_target(w, job.host, job.port, job.token)
 			if remote.client_connect_with_timeout(&w.client, job.host, job.port, job.token, INSPECTOR_RPC_TIMEOUT, w.allocator) {
 				w.connected = true
 			} else {
@@ -183,63 +243,132 @@ worker_execute :: proc(w: ^Worker, job: ^Worker_Job) -> (res: Worker_Result) {
 		}
 		res.connected = w.connected
 
+	case .Disconnect:
+		res.kind = .Disconnect
+		remote.client_close(&w.client)
+		w.connected = false
+		worker_clear_target(w)
+		res.connected = false
+
 	case .Poll:
 		res.kind = .Poll
 		res.tab_idx = job.active_tab
-		if !w.connected { break }
-
-		hello, hok := remote.client_call(&w.client, {method = "hello"}, w.allocator)
-		if !hok || !hello.ok {
-			if hok { remote.response_destroy(&hello, w.allocator) }
-			remote.client_close(&w.client)
-			w.connected = false
+		if !w.connected {
 			res.connected = false
-			res.error_msg = strings.clone("connection lost", w.allocator)
 			break
 		}
-		res.hello = hello
 
-		req := remote.Rpc_Request{method = "tree.get"}
-		switch job.active_tab {
-		case 0: req.method = "tree.get"
-		case 1: req.method = "state.get"
-		case 2:
-			req.method = "logs.query"
-			req.limit = job.limit > 0 ? job.limit : 250
-		case 3: req.method = "profile.get"
-		}
-		tab_r, tok := remote.client_call(&w.client, req, w.allocator)
-		if !tok {
-			remote.client_close(&w.client)
-			w.connected = false
-			res.connected = false
-			res.error_msg = strings.clone("connection lost", w.allocator)
-		} else if tab_r.ok {
-			res.tab_resp = tab_r
+		// One combined snapshot RPC per poll keeps all tabs consistent. Retry
+		// once with a fresh socket on transient timeout/broken pipe.
+		for attempt in 0 ..< 2 {
+			resp, ok := remote.client_call(&w.client, {method = "snapshot.get", limit = job.limit > 0 ? job.limit : 250}, w.allocator)
+			if !ok {
+				remote.client_close(&w.client)
+				w.connected = false
+				if attempt == 0 && worker_reconnect(w) { continue }
+				res.connected = false
+				res.error_msg = strings.clone("connection lost", w.allocator)
+				break
+			}
+			if !resp.ok {
+				res.connected = true
+				res.error_msg = strings.clone(len(resp.error) > 0 ? resp.error : "snapshot failed", w.allocator)
+				remote.response_destroy(&resp, w.allocator)
+				break
+			}
+			res.snapshot = resp
 			res.connected = true
-		} else {
-			remote.response_destroy(&tab_r, w.allocator)
-			res.connected = true
+			break
 		}
 
 	case .Command:
 		res.kind = .Command
 		if !w.connected {
+			res.connected = false
 			res.error_msg = strings.clone("not connected", w.allocator)
 			break
 		}
-		r, ok := remote.client_call(&w.client, {method = job.method}, w.allocator)
-		if !ok || !r.ok {
-			if ok { remote.response_destroy(&r, w.allocator) }
-			res.error_msg = strings.clone("command failed", w.allocator)
+		req := remote.Rpc_Request{
+			method    = job.method,
+			armed     = job.armed,
+			max_bytes = job.max_bytes,
+			window_ms = job.window_ms,
+		}
+		r, ok := remote.client_call(&w.client, req, w.allocator)
+		if !ok {
+			w.connected = false
+			res.connected = false
+			res.error_msg = strings.clone("connection lost", w.allocator)
 			break
 		}
-		res.has_frozen = true
-		res.frozen = r.frozen
+		res.connected = true
+		if !r.ok {
+			res.error_msg = strings.clone(len(r.error) > 0 ? r.error : "command failed", w.allocator)
+			remote.response_destroy(&r, w.allocator)
+			break
+		}
+		if job.method == "control.freeze" || job.method == "control.unfreeze" {
+			res.has_frozen = true
+			res.frozen = r.frozen
+		}
 		remote.response_destroy(&r, w.allocator)
+
+	case .Ext_Call:
+		res.kind = .Ext_Call
+		res.ext_id = job.ext_id
+		if !w.connected {
+			res.connected = false
+			break
+		}
+		r, ok := remote.client_call(&w.client, {
+			method   = "ext.call",
+			ext_name = job.ext_name,
+			ext_cmd  = job.ext_cmd,
+			ext_arg  = job.ext_arg,
+		}, w.allocator)
+		if !ok {
+			remote.client_close(&w.client)
+			w.connected = false
+			res.connected = false
+			res.error_msg = strings.clone("connection lost", w.allocator)
+			break
+		}
+		res.connected = true
+		if r.ok {
+			res.tab_resp = r
+		} else {
+			res.error_msg = strings.clone(len(r.error) > 0 ? r.error : "extension call failed", w.allocator)
+			remote.response_destroy(&r, w.allocator)
+		}
+
+	case .Capture_Frame:
+		res.kind = .Capture_Frame
+		res.slot = job.slot
+		if !w.connected {
+			res.connected = false
+			break
+		}
+		r, ok := remote.client_call(&w.client, {
+			method   = "capture.frame",
+			slot     = job.slot,
+			max_side = job.max_side > 0 ? job.max_side : 640,
+		}, w.allocator)
+		if !ok {
+			remote.client_close(&w.client)
+			w.connected = false
+			res.connected = false
+			res.error_msg = strings.clone("connection lost", w.allocator)
+			break
+		}
+		res.connected = true
+		res.tab_resp = r
 
 	case .Run_App:
 		res.kind = .Run_App
+		remote.client_close(&w.client)
+		w.connected = false
+		worker_clear_target(w)
+		res.connected = false
 		if job.target_id == "desktop" {
 			dev.stop_app(&w.managed)
 			cfg := dev.Run_Config{
@@ -275,7 +404,11 @@ worker_execute :: proc(w: ^Worker, job: ^Worker_Job) -> (res: Worker_Result) {
 	case .Stop_App:
 		res.kind = .Stop_App
 		dev.stop_app(&w.managed)
+		remote.client_close(&w.client)
+		w.connected = false
+		worker_clear_target(w)
 		res.run_ok = true
+		res.connected = false
 	}
 	return
 }
