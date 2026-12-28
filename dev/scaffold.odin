@@ -513,7 +513,7 @@ setup :: proc(a: ^app.Context) {{
 	logging.install(a)
 	when ui.CHIIB_INSPECT {{
 		inspect.install(a, {{}})
-		remote.install(a, {{app_name = "%s", port = 9229, dev_mode = true}})
+		remote.install(a, {{app_name = "%s", port = 0, dev_mode = true}})
 	}}
 }}
 
@@ -611,7 +611,7 @@ setup :: proc(a: ^app.Context) {{
 	logging.install(a)
 	when ui.CHIIB_INSPECT {{
 		inspect.install(a, {{}})
-		remote.install(a, {{app_name = "%s", port = 9229, dev_mode = true}})
+		remote.install(a, {{app_name = "%s", port = 0, dev_mode = true}})
 	}}
 	luau.install(a, {{
 		scripts = SCRIPTS,

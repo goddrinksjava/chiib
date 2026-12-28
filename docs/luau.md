@@ -150,7 +150,7 @@ setup :: proc(a: ^app.Context) {
 	logging.install(a)
 	when ui.CHIIB_INSPECT {
 		inspect.install(a, {})
-		remote.install(a, {app_name = "my_app", port = 9229, dev_mode = true})
+		remote.install(a, {app_name = "my_app", port = 0, dev_mode = true})
 	}
 	luau.install(a, {
 		scripts = SCRIPTS,

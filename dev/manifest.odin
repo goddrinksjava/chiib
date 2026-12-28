@@ -7,8 +7,8 @@ import "core:path/filepath"
 import "core:strings"
 
 // CHIIB_VERSION is the embedded toolchain version (override at build time with
-// `-define:CHIIB_VERSION=0.6.0`).
-CHIIB_VERSION :: #config(CHIIB_VERSION, "0.6.0")
+// `-define:CHIIB_VERSION=0.7.0`).
+CHIIB_VERSION :: #config(CHIIB_VERSION, "0.7.0")
 
 // DEFAULT_SCHEMA_URL is written into newly scaffolded `chiib.json` manifests
 // so editors (VS Code, Zed, etc.) get schema validation and autocomplete.

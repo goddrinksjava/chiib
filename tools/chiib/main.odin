@@ -37,6 +37,7 @@ Opts :: struct {
 	java_home:     Maybe(string),
 	service_name:  string,
 	password:      string,
+	device_port:   int,
 	editor:        string,
 	module_name:   string,
 	use_hot:       Maybe(bool),
@@ -83,7 +84,8 @@ Targets & devices:
   android connect <addr>            Connect ADB over Wi-Fi
   android emulators                 List Android emulator AVDs
   android emulator <avd>            Launch an Android emulator AVD
-  android forward [--target ID]     Forward Android remote inspector port (tcp:9229)
+  android forward [--target ID] [--port P] [--device-port P]
+                                    Forward Android remote inspector (discovers device port from logcat if omitted)
   android qr-start                  Generate ADB QR pairing credentials/payload
   android mdns-find --service NAME  Find the pairing endpoint for a QR service name
 
@@ -380,17 +382,22 @@ cmd_run :: proc(o: ^Opts) -> int {
 		if !o.as_json {
 			fmt.printf("chiib: building & deploying %s to Android target %s...\n", cfg.app_dir, cfg.target_id)
 		}
-		ok, err_msg := dev.run_android_app(cfg, context.temp_allocator)
+		host_port, ok, err_msg := dev.run_android_app(cfg, context.temp_allocator)
 		if !ok { return fail(o, fmt.tprintf("run: %s", err_msg)) }
 		if o.as_json {
 			Out :: struct {
 				ok:     bool   `json:"ok"`,
 				target: string `json:"target"`,
 				app:    string `json:"app"`,
+				port:   int    `json:"port,omitempty"`,
 			}
-			print_json(Out{ok = true, target = cfg.target_id, app = cfg.app_dir})
+			print_json(Out{ok = true, target = cfg.target_id, app = cfg.app_dir, port = host_port})
 		} else if o.inspect_def {
-			fmt.printf("chiib: launched on %s (remote inspector forwarded on 127.0.0.1:9229)\n", cfg.target_id)
+			if host_port > 0 {
+				fmt.printf("chiib: launched on %s (remote inspector forwarded on 127.0.0.1:%d)\n", cfg.target_id, host_port)
+			} else {
+				fmt.printf("chiib: launched on %s (remote inspector forwarding failed; use chiib android forward)\n", cfg.target_id)
+			}
 		} else {
 			fmt.printf("chiib: launched on %s (remote inspector disabled; pass --inspect for dev builds)\n", cfg.target_id)
 		}
@@ -679,19 +686,60 @@ cmd_android_forward :: proc(o: ^Opts) -> int {
 		if cnt > 1 { return fail(o, "android forward: multiple Android devices connected (pass --target)") }
 		target = found
 	}
-	port := o.port > 0 ? o.port : 9229
-	if !dev.adb_forward(target, port, 9229) {
+	device_port := o.device_port
+	token := len(o.token) > 0 ? o.token : remote.DEV_TOKEN
+	app := ""
+	ann, has_ann := dev.adb_discover_inspect_announcement(target, "", 0, context.temp_allocator)
+	if has_ann {
+		if device_port <= 0 {
+			device_port = ann.port
+			token = len(o.token) > 0 ? o.token : ann.token
+			app = ann.app
+		} else if ann.port == device_port {
+			if len(o.token) == 0 { token = ann.token }
+			app = ann.app
+		}
+	}
+	if device_port <= 0 { device_port = 9229 }
+	if device_port > 65535 {
+		if has_ann { dev.destroy_inspect_announcement(&ann, context.temp_allocator) }
+		return fail(o, "android forward: invalid device port")
+	}
+	port: int
+	fok: bool
+	if o.port > 0 {
+		if o.port > 65535 {
+			if has_ann { dev.destroy_inspect_announcement(&ann, context.temp_allocator) }
+			return fail(o, "android forward: invalid host port")
+		}
+		_ = dev.adb_forward_remove(target, o.port)
+		port = o.port
+		fok = dev.adb_forward(target, port, device_port)
+	} else {
+		port, fok = dev.adb_forward_auto(target, device_port, 9229)
+	}
+	if !fok {
+		if has_ann { dev.destroy_inspect_announcement(&ann, context.temp_allocator) }
 		return fail(o, fmt.tprintf("android forward: adb forward failed for %s", target))
 	}
+	_ = dev.write_forward_record({
+		serial      = target,
+		host_port   = port,
+		device_port = device_port,
+		token       = token,
+		app         = app,
+	})
+	if has_ann { dev.destroy_inspect_announcement(&ann, context.temp_allocator) }
 	if o.as_json {
 		Out :: struct {
-			ok:     bool   `json:"ok"`,
-			target: string `json:"target"`,
-			port:   int    `json:"port"`,
+			ok:          bool   `json:"ok"`,
+			target:      string `json:"target"`,
+			port:        int    `json:"port"`,
+			device_port: int    `json:"device_port"`,
 		}
-		print_json(Out{ok = true, target = target, port = port})
+		print_json(Out{ok = true, target = target, port = port, device_port = device_port})
 	} else {
-		fmt.printf("Forwarded 127.0.0.1:%d -> %s:9229\n", port, target)
+		fmt.printf("Forwarded 127.0.0.1:%d -> %s:%d\n", port, target, device_port)
 	}
 	return 0
 }
@@ -1015,6 +1063,9 @@ run :: proc() -> int {
 			o.host = args[i + 1]; i += 2
 		case a == "--port" && i + 1 < len(args):
 			if p, ok := strconv.parse_int(args[i + 1]); ok { o.port = p }
+			i += 2
+		case a == "--device-port" && i + 1 < len(args):
+			if p, ok := strconv.parse_int(args[i + 1]); ok { o.device_port = p }
 			i += 2
 		case a == "--token" && i + 1 < len(args):
 			o.token = args[i + 1]; i += 2

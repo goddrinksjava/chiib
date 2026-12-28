@@ -74,10 +74,12 @@ Worker_Result :: struct {
 	error_msg:   string,
 	frozen:      bool,
 	has_frozen:  bool,
-	run_ok:      bool,
-	run_android: bool,
-	slot:        i32,
-	ext_id:      u64,
+	run_ok:        bool,
+	run_android:   bool,
+	run_host_port: int,
+	run_target_id: string,
+	slot:          i32,
+	ext_id:        u64,
 }
 
 Worker :: struct {
@@ -146,6 +148,7 @@ worker_result_destroy :: proc(r: ^Worker_Result, allocator := context.allocator)
 	remote.response_destroy(&r.snapshot, allocator)
 	remote.response_destroy(&r.tab_resp, allocator)
 	delete(r.error_msg, allocator)
+	delete(r.run_target_id, allocator)
 	r^ = {}
 }
 
@@ -392,12 +395,14 @@ worker_execute :: proc(w: ^Worker, job: ^Worker_Job) -> (res: Worker_Result) {
 				abis      = abis,
 				inspect   = true,
 			}
-			ok, err_msg := dev.run_android_app(cfg, w.allocator)
+			host_port, ok, err_msg := dev.run_android_app(cfg, w.allocator)
 			if !ok {
 				res.error_msg = err_msg
 			} else {
 				res.run_ok = true
 				res.run_android = true
+				res.run_host_port = host_port
+				res.run_target_id = strings.clone(job.target_id, w.allocator)
 			}
 		}
 

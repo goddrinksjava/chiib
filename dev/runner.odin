@@ -4,6 +4,7 @@ import "core:fmt"
 import "core:os"
 import "core:path/filepath"
 import "core:strings"
+import remote "chiib:inspect/remote"
 
 // Run_Config configures launching a chiib app on Desktop or Android.
 Run_Config :: struct {
@@ -508,31 +509,70 @@ build_android_apk :: proc(
 
 // run_android_app builds an APK with `build_android_apk`, installs it onto
 // `cfg.target_id`, launches `org.chiib.ChiibActivity`, and (when `cfg.inspect`
-// is set) forwards port 9229 for remote inspection.
-run_android_app :: proc(cfg: Run_Config, allocator := context.allocator) -> (ok: bool, err_msg: string) {
+// is set) discovers the target's advertised remote-inspector port from logcat
+// and forwards it to a host port. Returns the host port used (0 when
+// inspection is disabled or forwarding failed).
+run_android_app :: proc(cfg: Run_Config, allocator := context.allocator) -> (host_port: int, ok: bool, err_msg: string) {
 	apk_path, bok, berr := build_android_apk(cfg, "", context.temp_allocator)
-	if !bok { return false, strings.clone(berr, allocator) }
+	if !bok { return 0, false, strings.clone(berr, allocator) }
 
 	pkg := cfg.android_pkg
-	if len(pkg) == 0 {
-		if mp, _, found := find_manifest(cfg.app_dir, context.temp_allocator); found {
-			if m, mok := load_manifest(mp, context.temp_allocator); mok && len(m.android.pkg) > 0 {
-				pkg = m.android.pkg
-			}
+	app_hint := ""
+	if mp, _, found := find_manifest(cfg.app_dir, context.temp_allocator); found {
+		if m, mok := load_manifest(mp, context.temp_allocator); mok {
+			if len(pkg) == 0 { pkg = m.android.pkg }
+			app_hint = m.name
 		}
 	}
 	if len(pkg) == 0 { pkg = "org.chiib.app" }
+	if len(app_hint) == 0 { app_hint = filepath.base(cfg.app_dir) }
 
+	if cfg.inspect {
+		// Ensure a fresh process so the announcement belongs to this launch.
+		_, _ = adb_force_stop(cfg.target_id, pkg, context.temp_allocator)
+	}
 	inst_ok, inst_err := adb_install_and_launch(
 		cfg.target_id, apk_path,
 		pkg, "org.chiib.ChiibActivity",
 		allocator,
 	)
-	if !inst_ok { return false, inst_err }
+	if !inst_ok { return 0, false, inst_err }
 	if cfg.inspect {
-		_ = adb_forward(cfg.target_id, 9229, 9229)
+		launch_pid := wait_for_android_pid(cfg.target_id, pkg, 2_000)
+		if ann, found := wait_for_inspect_announcement(
+			cfg.target_id,
+			app_hint = app_hint,
+			pid_filter = launch_pid,
+			timeout_ms = 5_000,
+			allocator = allocator,
+		); found {
+			defer destroy_inspect_announcement(&ann, allocator)
+			if local, fok := adb_forward_auto(cfg.target_id, ann.port, 9229); fok {
+				_ = write_forward_record({
+					serial      = cfg.target_id,
+					host_port   = local,
+					device_port = ann.port,
+					token       = ann.token,
+					app         = ann.app,
+				})
+				host_port = local
+			}
+		}
+		if host_port <= 0 {
+			// Fallback for fixed-port targets or when logcat is unavailable.
+			if local, fok := adb_forward_auto(cfg.target_id, 9229, 9229); fok {
+				host_port = local
+				_ = write_forward_record({
+					serial      = cfg.target_id,
+					host_port   = local,
+					device_port = 9229,
+					token       = remote.DEV_TOKEN,
+					app         = app_hint,
+				})
+			}
+		}
 	}
-	return true, ""
+	return host_port, true, ""
 }
 
 // stop_app terminates a running `Managed_Process` and frees its owned strings.

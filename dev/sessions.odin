@@ -50,6 +50,38 @@ sessions_destroy :: proc(list: ^[dynamic]Session, allocator := context.allocator
 	list^ = nil
 }
 
+@(private = "file")
+probe_android_session :: proc(
+	out: ^[dynamic]Session,
+	serial: string,
+	host_port: int,
+	token, fallback_app: string,
+	allocator := context.allocator,
+) -> bool {
+	if host_port <= 0 { return false }
+	c: remote.Client
+	if !remote.client_connect_with_timeout(&c, "127.0.0.1", host_port, token, 250 * time.Millisecond, context.temp_allocator) {
+		return false
+	}
+	defer remote.client_close(&c)
+	r, rok := remote.client_call(&c, {method = "hello"}, context.temp_allocator)
+	if !rok { return false }
+	defer remote.response_destroy(&r, context.temp_allocator)
+	if !r.ok { return false }
+	app_src := len(fallback_app) > 0 ? fallback_app : (len(r.hello.app) > 0 ? r.hello.app : "android")
+	append(out, Session{
+		id       = fmt.aprintf("inspect:android:%s:%d", serial, host_port, allocator = allocator),
+		kind     = .Remote_Inspect,
+		pid      = 0,
+		app      = strings.clone(app_src, allocator),
+		platform = strings.clone("android", allocator),
+		host     = strings.clone("127.0.0.1", allocator),
+		port     = host_port,
+		token    = strings.clone(len(token) > 0 ? token : remote.DEV_TOKEN, allocator),
+	})
+	return true
+}
+
 // discover_sessions scans runtime discovery directories for both live
 // `chiib-hot` hosts and live `chiib:inspect/remote` targets.
 discover_sessions :: proc(allocator := context.allocator) -> [dynamic]Session {
@@ -74,10 +106,10 @@ discover_sessions :: proc(allocator := context.allocator) -> [dynamic]Session {
 	}
 
 	// 2. Live inspect/remote servers discovered on disk.
-	has_9229 := false
+	seen_ports := make(map[int]bool, 8, context.temp_allocator)
 	rem_discs := remote.find_live_discoveries(context.temp_allocator)
 	for d in rem_discs {
-		if d.port == 9229 { has_9229 = true }
+		if d.port > 0 { seen_ports[d.port] = true }
 		append(&out, Session{
 			id       = fmt.aprintf("inspect:%d:%d", d.pid, d.port, allocator = allocator),
 			kind     = .Remote_Inspect,
@@ -90,23 +122,31 @@ discover_sessions :: proc(allocator := context.allocator) -> [dynamic]Session {
 		})
 	}
 
-	// 3. Auto-probe forwarded Android dev inspector on 127.0.0.1:9229 (via `adb forward`).
-	if !has_9229 {
-		c: remote.Client
-		if remote.client_connect_with_timeout(&c, "127.0.0.1", 9229, remote.DEV_TOKEN, 250 * time.Millisecond, context.temp_allocator) {
-			defer remote.client_close(&c)
-			if r, ok := remote.client_call(&c, {method = "hello"}, context.temp_allocator); ok && r.ok {
-				append(&out, Session{
-					id       = strings.clone("inspect:forwarded:9229", allocator),
-					kind     = .Remote_Inspect,
-					pid      = 0,
-					app      = strings.clone(len(r.hello.app) > 0 ? r.hello.app : "android", allocator),
-					platform = strings.clone(len(r.hello.platform) > 0 ? r.hello.platform : "android", allocator),
-					host     = strings.clone("127.0.0.1", allocator),
-					port     = 9229,
-					token    = strings.clone(remote.DEV_TOKEN, allocator),
-				})
-			}
+	// 3. Host-side records for forwarded Android inspector sessions.
+	records := find_forward_records(context.temp_allocator)
+	for &rec in records {
+		if rec.host_port <= 0 || seen_ports[rec.host_port] { continue }
+		if probe_android_session(&out, rec.serial, rec.host_port, rec.token, rec.app, allocator) {
+			seen_ports[rec.host_port] = true
+		}
+	}
+	for &rec in records { forward_record_destroy(&rec, context.temp_allocator) }
+	delete(records)
+
+	// 4. Any other adb-forwarded loopback ports carrying a dev-token target.
+	forwards := adb_forward_list(context.temp_allocator)
+	for f in forwards {
+		if f.local_port <= 0 || seen_ports[f.local_port] { continue }
+		if probe_android_session(&out, f.serial, f.local_port, remote.DEV_TOKEN, "", allocator) {
+			seen_ports[f.local_port] = true
+		}
+	}
+	adb_forwards_destroy(&forwards, context.temp_allocator)
+
+	// 5. Legacy fallback: probe the conventional forwarded port 9229.
+	if !seen_ports[9229] {
+		if probe_android_session(&out, "forwarded", 9229, remote.DEV_TOKEN, "", allocator) {
+			seen_ports[9229] = true
 		}
 	}
 	return out
@@ -152,6 +192,19 @@ resolve_session :: proc(
 	for s in sessions {
 		if has_kind && s.kind != want_kind { continue }
 		if strings.contains(strings.to_lower(s.app, context.temp_allocator), sel_lo) {
+			return s, true
+		}
+	}
+	return {}, false
+}
+
+// resolve_android_session selects the Remote_Inspect session forwarded from
+// Android device `serial` (session IDs are `inspect:android:<serial>:<port>`).
+resolve_android_session :: proc(sessions: []Session, serial: string) -> (Session, bool) {
+	if len(serial) == 0 { return {}, false }
+	prefix := fmt.tprintf("inspect:android:%s:", serial)
+	for s in sessions {
+		if s.kind == .Remote_Inspect && strings.has_prefix(s.id, prefix) {
 			return s, true
 		}
 	}

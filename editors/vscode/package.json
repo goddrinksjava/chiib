@@ -2,7 +2,7 @@
   "name": "chiib-vscode",
   "displayName": "chiib DevTools",
   "description": "VS Code integration for chiib (Odin + Luau UI): target picker, Run/Stop, Hot Reload, explicit Luau push, native DevTools Companion, and luau-lsp wiring.",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "publisher": "chiib",
   "license": "Zlib",
   "repository": {
@@ -57,7 +57,7 @@
       },
       {
         "command": "chiib.forwardAndroid",
-        "title": "chiib: Forward Android Inspector (tcp:9229)",
+        "title": "chiib: Forward Android Inspector",
         "icon": "$(plug)"
       },
       {

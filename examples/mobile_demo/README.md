@@ -3,7 +3,7 @@
 Interactive Material 3 mobile widget showcase running on desktop (390×844) or Android:
 - `chiib:widgets/mobile`: `top_bar`, `bottom_bar`, `Nav_Stack` with predictive back, `list_tile`, `swipe_row`, `bottom_sheet`, `action_sheet`, `alert_dialog`, `picker`, `segmented_buttons`, `fab`, `snackbar`
 - `chiib:storage`: sandboxed atomic KV persistence
-- `chiib:inspect/remote`: live remote inspector server on port `9229` in dev builds (`CHIIB_INSPECT=true`)
+- `chiib:inspect/remote`: live remote inspector server on an ephemeral loopback port in dev builds (`CHIIB_INSPECT=true`)
 
 Uses `chiib:app` installers for logging/storage/inspector/remote services (`docs/app.md`).
 

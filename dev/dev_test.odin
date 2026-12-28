@@ -271,10 +271,10 @@ test_shim_archive_url_uses_release_tag :: proc(t: ^testing.T) {
 	if v, ok := os.lookup_env("CHIIB_SHIMS_URL", context.temp_allocator); ok && len(v) > 0 {
 		return // explicit environment override takes precedence
 	}
-	url := shim_archive_url("0.6.0", context.temp_allocator)
-	testing.expect(t, strings.contains(url, "/releases/download/v0.6.0/chiib-shims-linux-x86_64.tar.gz"))
-	url_v := shim_archive_url("v0.6.0", context.temp_allocator)
-	testing.expect(t, strings.contains(url_v, "/releases/download/v0.6.0/"))
+	url := shim_archive_url("0.7.0", context.temp_allocator)
+	testing.expect(t, strings.contains(url, "/releases/download/v0.7.0/chiib-shims-linux-x86_64.tar.gz"))
+	url_v := shim_archive_url("v0.7.0", context.temp_allocator)
+	testing.expect(t, strings.contains(url_v, "/releases/download/v0.7.0/"))
 }
 
 @(test)
@@ -309,4 +309,78 @@ other	_adb-tls-connect._tcp	192.168.1.42:41234`
 	testing.expect(t, strings.has_prefix(info.service, "chiib-"))
 	testing.expect_value(t, len(info.password), 8)
 	testing.expect(t, strings.contains(info.payload, fmt.tprintf("WIFI:T:ADB;S:%s;P:%s;;", info.service, info.password)))
+}
+
+@(test)
+test_parse_inspect_announcement_and_forward_list :: proc(t: ^testing.T) {
+	sample_line := `12-28 21:00:00.000  1234  1234 I Chiib   : CHIIB_INSPECT {"app":"My Cool App","pid":1234,"port":45123,"token":"chiib-dev"}`
+	a, ok := parse_inspect_announcement(sample_line, context.allocator)
+	defer destroy_inspect_announcement(&a, context.allocator)
+	testing.expect(t, ok)
+	testing.expect_value(t, a.app, "My Cool App")
+	testing.expect_value(t, a.pid, 1234)
+	testing.expect_value(t, a.port, 45123)
+	testing.expect_value(t, a.token, "chiib-dev")
+
+	log_text := strings.concatenate({
+		`I Chiib : CHIIB_INSPECT {"app":"app_a","pid":1,"port":1111,"token":"t1"}` + "\n",
+		`I Chiib : CHIIB_INSPECT {"app":"app_b","pid":2,"port":2222,"token":"t2"}` + "\n",
+		`I Chiib : unrelated line` + "\n",
+	})
+	defer delete(log_text)
+	latest, lok := parse_latest_inspect_announcement(
+		logcat = log_text,
+		app_hint = "app_a",
+		allocator = context.allocator,
+	)
+	defer destroy_inspect_announcement(&latest, context.allocator)
+	testing.expect(t, lok)
+	testing.expect_value(t, latest.port, 1111)
+	latest_b, _ := parse_latest_inspect_announcement(
+		logcat = log_text,
+		app_hint = "",
+		allocator = context.allocator,
+	)
+	defer destroy_inspect_announcement(&latest_b, context.allocator)
+	testing.expect_value(t, latest_b.port, 2222)
+	filtered, fok := parse_latest_inspect_announcement(
+		logcat = log_text,
+		pid_filter = 2,
+		allocator = context.allocator,
+	)
+	defer destroy_inspect_announcement(&filtered, context.allocator)
+	testing.expect(t, fok)
+	testing.expect_value(t, filtered.port, 2222)
+	_, missing := parse_latest_inspect_announcement(
+		logcat = log_text,
+		pid_filter = 999,
+		allocator = context.allocator,
+	)
+	testing.expect(t, !missing)
+
+	forwards := parse_adb_forward_list(
+		"device-a tcp:9229 tcp:45123\nemulator-5554 tcp:39001 tcp:9229\n",
+		context.allocator,
+	)
+	defer adb_forwards_destroy(&forwards, context.allocator)
+	testing.expect_value(t, len(forwards), 2)
+	testing.expect_value(t, forwards[0].serial, "device-a")
+	testing.expect_value(t, forwards[0].local_port, 9229)
+	testing.expect_value(t, forwards[0].remote_port, 45123)
+	testing.expect_value(t, forwards[1].local_port, 39001)
+}
+
+@(test)
+test_resolve_android_session_by_serial :: proc(t: ^testing.T) {
+	sessions := []Session{
+		{id = "inspect:123:9229", kind = .Remote_Inspect, pid = 123, app = "desktop", port = 9229},
+		{id = "inspect:android:emulator-5554:9229", kind = .Remote_Inspect, app = "mobile_demo", port = 9229},
+		{id = "inspect:android:R5CR123456A:40001", kind = .Remote_Inspect, app = "mobile_demo", port = 40001},
+	}
+	s1, ok1 := resolve_android_session(sessions, "emulator-5554")
+	testing.expect(t, ok1 && s1.port == 9229)
+	s2, ok2 := resolve_android_session(sessions, "R5CR123456A")
+	testing.expect(t, ok2 && s2.port == 40001)
+	_, miss := resolve_android_session(sessions, "missing")
+	testing.expect(t, !miss)
 }

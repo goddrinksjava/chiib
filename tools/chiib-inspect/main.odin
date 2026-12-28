@@ -107,6 +107,12 @@ set_dev_status :: proc(st: ^Viewer_State, msg: string) {
 	st.dev_status = strings.clone(msg)
 }
 
+@(private = "file")
+set_preferred_sess :: proc(st: ^Viewer_State, id: string) {
+	delete(st.preferred_sess)
+	st.preferred_sess = len(id) > 0 ? strings.clone(id) : ""
+}
+
 viewer_release_previews :: proc(st: ^Viewer_State) {
 	if st == nil { return }
 	if st.shell != nil {
@@ -127,6 +133,7 @@ viewer_destroy :: proc(st: ^Viewer_State) {
 	delete(st.dev_status)
 	delete(st.host)
 	delete(st.token)
+	delete(st.preferred_sess)
 	remote.response_destroy(&st.snapshot)
 	remote_data_destroy(&st.data)
 	if st.net_inited {
@@ -633,6 +640,7 @@ apply_discovery :: proc(st: ^Viewer_State, res: ^Worker_Result) {
 				}
 			}
 			request_connect(st, target.host, target.port, target.token)
+			set_preferred_sess(st, "")
 		}
 	}
 	st.disc_in_flight = false
@@ -743,10 +751,20 @@ apply_worker_results :: proc(st: ^Viewer_State, now_ms: i64) {
 			if r.run_ok {
 				if r.run_android {
 					st.managed_running = false
-					st.explicit_conn = true
-					st.auto_attach = false
-					request_connect(st, "127.0.0.1", 9229, remote.DEV_TOKEN)
-					set_dev_status(st, "Deployed to Android (forwarded :9229)")
+					st.explicit_conn = false
+					st.auto_attach = true
+					st.connected = false
+					st.connecting = false
+					st.poll_in_flight = false
+					st.selected_sess = -1
+					if r.run_host_port > 0 && len(r.run_target_id) > 0 {
+						set_preferred_sess(st, fmt.tprintf("inspect:android:%s:%d", r.run_target_id, r.run_host_port))
+						set_dev_status(st, fmt.tprintf("Deployed to Android (forwarded :%d; waiting for inspector...)", r.run_host_port))
+					} else {
+						set_preferred_sess(st, "")
+						set_dev_status(st, "Deployed to Android (waiting for inspector...)")
+					}
+					request_discovery(st, now_ms)
 				} else {
 					st.managed_running = true
 					st.explicit_conn = false
@@ -755,6 +773,7 @@ apply_worker_results :: proc(st: ^Viewer_State, now_ms: i64) {
 					st.connecting = false
 					st.poll_in_flight = false
 					st.selected_sess = -1
+					set_preferred_sess(st, "")
 					set_dev_status(st, "Running on desktop (waiting for inspector...)")
 					request_discovery(st, now_ms)
 				}
@@ -1067,7 +1086,7 @@ main :: proc() {
 	st := Viewer_State{
 		explicit_conn  = explicit,
 		auto_attach    = !explicit,
-		preferred_sess = pref_sess,
+		preferred_sess = strings.clone(pref_sess),
 		auto_poll      = true,
 		selected_sess  = -1,
 		last_poll_ms   = -1_000_000,

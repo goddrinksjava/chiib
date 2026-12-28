@@ -89,7 +89,7 @@ setup :: proc(a: ^app.Context) {
 	plug.install(a)
 	when ui.CHIIB_INSPECT {
 		inspect.install(a, {})
-		remote.install(a, {app_name = "my_app", port = 9229, dev_mode = true})
+		remote.install(a, {app_name = "my_app", port = 0, dev_mode = true})
 	}
 	luau.install(a, {...})
 	when ui.CHIIB_INSPECT {
@@ -98,6 +98,8 @@ setup :: proc(a: ^app.Context) {
 }
 ```
 
+`port = 0` binds an ephemeral loopback port; desktop discovery files and the
+Android logcat announcement let host tools find the actual port automatically.
 `inspect.install` mirrors `app.set_state` / `app.state_register_root` roots into
 the State tab automatically and shares the `chiib:logging` ring with the Logs
 tab and remote snapshots. Low-level `inspect_init` / `inspect_attach` /
@@ -163,6 +165,27 @@ chiib-rpc freeze | unfreeze
 `chiib stop --target <serial>`, `chiib run --json` returning the desktop PID,
 `chiib debug --inspect`, and `chiib sync-types`).
 
+## Android port discovery
+
+Android dev builds emit a structured record to logcat tag `Chiib` when the
+remote server starts:
+
+```text
+CHIIB_INSPECT {"app":"my_app","pid":1234,"port":45123,"token":"chiib-dev"}
+```
+
+The record carries the actual bound device port, so `port = 0` works on Android
+and multiple apps or devices can run without sharing a fixed port. `chiib run
+--inspect --target <serial>`, `chiib-inspect` Run, and `chiib-dap --target
+<serial>` parse the newest matching record (preferring the launched process
+id), establish `adb forward tcp:<host_port> tcp:<device_port>` (reusing `9229`
+when free or choosing a free loopback port), and persist a host-side
+`chiib-forward-<serial>-<host_port>.json` record under `$XDG_RUNTIME_DIR` (or
+`/tmp`). Session discovery probes forward records and `adb forward --list`, so
+each forwarded Android instance is addressable as
+`inspect:android:<serial>:<host_port>`. If logcat discovery is unavailable, the
+conventional fixed port `9229` remains the fallback.
+
 ## Mobile workflow
 
 ```sh
@@ -170,7 +193,7 @@ chiib run examples/mobile_demo --inspect --target <adb_serial>
 chiib devtools
 ```
 
-The companion auto-discovers the forwarded session (or use `chiib android
+The companion auto-discovers the forwarded session(s) (or use `chiib android
 forward`). Arm Pick in the panel and tap the phone; capture/replay renders
 selected frames; Tree/Box/Profile/Input/State/Logs and remote extension tabs
 match the desktop panel. For Luau target reloads use

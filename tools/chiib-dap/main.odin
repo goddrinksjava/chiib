@@ -142,20 +142,45 @@ dap_poll_worker :: proc(st: ^Dap_State) {
 
 @(private = "file")
 dap_connect_session :: proc(st: ^Dap_State, host: string, port: int, token, target: string) -> bool {
-	if len(target) > 0 && target != "desktop" {
-		_ = dev.adb_forward(target, port > 0 ? port : 9229, 9229)
-	}
 	h := len(host) > 0 ? host : "127.0.0.1"
 	p := port
 	tok := token
 	if p <= 0 {
 		sessions := dev.discover_sessions(context.temp_allocator)
-		if s, ok := dev.resolve_session(sessions[:], "", .Remote_Inspect); ok {
+		found := false
+		s: dev.Session
+		if len(target) > 0 && target != "desktop" {
+			s, found = dev.resolve_android_session(sessions[:], target)
+		} else {
+			s, found = dev.resolve_session(sessions[:], "", .Remote_Inspect)
+		}
+		if found {
 			h = s.host
 			p = s.port
 			tok = s.token
 		} else {
-			p = 9229
+			if len(target) > 0 && target != "desktop" {
+				if ann, aok := dev.adb_discover_inspect_announcement(target, "", 0, context.temp_allocator); aok {
+					defer dev.destroy_inspect_announcement(&ann, context.temp_allocator)
+					if local, fok := dev.adb_forward_auto(target, ann.port, 9229); fok {
+						_ = dev.write_forward_record({
+							serial      = target,
+							host_port   = local,
+							device_port = ann.port,
+							token       = ann.token,
+							app         = ann.app,
+						})
+						p = local
+						tok = ann.token
+					}
+				}
+				if p <= 0 {
+					_ = dev.adb_forward(target, 9229, 9229)
+					p = 9229
+				}
+			} else {
+				p = 9229
+			}
 			if len(tok) == 0 { tok = remote.DEV_TOKEN }
 		}
 	}

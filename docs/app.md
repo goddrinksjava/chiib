@@ -38,7 +38,7 @@ setup :: proc(a: ^app.Context) {
 	plug.install(a)
 	when ui.CHIIB_INSPECT {
 		inspect.install(a, {})
-		remote.install(a, {app_name = "my_app", port = 9229, dev_mode = true})
+		remote.install(a, {app_name = "my_app", port = 0, dev_mode = true})
 	}
 	luau.install(a, {
 		scripts = {
@@ -127,7 +127,7 @@ custom embedding.
 | `chiib:capabilities` | `capabilities.install(a, cfg)` | Provides `Host`; registers all capability channels on the plugin registry. Requires `plugin.install` first. |
 | `chiib:storage` | `storage.install(a, cfg)` | Provides `Store`; binds the `"storage"` plugin channel when a plugin registry exists. Requires `plugin.install` first. |
 | `chiib:inspect` | `inspect.install(a, opts)` | Provides `Controller`; mirrors state roots, shares the logging ring, and composes overlay/hotkey/frame hooks. Call inside `when ui.CHIIB_INSPECT`. |
-| `chiib:inspect/remote` | `remote.install(a, opts)` | Provides `Server`; polls on app tick and wakes through `app.wake`. Requires `inspect.install` first. Call inside `when ui.CHIIB_INSPECT`. |
+| `chiib:inspect/remote` | `remote.install(a, opts)` | Provides `Server`; polls on app tick and wakes through `app.wake`. Android dev builds also announce the bound port/token via logcat tag `Chiib` (`CHIIB_INSPECT {json}`). Requires `inspect.install` first. Call inside `when ui.CHIIB_INSPECT`. |
 | `chiib:luau` | `luau.install(a, opts)` | Provides `Runtime` and mounts the default `"app"` namespace from `scripts`/`entry`; callbacks receive `^app.Context`. Helpers: `primary_module`, `render_primary`, `reload_scripts`, `reload_entry_source`. Use `mount_namespace`/`reload_namespace` with `Sandbox` for runtime-mounted modules. |
 | `chiib:luau` | `luau.install_remote(a)` | Wires `script.reload` and debug RPCs when both `Runtime` and `remote.Server` services exist. Call inside `when ui.CHIIB_INSPECT`. |
 

@@ -96,8 +96,8 @@ Android uses a thin zero-AndroidX Java host (`ChiibActivity` + `ChiibView` + `Ch
 
 ```sh
 chiib build-apk examples/android_demo
-# or deploy & forward remote inspector to a connected device/emulator:
-chiib run examples/mobile_demo --target <adb_serial>
+# or deploy & expose the remote inspector to a connected device/emulator:
+chiib run examples/mobile_demo --inspect --target <adb_serial>
 ```
 
 ## IDE Integration

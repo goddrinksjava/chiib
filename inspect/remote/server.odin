@@ -250,10 +250,23 @@ server_start :: proc(srv: ^Server, cfg: Server_Config = {}, allocator := context
 	_ = net.set_blocking(sock, false)
 	srv.listener = sock
 	srv.port = bound.port
+	when ODIN_PLATFORM_SUBTARGET == .Android {
+		Announce :: struct {
+			app:   string `json:"app"`,
+			pid:   int    `json:"pid"`,
+			port:  int    `json:"port"`,
+			token: string `json:"token"`,
+		}
+		if payload, merr := json.marshal(Announce{
+			app   = srv.app_name,
+			pid   = os.get_pid(),
+			port  = srv.port,
+			token = srv.token,
+		}, {}, context.temp_allocator); merr == nil {
+			announce_android_inspect(string(payload))
+		}
+	}
 	if !cfg.no_discovery {
-		plat := "linux"
-		when ODIN_OS == .Windows { plat = "windows" }
-		when ODIN_OS == .Darwin  { plat = "macos" }
 		pid := os.get_pid()
 		dp := discovery_path(pid, srv.port, allocator)
 		if write_discovery(dp, Remote_Discovery{
@@ -261,7 +274,7 @@ server_start :: proc(srv: ^Server, cfg: Server_Config = {}, allocator := context
 			port     = srv.port,
 			token    = srv.token,
 			app      = srv.app_name,
-			platform = plat,
+			platform = platform_name(),
 		}) {
 			srv.disc_path = dp
 		} else {
@@ -752,10 +765,16 @@ level_name :: proc(lv: log.Level) -> string {
 }
 
 @(private = "file")
+platform_name :: proc() -> string {
+	when ODIN_PLATFORM_SUBTARGET == .Android { return "android" }
+	when ODIN_OS == .Windows { return "windows" }
+	when ODIN_OS == .Darwin  { return "macos" }
+	return "linux"
+}
+
+@(private = "file")
 fill_hello :: proc(srv: ^Server, ctx: ^ui.Context, ctrl: ^inspect.Controller, logs: ^logging.Log_Ring, resp: ^Rpc_Response) {
-	plat := "linux"
-	when ODIN_OS == .Windows { plat = "windows" }
-	when ODIN_OS == .Darwin  { plat = "macos" }
+	plat := platform_name()
 	tr := remote_tree(ctx)
 	node_cnt := tr != nil ? len(tr.nodes) : 0
 	log_cnt := 0

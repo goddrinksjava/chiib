@@ -189,7 +189,7 @@ setup :: proc(a: ^app.Context) {
 
 	when ui.CHIIB_INSPECT {
 		inspect.install(a, {})
-		if srv := remote.install(a, {app_name = "mobile_demo", port = 9229, dev_mode = true}); srv != nil {
+		if srv := remote.install(a, {app_name = "mobile_demo", port = 0, dev_mode = true}); srv != nil {
 			fmt.printf("mobile_demo: Remote Inspector listening on 127.0.0.1:%d token=%s\n", srv.port, srv.token)
 		}
 	}

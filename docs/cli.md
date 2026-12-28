@@ -53,7 +53,7 @@ chiib devtools [--app <dir>] [--session <id>] [--host h] [--port p] [--token t]
 chiib debug [<app_dir>] [--target <desktop|adb_serial>] [--abi <abi>] [--inspect] [--json]
 ```
 
-- `run` reads `lang`, `entry`, `hot`, `backend`, and `android.*` from `chiib.json` when `<app_dir>` is omitted. Desktop launches block until the app exits (except with `--json`, which starts the app in the background and prints its launch info including `pid`); Android builds, installs, and launches the APK. Pass `--inspect` to enable the remote inspector for a dev run (desktop standalone builds compile with `CHIIB_INSPECT=true`; Android APKs build with the same define and forward port `9229`). Release builds without `--inspect` compile out inspector instrumentation and do not start the remote server. On desktop, Odin projects use `chiib-hot` when `hot` is true/detected; Luau projects never launch `chiib-hot` (their script reload path is `chiib reload`/`chiib push`).
+- `run` reads `lang`, `entry`, `hot`, `backend`, and `android.*` from `chiib.json` when `<app_dir>` is omitted. Desktop launches block until the app exits (except with `--json`, which starts the app in the background and prints its launch info including `pid`); Android builds, installs, and launches the APK. Pass `--inspect` to enable the remote inspector for a dev run (desktop standalone builds compile with `CHIIB_INSPECT=true`; Android APKs build with the same define, emit a `CHIIB_INSPECT {json}` record on logcat tag `Chiib` when the server starts, and forward the announced device port to a host loopback port, preferring `9229` or picking a free port when it is taken). Android `--json` includes the chosen host `port` when forwarding succeeds. Release builds without `--inspect` compile out inspector instrumentation and do not start the remote server. On desktop, Odin projects use `chiib-hot` when `hot` is true/detected; Luau projects never launch `chiib-hot` (their script reload path is `chiib reload`/`chiib push`).
 - `stop` terminates a desktop process by `--pid` (e.g. the `pid` printed by `chiib run --json`), stops an Android app with `--target <serial>` (using `android.package`), or sends `quit` to a live `chiib-hot` host.
 - `build-apk` uses `android.abis`, `android.package`, and `android/AndroidManifest.xml` from `chiib.json`, building a release APK through `scripts/build-android-apk.sh` (no inspector listener).
 - `devtools` starts the native `chiib-inspect` window; `chiib-inspect --help` lists its direct connection flags. See [inspector.md](inspector.md) for companion vs in-app overlay capabilities and limitations.
@@ -80,16 +80,16 @@ chiib android pair <addr> <code> [--json]
 chiib android connect <addr> [--json]
 chiib android emulators [--json]
 chiib android emulator <avd> [--json]
-chiib android forward [--target <adb_serial>] [--port 9229] [--json]
+chiib android forward [--target <adb_serial>] [--port <host_port>] [--device-port <device_port>] [--json]
 chiib android qr-start [--json]
 chiib android mdns-find --service <name> [--json]
 ```
 
 - `devices` lists the local desktop target plus ADB devices/emulators from `adb devices -l`.
-- `sessions` lists live `chiib-hot` hosts and remote inspector targets discovered on disk or forwarded on port `9229`.
+- `sessions` lists live `chiib-hot` hosts and remote inspector targets discovered from local discovery files, host-side Android forward records, active `adb forward --list` entries, and the conventional forwarded `9229` fallback. Android sessions use IDs of the form `inspect:android:<serial>:<host_port>`.
 - `android pair` / `android connect` wrap `adb pair` and `adb connect`.
 - `android emulators` lists AVDs; `android emulator <avd>` launches one in the background.
-- `android forward` forwards host `tcp:<port>` to device `tcp:9229`; without `--target` it uses the single connected Android device.
+- `android forward` discovers the device port and dev token from the newest `CHIIB_INSPECT` logcat record (or uses `--device-port P` explicitly) and writes a host-side forward record for session discovery. Without `--port` it reuses host `9229` when free or picks a free loopback port so multiple devices/apps can be forwarded; an explicit `--port P` binds that host port strictly. Without `--target` it uses the single connected Android device. JSON output reports both `port` (host) and `device_port`.
 - `android qr-start` generates a service name, password, and `WIFI:T:ADB;...` pairing payload for the VS Code QR pairing panel. `android mdns-find --service <name>` looks up the corresponding `_adb-tls-pairing._tcp` endpoint (exit `1` when not yet advertised).
 
 ### Global flags
@@ -103,7 +103,7 @@ chiib android mdns-find --service <name> [--json]
 | `--version` / `-v` | Print `chiib` version |
 | `--help` / `-h` | Print usage |
 
-Other flags are command-specific (`--lang`, `--platform`, `--name`, `--package`, `--no-vendor`, `--hot`, `--no-hot`, `--inspect`, `--backend`, `--abi`, `--out`, `--watch`, `--module`, `--editor`, `--app`, `--service`, `--password`, `--android-sdk`, `--android-ndk`, `--java-home`).
+Other flags are command-specific (`--lang`, `--platform`, `--name`, `--package`, `--no-vendor`, `--hot`, `--no-hot`, `--inspect`, `--backend`, `--abi`, `--out`, `--watch`, `--module`, `--editor`, `--app`, `--service`, `--password`, `--device-port`, `--android-sdk`, `--android-ndk`, `--java-home`).
 
 ## `chiib-rpc`
 
@@ -164,7 +164,7 @@ Standard Debug Adapter Protocol server over stdin/stdout (Content-Length framed 
 chiib-dap [--target desktop|<adb_serial>] [--host h] [--port p] [--token t]
 ```
 
-If no host/port is given it auto-discovers a live remote inspector session (and forwards the Android inspector port when `--target` is an Android serial). `--help` prints usage; `--version` prints the toolchain version.
+If no host/port is given it auto-discovers a live remote inspector session; with `--target <adb_serial>` it selects that device's forwarded session or discovers and forwards its `CHIIB_INSPECT` logcat port. `--help` prints usage; `--version` prints the toolchain version.
 
 ## `chiib-hot`
 
