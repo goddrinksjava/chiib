@@ -119,7 +119,7 @@ discover_targets :: proc(allocator := context.allocator) -> [dynamic]Target {
 }
 
 // adb_forward forwards `tcp:<local_port>` on the host to `tcp:<remote_port>` on
-// Android device `serial` so `chiib-ctl` and `chiib-inspect` can connect over
+// Android device `serial` so `chiib` and `chiib-inspect` can connect over
 // loopback.
 adb_forward :: proc(serial: string, local_port, remote_port: int) -> bool {
 	adb_bin, ok := find_tool_binary("adb", context.temp_allocator)

@@ -1,31 +1,31 @@
 [
   {
     "label": "chiib: Run Active App (Desktop)",
-    "command": "chiib-ctl",
+    "command": "chiib",
     "args": ["run", "$ZED_DIRNAME", "--inspect"],
     "reveal": "always"
   },
   {
     "label": "chiib: Hot Reload",
-    "command": "chiib-ctl",
-    "args": ["reload"],
+    "command": "chiib-rpc",
+    "args": ["hot", "reload"],
     "reveal": "no_focus"
   },
   {
     "label": "chiib: Push Active Luau File",
-    "command": "chiib-ctl",
+    "command": "chiib",
     "args": ["push", "$ZED_FILE"],
     "reveal": "no_focus"
   },
   {
     "label": "chiib: Open DevTools Companion",
-    "command": "chiib-ctl",
-    "args": ["inspect", "--app", "$ZED_DIRNAME"],
+    "command": "chiib",
+    "args": ["devtools", "--app", "$ZED_DIRNAME"],
     "reveal": "never"
   },
   {
     "label": "chiib: Doctor",
-    "command": "chiib-ctl",
+    "command": "chiib",
     "args": ["doctor"],
     "reveal": "always"
   }

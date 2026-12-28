@@ -19,7 +19,7 @@ import ui "chiib:ui"
 Ext_Handler :: proc(cmd, arg: string, user: rawptr, allocator: mem.Allocator) -> (string, bool)
 
 // Script_Reload_Handler handles a remote `script.reload` push (e.g. live Luau
-// hot reload from `chiib-ctl push`).
+// hot reload from `chiib push`).
 Script_Reload_Handler :: proc(name, source: string, user: rawptr, allocator: mem.Allocator) -> (ok: bool, err: string)
 
 // Wake_Proc wakes the target UI thread when an RPC request arrives so a
@@ -308,7 +308,7 @@ server_register_ext :: proc(srv: ^Server, name: string, handler: Ext_Handler, us
 }
 
 // server_set_script_reloader registers the callback invoked on `script.reload`
-// RPC calls (e.g., `chiib-ctl push <file.luau>`).
+// RPC calls (e.g., `chiib push <file.luau>`).
 server_set_script_reloader :: proc(srv: ^Server, handler: Script_Reload_Handler, user: rawptr = nil) {
 	if srv == nil { return }
 	sync.mutex_lock(&srv.mu)

@@ -77,14 +77,14 @@ Host :: struct {
 	failed_in_call:  bool,
 	fail_msg:        string,
 
-	// Frame timing telemetry (exposed via hot.status() and chiib-ctl stats)
+	// Frame timing telemetry (exposed via hot.status() and chiib-rpc hot stats)
 	frame_hist:        [64]f32,
 	frame_hist_len:    int,
 	last_frame_t:      time.Time,
 	last_fps:          f32,
 	last_frame_ms:     f32,
 
-	// Built-in inspector (F12 / Ctrl+Shift+C / Ctrl+Shift+F / chiib-ctl inspect)
+	// Built-in inspector (F12 / Ctrl+Shift+C / Ctrl+Shift+F / chiib-rpc hot inspect)
 	inspector:         ins.Controller,
 	inspect_handles:   [dynamic]ins.State_Handle,
 	inspect_log_data:  ins.Logger_Data,

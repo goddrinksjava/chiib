@@ -1,0 +1,202 @@
+# CLI tools
+
+chiib ships six native developer tools, built and installed by `scripts/install-tools.sh` into `~/.local/bin` (or `$PREFIX/bin`):
+
+| Tool | Role |
+|---|---|
+| `chiib` | Project, build, run, Luau push, debug preparation, and Android device workflow |
+| `chiib-rpc` | Scriptable hot-reload host control and remote inspector queries |
+| `chiib-dap` | Luau Debug Adapter Protocol bridge used by editors |
+| `chiib-hot` | Desktop hot-reload host runtime (normally launched by `chiib run`) |
+| `chiib-inspect` | Native DevTools Companion / Remote Inspector window |
+| `chiib-icons` | SVG → zero-allocation `chiib:ui` draw-list icon code generator |
+
+Run `--help` on any tool for its built-in usage. Commands return exit code `0` on success, `1` on failure, and `2` for usage errors unless noted below.
+
+## `chiib`
+
+Human-facing project CLI over `chiib:dev`. Global flags are accepted before or after the command; unknown options are rejected.
+
+```text
+chiib [global flags] <command> [args...]
+```
+
+### Project commands
+
+```sh
+chiib new <dir> [--lang odin|luau|hybrid] [--platform desktop|mobile|both]
+               [--name N] [--package P] [--no-vendor] [--json]
+chiib manifest [<app_dir>] [--json]
+chiib sync-types [<dir>] [--json]
+chiib config [--android-sdk P] [--android-ndk P] [--java-home P] [--json]
+chiib doctor [--json]
+chiib open <file>[:<line>] [--editor code|zed]
+chiib version [--json]
+```
+
+- `new` scaffolds `chiib.json`, `ols.json`, `.zed/tasks.json`, starter Odin/Luau sources, and optionally an editable `android/AndroidManifest.xml`. With vendoring enabled it runs `git submodule add` into `vendor/chiib`; pass `--no-vendor` to scaffold against an existing chiib checkout.
+- `manifest` resolves the nearest `chiib.json` and prints its effective fields (or JSON with `--json`).
+- `sync-types` writes `.chiib/chiib.d.luau` from the embedded type definitions used by `luau-lsp`.
+- `config` reads or writes machine-local SDK/NDK/JDK overrides in `$XDG_CONFIG_HOME/chiib/config.json` (or `~/.config/chiib/config.json`). Passing empty values clears an override.
+- `doctor` checks `odin`, chiib tools, Luau shims, Android SDK/NDK, JDK, `ols`, and `luau-lsp`. It exits `1` if a required tool is missing.
+- `open` jumps to `file:line` in VS Code or Zed; set `CHIIB_EDITOR` or `--editor` to choose.
+
+### Build and run
+
+```sh
+chiib run [<app_dir>] [--target <desktop|adb_serial>] [--hot|--no-hot]
+          [--backend auto|vulkan|software] [--inspect] [--abi <list>] [--json]
+chiib build-apk [<app_dir>] [--abi <arm64|x86_64|comma-list>] [--out path.apk] [--json]
+chiib devtools [--app <dir>] [--session <id>] [--host h] [--port p] [--token t]
+chiib debug [<app_dir>] [--target <desktop|adb_serial>] [--abi <abi>] [--inspect] [--json]
+```
+
+- `run` reads `entry`, `hot`, `backend`, and `android.*` from `chiib.json` when `<app_dir>` is omitted. Desktop launches block until the app exits (except with `--json`, which starts the app and prints its launch info); Android builds, installs, launches, and forwards the inspector port on `9229`.
+- `build-apk` uses `android.abis`, `android.package`, and `android/AndroidManifest.xml` from `chiib.json`, building through `scripts/build-android-apk.sh`.
+- `devtools` starts the native `chiib-inspect` window; `chiib-inspect --help` lists its direct connection flags.
+- `debug` prepares an Odin debug binary for desktop LLDB or pushes/starts `lldb-server` on Android and prints the connection info.
+
+### Luau push
+
+```sh
+chiib push [<file.luau>] [--watch] [--module <name>]
+           [--session <id|pid|app>] [--host h] [--port p] [--token t] [--json]
+```
+
+`push` sends the file through the remote inspector's `script.reload` method using the target's live remote session. With no file argument it uses `luau_entry` from `chiib.json`. **Luau is never pushed or reloaded automatically**; `--watch` is an explicit opt-in continuous push loop.
+
+### Targets and Android devices
+
+```sh
+chiib devices [--json]
+chiib sessions [--json]
+chiib android pair <addr> <code> [--json]
+chiib android connect <addr> [--json]
+chiib android emulators [--json]
+chiib android emulator <avd> [--json]
+chiib android forward [--target <adb_serial>] [--port 9229] [--json]
+chiib android qr-start [--json]
+chiib android mdns-find --service <name> [--json]
+```
+
+- `devices` lists the local desktop target plus ADB devices/emulators from `adb devices -l`.
+- `sessions` lists live `chiib-hot` hosts and remote inspector targets discovered on disk or forwarded on port `9229`.
+- `android pair` / `android connect` wrap `adb pair` and `adb connect`.
+- `android emulators` lists AVDs; `android emulator <avd>` launches one in the background.
+- `android forward` forwards host `tcp:<port>` to device `tcp:9229`; without `--target` it uses the single connected Android device.
+- `android qr-start` generates a service name, password, and `WIFI:T:ADB;...` pairing payload for the VS Code QR pairing panel. `android mdns-find --service <name>` looks up the corresponding `_adb-tls-pairing._tcp` endpoint (exit `1` when not yet advertised).
+
+### Global flags
+
+| Flag | Meaning |
+|---|---|
+| `--json` | JSON output and JSON error envelopes where the command supports them |
+| `--target <desktop|adb_serial>` | Select deployment target |
+| `--session <id|pid|app>` | Select live session by ID, PID, or app substring |
+| `--host <h> --port <p> --token <t>` | Connect directly to a remote inspector |
+| `--version` / `-v` | Print `chiib` version |
+| `--help` / `-h` | Print usage |
+
+Other flags are command-specific (`--lang`, `--platform`, `--name`, `--package`, `--no-vendor`, `--hot`, `--no-hot`, `--inspect`, `--backend`, `--abi`, `--out`, `--watch`, `--module`, `--editor`, `--app`, `--service`, `--password`, `--android-sdk`, `--android-ndk`, `--java-home`).
+
+## `chiib-rpc`
+
+Protocol client for live sessions. Successful responses are JSON printed to stdout. With `--json`, failures print a JSON error envelope (`{"ok":false,"error":"..."}`) to stdout; without it, errors go to stderr. Both tools return `1` when the remote response reports `ok: false`.
+
+```text
+chiib-rpc [global flags] <command> [args...]
+```
+
+### Hot-reload host control (`chiib-hot`)
+
+```sh
+chiib-rpc hot reload [--so <path>] [--pid <pid> | --file <discovery.json> | --session <selector>]
+chiib-rpc hot rollback
+chiib-rpc hot reset-state
+chiib-rpc hot wake
+chiib-rpc hot info
+chiib-rpc hot stats
+chiib-rpc hot quit
+chiib-rpc hot inspect <toggle|on|off|freeze|unfreeze|pick|capture>
+```
+
+`hot reload` rebuilds the target app and swaps the DLL into the live `chiib-hot` host; `--so` allows swapping a prebuilt shared library. Discovery files live under `$XDG_RUNTIME_DIR` (or `/tmp`) as `chiib-hot-<pid>.json`.
+
+### Remote inspector commands
+
+```sh
+chiib-rpc hello
+chiib-rpc tree
+chiib-rpc state
+chiib-rpc profile
+chiib-rpc logs [--limit N] [--tag T]
+chiib-rpc freeze
+chiib-rpc unfreeze
+chiib-rpc pick <x> <y>
+```
+
+### Global flags
+
+`--json`, `--session <id|pid|app>`, `--pid <pid>`, `--file <discovery.json>`, `--host <h> --port <p> --token <t>`, `--help`, `--version`.
+
+## `chiib-dap`
+
+Standard Debug Adapter Protocol server over stdin/stdout (Content-Length framed JSON), used by the VS Code Luau debugger and any DAP-capable editor. It connects to a live remote inspector target, forwards breakpoints, and supports stepping, stack traces, locals, and continue/disconnect.
+
+```sh
+chiib-dap [--target desktop|<adb_serial>] [--host h] [--port p] [--token t]
+```
+
+If no host/port is given it auto-discovers a live remote inspector session (and forwards the Android inspector port when `--target` is an Android serial). `--help` prints usage; `--version` prints the toolchain version.
+
+## `chiib-hot`
+
+Desktop hot-reload host runtime. Normally invoked indirectly by `chiib run --hot` (or the generated app workflow); running it directly is useful when debugging the host itself.
+
+```text
+chiib-hot <app_pkg_dir | app.so> [--font <path>] [--software] [-- <extra odin flags>]
+```
+
+It owns the window, backend, and two DLL slots (current + previous-good), migrates `hot.keep` state on swap, and serves framed JSON IPC on loopback TCP with a per-session discovery file. `--software` selects the CPU backend; extra Odin compiler flags after `--` are passed through.
+
+## `chiib-inspect`
+
+Native DevTools Companion / Remote Inspector window with target picker, Run/Stop/Reload controls, and live Tree, State, Logs, and Profile views. For headless/scripted inspection use `chiib-rpc` instead.
+
+```text
+chiib-inspect [--app <dir>] [--session <id>] [--host <h> --port <p> --token <t>]
+              [--backend auto|vulkan|software]
+chiib-inspect --help
+chiib-inspect --version
+```
+
+## `chiib-icons`
+
+Strict SVG → Odin code generator using `chiib:icons/compiler`. It validates unsupported SVG features explicitly rather than silently miscompiling them.
+
+```text
+chiib-icons --in <dir> --out <file.odin>
+            [--pkg <name>] [--enum <name>] [--pick a,b,c]
+            [--pick-file <path>] [--flatness <f32>] [--source <note>]
+```
+
+Defaults: `--pkg icons`, `--enum Icon`, `--flatness 0.12`. Output is a zero-allocation `ui.dl_*` draw-list table usable from `chiib:icons` or app code.
+
+## Environment variables
+
+| Variable | Used by | Purpose |
+|---|---|---|
+| `CHIIB_ROOT` | `chiib` | Explicit chiib checkout/vendored root when resolving `-collection:chiib=...` |
+| `CHIIB_EDITOR` | `chiib open`, `chiib-inspect` | Editor override (`code`, `zed`, or a binary path) |
+| `CHIIB_FONT` | `chiib-inspect` | Explicit fallback font path |
+| `CHIIB_SHIMS_URL` | `chiib` | Override prebuilt native shim archive URL |
+| `CHIIB_NO_SHIM_DOWNLOAD` | `chiib` | Disable automatic prebuilt shim downloads (build locally instead) |
+| `XDG_CONFIG_HOME` | `chiib config` | Config directory override (`$XDG_CONFIG_HOME/chiib/config.json`) |
+| `XDG_RUNTIME_DIR` | `chiib-hot` / session discovery | Discovery-file directory override (falls back to `/tmp`) |
+
+## Related documentation
+
+- [architecture.md](architecture.md) — package responsibilities and `chiib:dev` shared layer
+- [hot-reload.md](hot-reload.md) — `chiib-hot` DLL swap and failure contract
+- [luau.md](luau.md) — Luau scripting, schema reload, and explicit push behavior
+- [Extension README](../editors/vscode/README.md) — VS Code commands and settings

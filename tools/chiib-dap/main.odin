@@ -1,9 +1,12 @@
 package main
 
-// Standard Debug Adapter Protocol (DAP) bridge (`chiib-ctl dap`) for Luau
-// remote debugging over `chiib:inspect/remote` (desktop loopback or Android
-// `adb forward`). Speaks Content-Length framed JSON on stdin/stdout so VS Code
-// gets native breakpoints, stepping, call stack, and local variable inspection.
+// chiib-dap — standard Debug Adapter Protocol (DAP) bridge for Luau remote
+// debugging over `chiib:inspect/remote` (desktop loopback or Android
+// `adb forward`). Speaks Content-Length framed JSON on stdin/stdout so editors
+// get native breakpoints, stepping, call stack, and local variable inspection.
+//
+// Usage:
+//   chiib-dap [--target desktop|<adb_serial>] [--host h] [--port p] [--token t]
 
 import "core:encoding/json"
 import "core:fmt"
@@ -381,4 +384,37 @@ cmd_dap :: proc(o: ^Opts) -> int {
 		}
 	}
 	return 0
+}
+
+Opts :: struct {
+	host:   string,
+	port:   int,
+	token:  string,
+	target: string,
+}
+
+main :: proc() {
+	o: Opts
+	o.target = "desktop"
+	args := os.args[1:]
+	for i := 0; i < len(args); i += 1 {
+		switch {
+		case args[i] == "-h" || args[i] == "--help":
+			fmt.println("chiib-dap [--target desktop|<adb_serial>] [--host h] [--port p] [--token t]")
+			return
+		case args[i] == "-v" || args[i] == "--version":
+			fmt.printf("chiib-dap %s\n", dev.CHIIB_VERSION)
+			return
+		case args[i] == "--host" && i + 1 < len(args):
+			i += 1; o.host = args[i]
+		case args[i] == "--port" && i + 1 < len(args):
+			i += 1
+			if v, ok := strconv.parse_int(args[i]); ok { o.port = v }
+		case args[i] == "--token" && i + 1 < len(args):
+			i += 1; o.token = args[i]
+		case args[i] == "--target" && i + 1 < len(args):
+			i += 1; o.target = args[i]
+		}
+	}
+	os.exit(cmd_dap(&o))
 }

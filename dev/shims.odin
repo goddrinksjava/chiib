@@ -4,7 +4,7 @@ package dev
 //
 // Release builds publish `chiib-shims-linux-x86_64.tar.gz` containing the
 // ThorVG vector shim, desktop/Android Luau shims, and Android FreeType +
-// HarfBuzz archives at paths matching the repo layout. `chiib-ctl` extracts
+// HarfBuzz archives at paths matching the repo layout. `chiib` extracts
 // the cached archive into a fresh `vendor/chiib` so first runs skip the local
 // C/C++ build; when unavailable/offline it falls back to building from source.
 

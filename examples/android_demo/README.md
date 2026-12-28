@@ -7,7 +7,7 @@ Android (API 34+) app exercising safe-inset layout, touch fling/overscroll scrol
 Requires `ODIN_ANDROID_NDK`, `ANDROID_SDK_ROOT`, and static FreeType/HarfBuzz from `sh scripts/build-android-deps.sh`:
 
 ```sh
-chiib-ctl build-apk examples/android_demo
+chiib build-apk examples/android_demo
 # or install and launch directly onto a connected device/emulator:
-chiib-ctl run examples/android_demo --target <adb_serial>
+chiib run examples/android_demo --target <adb_serial>
 ```

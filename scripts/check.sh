@@ -218,7 +218,9 @@ done
 case "$(uname -s)" in
   Linux)
     spawn "tool:chiib-hot" odin build tools/chiib-hot -define:CHIIB_INSPECT=true -collection:chiib=. -o:none -out:"$tmpdir/chiib-hot"
-    spawn "tool:chiib-ctl" odin build tools/chiib-ctl -collection:chiib=. -o:none -out:"$tmpdir/chiib-ctl"
+    spawn "tool:chiib" odin build tools/chiib -collection:chiib=. -o:none -out:"$tmpdir/chiib"
+    spawn "tool:chiib-rpc" odin build tools/chiib-rpc -collection:chiib=. -o:none -out:"$tmpdir/chiib-rpc"
+    spawn "tool:chiib-dap" odin build tools/chiib-dap -collection:chiib=. -o:none -out:"$tmpdir/chiib-dap"
     spawn "tool:chiib-icons" odin build tools/chiib-icons -collection:chiib=. -o:none -out:"$tmpdir/chiib-icons"
     spawn "tool:chiib-inspect" odin build tools/chiib-inspect -collection:chiib=. -o:none -out:"$tmpdir/chiib-inspect"
     spawn "hot-dll:workbench" odin build examples/workbench -build-mode:dll -define:CHIIB_HOT=true -collection:chiib=. -o:none -out:"$tmpdir/workbench.so"

@@ -26,7 +26,7 @@ Append `-- --backend software` to force the CPU reference backend.
 | Example | Description |
 |---|---|
 | [mobile_demo](mobile_demo/README.md) | Material 3 mobile widgets, `chiib:storage`, and remote inspector |
-| [luau_demo](luau_demo/README.md) | Hybrid Odin + live-reloading Luau applet with `script.reload` |
+| [luau_demo](luau_demo/README.md) | Hybrid Odin + explicitly reloadable Luau applet with `script.reload` and `chiib push` |
 | [android_demo](android_demo/README.md) | Android API 34+ app (insets, gestures, IME, predictive back) |
 | [android_video](android_video/README.md) | Android hardware-decoded video + AAudio player |
 

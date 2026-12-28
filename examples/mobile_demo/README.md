@@ -13,5 +13,5 @@ odin run examples/mobile_demo -collection:chiib=. -o:none
 
 Inspect live from another terminal:
 ```sh
-chiib-ctl inspect
+chiib devtools
 ```

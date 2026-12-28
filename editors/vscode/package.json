@@ -1,8 +1,8 @@
 {
   "name": "chiib-vscode",
   "displayName": "chiib DevTools",
-  "description": "Ultra-thin VS Code integration for chiib (Odin + Luau UI): target picker, Run/Reload, Luau live-push, native DevTools Companion, and luau-lsp wiring.",
-  "version": "0.2.0",
+  "description": "VS Code integration for chiib (Odin + Luau UI): target picker, Run/Stop, Hot Reload, explicit Luau push, native DevTools Companion, and luau-lsp wiring.",
+  "version": "0.3.0",
   "publisher": "chiib",
   "license": "Zlib",
   "repository": {
@@ -18,14 +18,17 @@
   ],
   "activationEvents": [
     "workspaceContains:chiib.json",
+    "workspaceContains:ols.json",
     "workspaceContains:ui/declare.odin",
     "onCommand:chiib.newProject"
   ],
   "main": "./out/extension.js",
   "scripts": {
-    "precompile": "cp ../../schemas/chiib.schema.json ./chiib.schema.json && cp ../../luau/chiib.d.luau ./chiib.d.luau && cp ../../LICENSE ./LICENSE",
+    "precompile": "node ./scripts/copy-assets.js",
     "compile": "tsc -p ./",
-    "watch": "tsc -watch -p ./"
+    "watch": "tsc -watch -p ./",
+    "lint": "tsc -p ./ --noEmit",
+    "test": "npm run lint"
   },
   "contributes": {
     "jsonValidation": [
@@ -112,13 +115,20 @@
       {
         "command": "chiib.configureLuauLsp",
         "title": "chiib: Configure luau-lsp Definitions"
+      },
+      {
+        "command": "chiib.stop",
+        "title": "chiib: Stop Running App",
+        "icon": "$(debug-stop)"
       }
     ],
     "debuggers": [
       {
         "type": "chiib-luau",
         "label": "chiib Luau Remote Debugger",
-        "languages": ["luau"],
+        "languages": [
+          "luau"
+        ],
         "configurationAttributes": {
           "attach": {
             "properties": {
@@ -182,6 +192,32 @@
           "when": "chiib.isProject && (resourceExtname == .odin || resourceExtname == .luau)",
           "group": "navigation@4"
         }
+      ],
+      "commandPalette": [
+        {
+          "command": "chiib.buildApk",
+          "when": "chiib.isProject && chiib.hasAndroid"
+        },
+        {
+          "command": "chiib.forwardAndroid",
+          "when": "chiib.isProject && chiib.hasAndroid"
+        },
+        {
+          "command": "chiib.pairAndroidQr",
+          "when": "chiib.isProject"
+        },
+        {
+          "command": "chiib.pairAndroidWifi",
+          "when": "chiib.isProject"
+        },
+        {
+          "command": "chiib.connectAndroidWifi",
+          "when": "chiib.isProject"
+        },
+        {
+          "command": "chiib.launchEmulator",
+          "when": "chiib.isProject"
+        }
       ]
     },
     "keybindings": [
@@ -195,15 +231,15 @@
     "configuration": {
       "title": "chiib",
       "properties": {
-        "chiib.ctlPath": {
-          "type": "string",
-          "default": "chiib-ctl",
-          "description": "Path to the chiib-ctl binary (defaults to searching chiib.toolsDir, PATH, ~/.local/bin, and extension storage)."
-        },
         "chiib.toolsDir": {
           "type": "string",
           "default": "",
-          "description": "Optional directory containing chiib-ctl, chiib-hot, and chiib-inspect (prepended to PATH when set)."
+          "description": "Optional directory containing chiib, chiib-rpc, chiib-dap, chiib-hot, and chiib-inspect (prepended to PATH when set)."
+        },
+        "chiib.cliPath": {
+          "type": "string",
+          "default": "chiib",
+          "description": "Path to the chiib binary (defaults to searching chiib.toolsDir, PATH, ~/.local/bin, and extension storage)."
         },
         "chiib.appDir": {
           "type": "string",
@@ -212,24 +248,33 @@
         },
         "chiib.backend": {
           "type": "string",
-          "enum": ["auto", "vulkan", "software"],
+          "enum": [
+            "auto",
+            "vulkan",
+            "software"
+          ],
           "default": "auto",
-          "description": "Desktop rendering backend passed to chiib-ctl run."
+          "description": "Desktop rendering backend passed to chiib run."
         },
-        "chiib.autoPushLuauOnSave": {
+        "chiib.runWithInspector": {
+          "type": "boolean",
+          "default": true,
+          "description": "Pass --inspect when launching an app from VS Code."
+        },
+        "chiib.pushLuauOnSave": {
           "type": "boolean",
           "default": false,
-          "description": "Automatically push saved .luau files to the live remote session via chiib-ctl push."
+          "description": "Opt-in: automatically push saved .luau files to the live remote session via chiib push. Disabled by default; use the explicit chiib: Push Luau File command to update."
         },
         "chiib.androidSdkPath": {
           "type": "string",
           "default": "",
-          "description": "Optional override for Android SDK path (sets ANDROID_HOME for chiib-ctl, adb, and emulator when set)."
+          "description": "Optional override for Android SDK path (sets ANDROID_HOME/ANDROID_SDK_ROOT for chiib, adb, and emulator when set)."
         },
         "chiib.androidNdkPath": {
           "type": "string",
           "default": "",
-          "description": "Optional override for Android NDK path (sets ANDROID_NDK_HOME for chiib-ctl when set)."
+          "description": "Optional override for Android NDK path (sets ANDROID_NDK_HOME for chiib when set)."
         }
       }
     }

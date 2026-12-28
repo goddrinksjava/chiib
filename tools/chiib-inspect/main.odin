@@ -10,7 +10,6 @@ package main
 //
 // Usage:
 //   chiib-inspect [--app <dir>] [--session <id>] [--host <h> --port <p> --token <t>]
-//   chiib-inspect --port 9229 --token <token> --cli tree.get
 
 import "core:fmt"
 import "core:os"
@@ -569,7 +568,6 @@ main :: proc() {
 	host := "127.0.0.1"
 	port := 0
 	token := ""
-	cli_method := ""
 	app_init := ""
 	pref_sess := ""
 	explicit := false
@@ -577,6 +575,12 @@ main :: proc() {
 	args := os.args[1:]
 	for i := 0; i < len(args); i += 1 {
 		switch args[i] {
+		case "-h", "--help":
+			fmt.println("chiib-inspect [--app <dir>] [--session <id>] [--host <h> --port <p> --token <t>] [--backend auto|vulkan|software]")
+			return
+		case "-v", "--version":
+			fmt.printf("chiib-inspect %s\n", dev.CHIIB_VERSION)
+			return
 		case "--host":
 			if i + 1 < len(args) { i += 1; host = args[i]; explicit = true }
 		case "--port":
@@ -587,8 +591,6 @@ main :: proc() {
 			if i + 1 < len(args) { i += 1; app_init = args[i] }
 		case "--session":
 			if i + 1 < len(args) { i += 1; pref_sess = args[i] }
-		case "--cli":
-			if i + 1 < len(args) { i += 1; cli_method = args[i] }
 		}
 	}
 
@@ -601,34 +603,6 @@ main :: proc() {
 			}
 		}
 		if len(app_init) == 0 { app_init = "examples/mobile_demo" }
-	}
-
-	// One-shot CLI mode for scripts, CI, or external tools/agents.
-	if len(cli_method) > 0 {
-		if port == 0 {
-			sessions := dev.discover_sessions(context.temp_allocator)
-			if s, ok := dev.resolve_session(sessions[:], pref_sess, .Remote_Inspect); ok {
-				host = s.host
-				port = s.port
-				token = s.token
-			} else {
-				port = 9229
-			}
-		}
-		c: remote.Client
-		if !remote.client_connect(&c, host, port, token) {
-			fmt.eprintf("chiib-inspect: failed to connect to %s:%d\n", host, port)
-			os.exit(1)
-		}
-		defer remote.client_close(&c)
-		raw, ok := remote.client_call_raw(&c, {method = cli_method})
-		if !ok {
-			fmt.eprintln("chiib-inspect: RPC call failed")
-			os.exit(1)
-		}
-		defer delete(raw)
-		fmt.println(string(raw))
-		return
 	}
 
 	st := Viewer_State{

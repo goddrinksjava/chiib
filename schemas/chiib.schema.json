@@ -2,7 +2,7 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://raw.githubusercontent.com/goddrinksjava/chiib/master/schemas/chiib.schema.json",
   "title": "chiib Project Manifest",
-  "description": "Project configuration for chiib apps (read by chiib-ctl, chiib-inspect, build-android-apk.sh, and IDE extensions).",
+  "description": "Project configuration for chiib apps (read by chiib, chiib-inspect, build-android-apk.sh, and IDE extensions).",
   "type": "object",
   "additionalProperties": false,
   "properties": {
@@ -13,7 +13,7 @@
     "chiib_version": {
       "type": "string",
       "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+([+-].+)?$",
-      "description": "Optional pinned chiib toolchain version (e.g. \"0.1.0\") used by IDE extensions to select or download matching chiib-ctl / chiib-inspect binaries."
+      "description": "Optional pinned chiib toolchain version (e.g. \"0.1.0\") used by IDE extensions to select or download matching chiib / chiib-rpc / chiib-dap / chiib-inspect binaries."
     },
     "name": {
       "type": "string",
@@ -26,7 +26,7 @@
     },
     "hot": {
       "type": "boolean",
-      "description": "When true, `chiib-ctl run` launches the app under `chiib-hot` for DLL hot reload."
+      "description": "When true, `chiib run` launches the app under `chiib-hot` for DLL hot reload."
     },
     "backend": {
       "type": "string",
@@ -36,7 +36,7 @@
     },
     "luau_entry": {
       "type": "string",
-      "description": "Default Luau entry script pushed by `chiib-ctl push` (relative to chiib.json)."
+      "description": "Default Luau entry script pushed by `chiib push` (relative to chiib.json)."
     },
     "android": {
       "type": "object",

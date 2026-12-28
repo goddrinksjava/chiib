@@ -138,7 +138,7 @@ if [ -n "${JAVA_HOME:-}" ] && [ -x "$JAVA_HOME/bin/javac" ]; then
 	PATH="$JAVA_HOME/bin:$PATH"
 	export JAVA_HOME
 fi
-command -v javac >/dev/null 2>&1 || { echo "javac not found (install JDK 17/21 or set JAVA_HOME / chiib-ctl config --java-home)" >&2; exit 1; }
+command -v javac >/dev/null 2>&1 || { echo "javac not found (install JDK 17/21 or set JAVA_HOME / chiib config --java-home)" >&2; exit 1; }
 command -v keytool >/dev/null 2>&1 || { echo "keytool not found (set JAVA_HOME)" >&2; exit 1; }
 
 ANDROID_JAR=$(ls -d "$SDK"/platforms/android-*/android.jar 2>/dev/null | sort -V | tail -n 1 || true)

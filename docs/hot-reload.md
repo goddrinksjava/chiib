@@ -1,7 +1,7 @@
 # Hot reload — host contract
 
-`chiib-hot` (shell + backend + `hot` package in the host) loads the app
-as a dll exporting `chiib_hot_init/frame/shutdown`. Normal builds
+`chiib-hot` (shell + backend + `hot` package in the host; driven by
+`chiib run --hot` and `chiib-rpc hot ...`) loads the app as a dll exporting `chiib_hot_init/frame/shutdown`. Normal builds
 (`odin build app`) contain no reload code; hot builds add
 `-build-mode:dll -define:CHIIB_HOT=true`.
 

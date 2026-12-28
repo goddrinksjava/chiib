@@ -92,7 +92,7 @@ find_tool_binary :: proc(name: string, allocator := context.allocator) -> (strin
 	return "", false
 }
 
-// find_android_sdk locates the Android SDK from machine-local `chiib-ctl config`,
+// find_android_sdk locates the Android SDK from machine-local `chiib config`,
 // `$ANDROID_HOME`, `$ANDROID_SDK_ROOT`, or the standard Android Studio default
 // (`~/Android/Sdk`, `~/Library/Android/sdk`).
 find_android_sdk :: proc(allocator := context.allocator) -> (string, bool) {
@@ -114,7 +114,7 @@ find_android_sdk :: proc(allocator := context.allocator) -> (string, bool) {
 	return "", false
 }
 
-// find_android_ndk locates the Android NDK from machine-local `chiib-ctl config`,
+// find_android_ndk locates the Android NDK from machine-local `chiib config`,
 // `$ANDROID_NDK_HOME`, `$ANDROID_NDK_ROOT`, `$ODIN_ANDROID_NDK`, or the latest
 // version directory under `<SDK>/ndk/` (or `<SDK>/ndk-bundle`).
 find_android_ndk :: proc(allocator := context.allocator) -> (string, bool) {
@@ -147,7 +147,7 @@ find_android_ndk :: proc(allocator := context.allocator) -> (string, bool) {
 	return "", false
 }
 
-// find_java_home locates a JDK containing `bin/javac` from `chiib-ctl config`,
+// find_java_home locates a JDK containing `bin/javac` from `chiib config`,
 // `$JAVA_HOME`, `javac` on `$PATH`, or Android Studio's bundled JBR.
 find_java_home :: proc(allocator := context.allocator) -> (string, bool) {
 	cfg := load_user_config(context.temp_allocator)
@@ -248,7 +248,7 @@ ensure_desktop_shims :: proc(chiib_root: string, uses_luau: bool, allocator := c
 
 // android_script_env builds a child environment inheriting the current process
 // environment and propagating resolved `ANDROID_HOME` / `ANDROID_NDK_HOME` /
-// `JAVA_HOME` (including overrides from `chiib-ctl config` and Android Studio JBR).
+// `JAVA_HOME` (including overrides from `chiib config` and Android Studio JBR).
 @(private = "file")
 android_script_env :: proc(allocator := context.temp_allocator) -> []string {
 	sdk, has_sdk := find_android_sdk(allocator)

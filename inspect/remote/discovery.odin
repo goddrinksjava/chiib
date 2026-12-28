@@ -3,7 +3,7 @@ package inspect_remote
 // Session discovery files for `chiib:inspect/remote` servers.
 // Mirrors `hot/ipc.odin`: writes `<runtime_dir>/chiib-inspect-<pid>-<port>.json`
 // with mode 0600 on `server_start` and removes it on `server_stop`, so
-// `chiib-ctl` and `chiib-inspect` find live local targets automatically with
+// `chiib`, `chiib-rpc`, and `chiib-inspect` find live local targets automatically with
 // zero manual port/token copying.
 
 import "core:encoding/json"
@@ -13,7 +13,7 @@ import "core:strings"
 import "core:sys/posix"
 
 // Remote_Discovery is the JSON record written by `server_start` for automatic
-// session discovery by `chiib:dev`, `chiib-ctl`, and `chiib-inspect`.
+// session discovery by `chiib:dev`, `chiib`, `chiib-rpc`, and `chiib-inspect`.
 Remote_Discovery :: struct {
 	pid:      int    `json:"pid"`,
 	port:     int    `json:"port"`,

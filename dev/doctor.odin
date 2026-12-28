@@ -60,8 +60,10 @@ check_bin :: proc(
 run_doctor :: proc(allocator := context.allocator) -> [dynamic]Doctor_Check {
 	out := make([dynamic]Doctor_Check, 0, 12, allocator)
 	check_bin(&out, "odin", true, "Install Odin compiler and add to PATH", allocator)
+	check_bin(&out, "chiib", false, "Run: sh scripts/install-tools.sh", allocator)
+	check_bin(&out, "chiib-rpc", false, "Run: sh scripts/install-tools.sh", allocator)
+	check_bin(&out, "chiib-dap", false, "Run: sh scripts/install-tools.sh", allocator)
 	check_bin(&out, "chiib-hot", false, "Run: sh scripts/install-tools.sh", allocator)
-	check_bin(&out, "chiib-ctl", false, "Run: sh scripts/install-tools.sh", allocator)
 	check_bin(&out, "chiib-inspect", false, "Run: sh scripts/install-tools.sh", allocator)
 	check_bin(&out, "adb", false, "Install Android platform-tools (Android Studio SDK Manager)", allocator)
 	if sdk, ok := find_android_sdk(allocator); ok {
@@ -91,7 +93,7 @@ run_doctor :: proc(allocator := context.allocator) -> [dynamic]Doctor_Check {
 			name   = strings.clone("Java JDK (javac)", allocator),
 			status = .Warn,
 			detail = strings.clone("not found", allocator),
-			hint   = strings.clone("Install JDK 17/21 or set JAVA_HOME / chiib-ctl config --java-home <path>", allocator),
+			hint   = strings.clone("Install JDK 17/21 or set JAVA_HOME / chiib config --java-home <path>", allocator),
 		})
 	}
 	check_bin(&out, "ols", false, "Install Odin Language Server (ols) for VS Code / Zed", allocator)

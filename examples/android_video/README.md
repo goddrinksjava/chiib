@@ -5,5 +5,5 @@ Android (API 34+) hardware-accelerated video player using a 3-thread pipeline: `
 ## Build & Deploy
 
 ```sh
-chiib-ctl build-apk examples/android_video
+chiib build-apk examples/android_video
 ```

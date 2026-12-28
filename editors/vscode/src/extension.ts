@@ -1,5 +1,4 @@
 import * as cp from 'child_process';
-import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -15,16 +14,53 @@ interface ChiibTarget {
   abi?: string;
 }
 
+interface ExecResult {
+  code: number;
+  stdout: string;
+  stderr: string;
+}
+
+interface ExecOptions {
+  cwd?: string;
+  quiet?: boolean;
+}
+
 let selectedTarget: ChiibTarget = {
   id: 'desktop',
   kind: 'Desktop',
   name: 'Desktop',
   state: 'ready',
 };
-let runTerminal: vscode.Terminal | undefined;
+let cachedTargets: ChiibTarget[] = [];
 let targetStatus: vscode.StatusBarItem;
+let runStatus: vscode.StatusBarItem;
+let reloadStatus: vscode.StatusBarItem;
+let inspStatus: vscode.StatusBarItem;
+let output: vscode.OutputChannel | undefined;
 let globalVersionsRoot = '';
-let extensionVersion = '0.2.0';
+let extensionVersion = '0.3.0';
+let extensionRoot = '';
+let activeRunExecution: vscode.TaskExecution | undefined;
+let refreshTimer: NodeJS.Timeout | undefined;
+let pushTimer: NodeJS.Timeout | undefined;
+const pendingPushFiles = new Set<string>();
+
+function logLine(line: string): void {
+  output?.appendLine(line);
+}
+
+function workspaceRoot(): string {
+  const activeUri = vscode.window.activeTextEditor?.document.uri;
+  if (activeUri) {
+    const folder = vscode.workspace.getWorkspaceFolder(activeUri);
+    if (folder) return folder.uri.fsPath;
+  }
+  return vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? process.cwd();
+}
+
+function projectRoot(): string {
+  return workspaceRoot();
+}
 
 function readProjectVersion(): string | undefined {
   const manifestPath = path.join(workspaceRoot(), 'chiib.json');
@@ -38,14 +74,33 @@ function readProjectVersion(): string | undefined {
   }
 }
 
+function projectHasAndroid(): boolean {
+  const manifestPath = path.join(workspaceRoot(), 'chiib.json');
+  if (!fs.existsSync(manifestPath)) return false;
+  try {
+    const m = JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as { android?: unknown };
+    return typeof m.android === 'object' && m.android !== null;
+  } catch {
+    return false;
+  }
+}
+
 function versionBinDir(ver: string): string {
   return globalVersionsRoot ? path.join(globalVersionsRoot, ver, 'bin') : '';
 }
 
-function toolsEnv(): NodeJS.ProcessEnv {
+function configuredCliPath(): string {
+  const configured = vscode.workspace.getConfiguration('chiib').get<string>('cliPath', 'chiib').trim();
+  if (!configured || configured === 'chiib') return '';
+  return path.isAbsolute(configured) ? configured : path.join(projectRoot(), configured);
+}
+
+function toolsEnv(): { [key: string]: string } {
   const env: NodeJS.ProcessEnv = { ...process.env };
   const cfg = vscode.workspace.getConfiguration('chiib');
   const extra: string[] = [];
+  const cli = configuredCliPath();
+  if (cli) extra.push(path.dirname(cli));
   const toolsDir = cfg.get<string>('toolsDir', '').trim();
   if (toolsDir.length > 0) extra.push(toolsDir);
   const pinned = readProjectVersion();
@@ -59,44 +114,59 @@ function toolsEnv(): NodeJS.ProcessEnv {
   env.PATH = [...extra, env.PATH ?? ''].filter(Boolean).join(path.delimiter);
 
   const androidSdk = cfg.get<string>('androidSdkPath', '').trim();
-  if (androidSdk.length > 0) env.ANDROID_HOME = androidSdk;
+  if (androidSdk.length > 0) {
+    env.ANDROID_HOME = androidSdk;
+    env.ANDROID_SDK_ROOT = androidSdk;
+  }
   const androidNdk = cfg.get<string>('androidNdkPath', '').trim();
   if (androidNdk.length > 0) env.ANDROID_NDK_HOME = androidNdk;
-  return env;
+  return env as { [key: string]: string };
 }
 
-// Precedence:
-//   1. Explicit chiib.ctlPath or chiib.toolsDir
-//   2. Project-pinned chiib_version in globalStorageUri/versions/<ver>/bin
-//   3. System PATH / ~/.local/bin
-//   4. Extension-managed fallback in globalStorageUri/versions/<ext-ver>/bin
-function ctlPath(): string {
+function resolveCli(): string {
   const cfg = vscode.workspace.getConfiguration('chiib');
-  const configured = cfg.get<string>('ctlPath', 'chiib-ctl').trim();
-  if (configured.length > 0 && configured !== 'chiib-ctl') {
-    return configured;
-  }
+  const cli = configuredCliPath();
+  if (cli) return cli;
   const toolsDir = cfg.get<string>('toolsDir', '').trim();
   if (toolsDir.length > 0) {
-    const c = path.join(toolsDir, 'chiib-ctl');
+    const c = path.join(toolsDir, 'chiib');
     if (fs.existsSync(c)) return c;
   }
   const pinned = readProjectVersion();
   if (pinned) {
-    const c = path.join(versionBinDir(pinned), 'chiib-ctl');
+    const c = path.join(versionBinDir(pinned), 'chiib');
     if (fs.existsSync(c)) return c;
   }
-  const localBin = path.join(os.homedir(), '.local', 'bin', 'chiib-ctl');
+  const localBin = path.join(os.homedir(), '.local', 'bin', 'chiib');
   if (fs.existsSync(localBin)) return localBin;
-
-  const managed = path.join(versionBinDir(extensionVersion), 'chiib-ctl');
+  const managed = path.join(versionBinDir(extensionVersion), 'chiib');
   if (fs.existsSync(managed)) return managed;
-
-  return 'chiib-ctl';
+  return 'chiib';
 }
 
-function workspaceRoot(): string {
-  return vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? process.cwd();
+function resolveBin(name: string): string {
+  if (name === 'chiib') return resolveCli();
+  const cli = configuredCliPath();
+  if (cli) {
+    const sibling = path.join(path.dirname(cli), name);
+    if (fs.existsSync(sibling)) return sibling;
+  }
+  const cfg = vscode.workspace.getConfiguration('chiib');
+  const toolsDir = cfg.get<string>('toolsDir', '').trim();
+  if (toolsDir.length > 0) {
+    const c = path.join(toolsDir, name);
+    if (fs.existsSync(c)) return c;
+  }
+  const pinned = readProjectVersion();
+  if (pinned) {
+    const c = path.join(versionBinDir(pinned), name);
+    if (fs.existsSync(c)) return c;
+  }
+  const localBin = path.join(os.homedir(), '.local', 'bin', name);
+  if (fs.existsSync(localBin)) return localBin;
+  const managed = path.join(versionBinDir(extensionVersion), name);
+  if (fs.existsSync(managed)) return managed;
+  return name;
 }
 
 function isChiibWorkspace(): boolean {
@@ -119,15 +189,36 @@ function isChiibWorkspace(): boolean {
   return false;
 }
 
-function execCtl(args: string[]): Promise<{ code: number; stdout: string; stderr: string }> {
+function quoteArg(a: string): string {
+  return /\s/.test(a) ? `"${a.replace(/"/g, '\\"')}"` : a;
+}
+
+function execBin(name: string, args: string[], opts: ExecOptions = {}): Promise<ExecResult> {
+  const bin = resolveBin(name);
+  const cwd = opts.cwd ?? projectRoot();
+  if (!opts.quiet) logLine(`[chiib] ${quoteArg(bin)} ${args.map(quoteArg).join(' ')} (cwd: ${cwd})`);
   return new Promise((resolve) => {
-    cp.execFile(ctlPath(), args, { cwd: workspaceRoot(), env: toolsEnv() }, (err, stdout, stderr) => {
+    cp.execFile(bin, args, { cwd, env: toolsEnv(), maxBuffer: 12 * 1024 * 1024 }, (err, stdout, stderr) => {
       const code = err && typeof (err as cp.ExecFileException).code === 'number'
         ? ((err as cp.ExecFileException).code as number)
         : err ? 1 : 0;
-      resolve({ code, stdout: stdout.trim(), stderr: stderr.trim() });
+      const out = (stdout ?? '').trim();
+      const errText = (stderr ?? '').trim();
+      if (!opts.quiet && code !== 0) {
+        if (out) logLine(out);
+        if (errText) logLine(errText);
+      }
+      resolve({ code, stdout: out, stderr: errText });
     });
   });
+}
+
+function execChiib(args: string[], opts: ExecOptions = {}): Promise<ExecResult> {
+  return execBin('chiib', args, opts);
+}
+
+function execRpc(args: string[]): Promise<ExecResult> {
+  return execBin('chiib-rpc', args);
 }
 
 function majorMinor(ver: string): string {
@@ -136,6 +227,10 @@ function majorMinor(ver: string): string {
 }
 
 function downloadToolsVersion(ver: string): void {
+  if (process.platform !== 'linux' || process.arch !== 'x64') {
+    void vscode.window.showWarningMessage('Automatic chiib tool download is currently available only for Linux x86_64.');
+    return;
+  }
   const dir = versionBinDir(ver);
   if (!dir) return;
   fs.mkdirSync(dir, { recursive: true });
@@ -143,30 +238,26 @@ function downloadToolsVersion(ver: string): void {
   const url = `https://github.com/goddrinksjava/chiib/releases/download/${tag}/chiib-tools-linux-x86_64.tar.gz`;
   const term = vscode.window.createTerminal({ name: `chiib: Install ${tag}`, cwd: dir });
   term.show(true);
-  term.sendText(`curl -fsSL ${url} | tar -xz`);
+  term.sendText(`curl -fsSL ${url} | tar -xz && echo "chiib tools ${tag} installed"`);
 }
 
 async function checkToolsInstalled(): Promise<void> {
   const pinned = readProjectVersion();
   const desired = pinned ?? extensionVersion;
-  const res = await execCtl(['--version', '--json']);
+  const res = await execChiib(['--version', '--json'], { quiet: true });
 
   if (res.code === 0) {
     try {
       const info = JSON.parse(res.stdout) as { version?: string };
       if (info.version && majorMinor(info.version) !== majorMinor(desired)) {
         const msg = pinned
-          ? `chiib.json pins chiib ${pinned}, but active chiib-ctl is ${info.version}.`
-          : `chiib-ctl ${info.version} differs from extension version ${extensionVersion}.`;
-        const choice = await vscode.window.showWarningMessage(
-          msg,
-          `Download v${desired}`,
-          'Configure Path',
-        );
+          ? `chiib.json pins chiib ${pinned}, but active chiib is ${info.version}.`
+          : `chiib ${info.version} differs from extension version ${extensionVersion}.`;
+        const choice = await vscode.window.showWarningMessage(msg, `Download v${desired}`, 'Configure Path');
         if (choice === `Download v${desired}`) {
           downloadToolsVersion(desired);
         } else if (choice === 'Configure Path') {
-          void vscode.commands.executeCommand('workbench.action.openSettings', 'chiib.toolsDir');
+          void vscode.commands.executeCommand('workbench.action.openSettings', 'chiib.cliPath');
         }
       }
     } catch {
@@ -183,7 +274,7 @@ async function checkToolsInstalled(): Promise<void> {
     : [dlLabel, 'Open Releases', 'Configure Path'];
 
   const choice = await vscode.window.showInformationMessage(
-    `chiib-ctl was not found. Install chiib developer tools (${desired})?`,
+    `chiib was not found. Install chiib developer tools (${desired})?`,
     ...actions,
   );
   if (choice === 'Build Locally') {
@@ -195,21 +286,22 @@ async function checkToolsInstalled(): Promise<void> {
   } else if (choice === 'Open Releases') {
     void vscode.env.openExternal(vscode.Uri.parse('https://github.com/goddrinksjava/chiib/releases'));
   } else if (choice === 'Configure Path') {
-    void vscode.commands.executeCommand('workbench.action.openSettings', 'chiib.toolsDir');
+    void vscode.commands.executeCommand('workbench.action.openSettings', 'chiib.cliPath');
   }
 }
 
 function resolveAppDir(): string | undefined {
   const configured = vscode.workspace.getConfiguration('chiib').get<string>('appDir', '').trim();
   if (configured.length > 0) {
-    return configured;
+    return path.isAbsolute(configured) ? configured : path.join(projectRoot(), configured);
   }
   const root = workspaceRoot();
   const manifestPath = path.join(root, 'chiib.json');
   if (fs.existsSync(manifestPath)) {
     try {
       const m = JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as { entry?: string };
-      return m.entry && m.entry.length > 0 ? m.entry : 'src';
+      const entry = m.entry && m.entry.length > 0 ? m.entry : 'src';
+      return path.join(root, entry);
     } catch {
       // fall through to editor-based discovery
     }
@@ -218,9 +310,7 @@ function resolveAppDir(): string | undefined {
   if (active) {
     let dir = path.dirname(active);
     for (let i = 0; i < 6; i++) {
-      if (fs.existsSync(path.join(dir, 'main.odin'))) {
-        return path.relative(root, dir) || '.';
-      }
+      if (fs.existsSync(path.join(dir, 'main.odin'))) return dir;
       const parent = path.dirname(dir);
       if (parent === dir || !dir.startsWith(root)) break;
       dir = parent;
@@ -230,26 +320,64 @@ function resolveAppDir(): string | undefined {
 }
 
 function updateTargetStatus(): void {
-  const icon = selectedTarget.id === 'desktop' ? '$(vm)' : '$(device-mobile)';
-  targetStatus.text = `${icon} ${selectedTarget.name} (${selectedTarget.id})`;
-  targetStatus.tooltip = 'Click to switch chiib deployment target (Desktop / Android)';
+  if (targetStatus) {
+    const icon = selectedTarget.id === 'desktop' ? '$(vm)' : '$(device-mobile)';
+    targetStatus.text = `${icon} ${selectedTarget.name} (${selectedTarget.id})`;
+    targetStatus.tooltip = 'Click to switch chiib deployment target (Desktop / Android)';
+  }
+  void vscode.commands.executeCommand(
+    'setContext',
+    'chiib.hasAndroid',
+    projectHasAndroid() || cachedTargets.some((t) => t.id !== 'desktop' && t.state === 'device'),
+  );
 }
 
-async function cmdSelectTarget(): Promise<void> {
-  const res = await execCtl(['devices', '--json']);
+function updateRunStatus(): void {
+  if (!runStatus) return;
+  if (activeRunExecution) {
+    runStatus.text = '$(debug-stop) chiib';
+    runStatus.tooltip = 'Stop running chiib app';
+    runStatus.command = 'chiib.stop';
+  } else {
+    runStatus.text = '$(play) chiib';
+    runStatus.tooltip = 'Run chiib app on selected target';
+    runStatus.command = 'chiib.run';
+  }
+}
+
+function persistTarget(context: vscode.ExtensionContext): void {
+  void context.workspaceState.update('chiib.selectedTarget', selectedTarget);
+}
+
+async function refreshTargets(notify = false): Promise<boolean> {
+  const res = await execChiib(['devices', '--json'], { quiet: !notify });
   if (res.code !== 0) {
-    vscode.window.showErrorMessage(`chiib-ctl devices failed: ${res.stderr || res.stdout}`);
-    return;
+    if (notify) vscode.window.showErrorMessage(`chiib devices failed: ${res.stderr || res.stdout}`);
+    return false;
   }
   let targets: ChiibTarget[] = [];
   try {
     targets = JSON.parse(res.stdout) as ChiibTarget[];
   } catch {
-    vscode.window.showErrorMessage('chiib-ctl devices returned invalid JSON.');
+    if (notify) vscode.window.showErrorMessage('chiib devices returned invalid JSON.');
+    return false;
+  }
+  cachedTargets = targets;
+  const match = targets.find((t) => t.id === selectedTarget.id);
+  if (match) selectedTarget = { ...selectedTarget, ...match };
+  else if (selectedTarget.id !== 'desktop') selectedTarget = targets[0] ?? { id: 'desktop', kind: 'Desktop', name: 'Desktop', state: 'ready' };
+  updateTargetStatus();
+  return true;
+}
+
+async function cmdSelectTarget(): Promise<void> {
+  await refreshTargets(true);
+  if (cachedTargets.length === 0) {
+    vscode.window.showWarningMessage('No chiib targets found.');
     return;
   }
   const picked = await vscode.window.showQuickPick(
-    targets.map((t) => ({
+    cachedTargets.map((t) => ({
       label: `${t.id === 'desktop' ? '$(vm)' : '$(device-mobile)'} ${t.name}`,
       description: `${t.id}  [${t.state}${t.abi ? ', ' + t.abi : ''}]`,
       target: t,
@@ -258,15 +386,18 @@ async function cmdSelectTarget(): Promise<void> {
   );
   if (picked) {
     selectedTarget = picked.target;
+    persistTarget(currentContext);
     updateTargetStatus();
   }
 }
+
+let currentContext: vscode.ExtensionContext;
 
 async function cmdNewProject(): Promise<void> {
   const lang = await vscode.window.showQuickPick(
     [
       { label: 'odin', description: 'Pure Odin app' },
-      { label: 'luau', description: 'Luau-first app (thin Odin host + live-reloading scripts/app.luau)' },
+      { label: 'luau', description: 'Luau-first app (thin Odin host + reloadable scripts/app.luau)' },
       { label: 'hybrid', description: 'Mixed Odin + Luau app (Odin host UI + embedded Luau applet)' },
     ],
     { placeHolder: 'Step 1/2: Select language' },
@@ -283,10 +414,7 @@ async function cmdNewProject(): Promise<void> {
   );
   if (!platform) return;
 
-  const name = await vscode.window.showInputBox({
-    prompt: 'Project name',
-    value: 'my_chiib_app',
-  });
+  const name = await vscode.window.showInputBox({ prompt: 'Project name', value: 'my_chiib_app' });
   if (!name) return;
 
   const parentUris = await vscode.window.showOpenDialog({
@@ -300,54 +428,88 @@ async function cmdNewProject(): Promise<void> {
   const targetDir = path.join(parentUris[0].fsPath, name);
   const res = await vscode.window.withProgress(
     { location: vscode.ProgressLocation.Notification, title: `Scaffolding ${name} (vendoring chiib submodule)...` },
-    () => execCtl(['new', targetDir, '--lang', lang.label, '--platform', platform.label, '--name', name]),
+    () => execChiib(['new', targetDir, '--lang', lang.label, '--platform', platform.label, '--name', name], {
+      cwd: parentUris[0].fsPath,
+    }),
   );
   if (res.code !== 0) {
-    vscode.window.showErrorMessage(`chiib-ctl new failed: ${res.stderr || res.stdout}`);
+    vscode.window.showErrorMessage(`chiib new failed: ${res.stderr || res.stdout}`);
     return;
   }
   await vscode.commands.executeCommand('vscode.openFolder', vscode.Uri.file(targetDir), false);
 }
 
-function getOrCreateRunTerminal(): vscode.Terminal {
-  if (!runTerminal || runTerminal.exitStatus !== undefined) {
-    runTerminal = vscode.window.createTerminal({
-      name: 'chiib: Run',
-      cwd: workspaceRoot(),
-      env: toolsEnv() as { [key: string]: string },
-    });
+async function runTask(label: string, bin: string, args: string[], cwd = projectRoot()): Promise<vscode.TaskExecution | undefined> {
+  const folder = vscode.workspace.getWorkspaceFolder(vscode.Uri.file(cwd)) ?? vscode.workspace.workspaceFolders?.[0];
+  if (!folder) {
+    vscode.window.showWarningMessage('Open a chiib workspace folder first.');
+    return undefined;
   }
-  return runTerminal;
+  const task = new vscode.Task(
+    { type: 'chiib', task: label },
+    folder,
+    label,
+    'chiib',
+    new vscode.ProcessExecution(resolveBin(bin), args, { cwd, env: toolsEnv() }),
+  );
+  task.presentationOptions = {
+    reveal: vscode.TaskRevealKind.Always,
+    panel: vscode.TaskPanelKind.Dedicated,
+    clear: false,
+  };
+  try {
+    return await vscode.tasks.executeTask(task);
+  } catch (err) {
+    vscode.window.showErrorMessage(`chiib ${label} failed: ${String(err)}`);
+    return undefined;
+  }
 }
 
 async function cmdBuildApk(): Promise<void> {
-  const term = getOrCreateRunTerminal();
-  term.show(true);
-  term.sendText(`${ctlPath()} build-apk`);
+  const appDir = resolveAppDir();
+  const args = ['build-apk'];
+  if (appDir) args.push(appDir);
+  await runTask('Build Android APK', 'chiib', args);
 }
 
 async function cmdRun(): Promise<void> {
+  if (activeRunExecution) {
+    vscode.window.showInformationMessage('A chiib app is already running. Stop it first.');
+    return;
+  }
   let appDir = resolveAppDir();
   if (!appDir) {
-    appDir = await vscode.window.showInputBox({
+    const entered = await vscode.window.showInputBox({
       prompt: 'Enter chiib app directory to run',
-      value: 'examples/mobile_demo',
+      value: 'src',
     });
-  }
-  if (!appDir) return;
-
-  const backend = vscode.workspace.getConfiguration('chiib').get<string>('backend', 'auto');
-  const args = ['run', appDir, '--target', selectedTarget.id, '--inspect'];
-  if (selectedTarget.id === 'desktop' && backend && backend !== 'auto') {
-    args.push('--backend', backend);
-  }
-  if (selectedTarget.id !== 'desktop' && selectedTarget.abi) {
-    args.push('--abi', selectedTarget.abi);
+    if (!entered) return;
+    appDir = path.isAbsolute(entered) ? entered : path.join(projectRoot(), entered);
   }
 
-  const term = getOrCreateRunTerminal();
-  term.show(true);
-  term.sendText(`${ctlPath()} ${args.map((a) => (a.includes(' ') ? `"${a}"` : a)).join(' ')}`);
+  const cfg = vscode.workspace.getConfiguration('chiib');
+  const backend = cfg.get<string>('backend', 'auto');
+  const inspect = cfg.get<boolean>('runWithInspector', true);
+  const args = ['run', appDir, '--target', selectedTarget.id];
+  if (inspect) args.push('--inspect');
+  if (selectedTarget.id === 'desktop' && backend && backend !== 'auto') args.push('--backend', backend);
+  if (selectedTarget.id !== 'desktop' && selectedTarget.abi) args.push('--abi', selectedTarget.abi);
+
+  const exec = await runTask('Run chiib app', 'chiib', args);
+  if (exec) {
+    activeRunExecution = exec;
+    updateRunStatus();
+  }
+}
+
+function cmdStop(): void {
+  if (!activeRunExecution) {
+    vscode.window.showInformationMessage('No chiib app launched by this window is running.');
+    return;
+  }
+  activeRunExecution.terminate();
+  activeRunExecution = undefined;
+  updateRunStatus();
 }
 
 async function cmdReload(): Promise<void> {
@@ -356,33 +518,48 @@ async function cmdReload(): Promise<void> {
     await cmdPushLuau();
     return;
   }
-  const res = await execCtl(['reload']);
+  const res = await execRpc(['hot', 'reload']);
   if (res.code === 0) {
     vscode.window.setStatusBarMessage('$(check) chiib: Hot reloaded', 2500);
   } else {
-    vscode.window.showErrorMessage(`chiib reload failed: ${res.stderr || res.stdout}`);
+    vscode.window.showErrorMessage(`chiib hot reload failed: ${res.stderr || res.stdout}`);
   }
 }
 
-async function cmdPushLuau(filePath?: string): Promise<void> {
+async function cmdPushLuau(filePath?: string, silent = false): Promise<void> {
   const targetFile = filePath ?? vscode.window.activeTextEditor?.document.uri.fsPath;
   if (!targetFile || !targetFile.endsWith('.luau')) {
-    vscode.window.showWarningMessage('Open a .luau file to push.');
+    if (!silent) vscode.window.showWarningMessage('Open a .luau file to push.');
     return;
   }
-  const res = await execCtl(['push', targetFile]);
+  const res = await execChiib(['push', targetFile], { quiet: silent });
   if (res.code === 0) {
     vscode.window.setStatusBarMessage(`$(cloud-upload) chiib: Pushed ${path.basename(targetFile)}`, 2500);
+  } else if (silent) {
+    logLine(`chiib push on save failed for ${targetFile}: ${res.stderr || res.stdout}`);
   } else {
     vscode.window.showErrorMessage(`chiib push failed: ${res.stderr || res.stdout}`);
   }
 }
 
+function schedulePushOnSave(doc: vscode.TextDocument): void {
+  if (!doc.fileName.endsWith('.luau')) return;
+  if (!vscode.workspace.getConfiguration('chiib').get<boolean>('pushLuauOnSave', false)) return;
+  pendingPushFiles.add(doc.uri.fsPath);
+  if (pushTimer) clearTimeout(pushTimer);
+  pushTimer = setTimeout(async () => {
+    const files = [...pendingPushFiles];
+    pendingPushFiles.clear();
+    pushTimer = undefined;
+    for (const f of files) await cmdPushLuau(f, true);
+  }, 350);
+}
+
 async function cmdOpenInspector(): Promise<void> {
   const appDir = resolveAppDir();
-  const args = ['inspect'];
+  const args = ['devtools'];
   if (appDir) args.push('--app', appDir);
-  const res = await execCtl(args);
+  const res = await execChiib(args);
   if (res.code !== 0) {
     vscode.window.showErrorMessage(`chiib-inspect launch failed: ${res.stderr || res.stdout}`);
   }
@@ -395,7 +572,7 @@ async function cmdDebugLuau(): Promise<void> {
     name: `chiib Luau (${selectedTarget.id})`,
     request: 'attach',
     target: selectedTarget.id,
-    workspace: workspaceRoot(),
+    workspace: projectRoot(),
   });
 }
 
@@ -403,15 +580,13 @@ async function cmdDebugOdin(): Promise<void> {
   const appDir = resolveAppDir();
   const args = ['debug', '--json', '--target', selectedTarget.id];
   if (appDir) args.push(appDir);
-  if (selectedTarget.id !== 'desktop' && selectedTarget.abi) {
-    args.push('--abi', selectedTarget.abi);
-  }
+  if (selectedTarget.id !== 'desktop' && selectedTarget.abi) args.push('--abi', selectedTarget.abi);
   const res = await vscode.window.withProgress(
     { location: vscode.ProgressLocation.Notification, title: `Preparing Odin debug (${selectedTarget.id})...` },
-    () => execCtl(args),
+    () => execChiib(args),
   );
   if (res.code !== 0) {
-    vscode.window.showErrorMessage(`chiib-ctl debug failed: ${res.stderr || res.stdout}`);
+    vscode.window.showErrorMessage(`chiib debug failed: ${res.stderr || res.stdout}`);
     return;
   }
   let info: { mode?: string; program?: string; connect?: string } = {};
@@ -431,12 +606,12 @@ async function cmdDebugOdin(): Promise<void> {
         request: 'launch',
         name: 'chiib Odin (Desktop)',
         program: info.program,
-        cwd: workspaceRoot(),
+        cwd: projectRoot(),
       });
     } else {
-      const term = vscode.window.createTerminal({ name: 'chiib: LLDB', cwd: workspaceRoot() });
+      const term = vscode.window.createTerminal({ name: 'chiib: LLDB', cwd: projectRoot() });
       term.show(true);
-      term.sendText(`lldb "${info.program}"`);
+      term.sendText(`lldb ${quoteArg(info.program)}`);
     }
   } else if (info.mode === 'android' && info.connect) {
     if (hasCodeLldb) {
@@ -444,7 +619,7 @@ async function cmdDebugOdin(): Promise<void> {
         type: 'lldb',
         request: 'attach',
         name: `chiib Odin (${selectedTarget.id})`,
-        initCommands: [`platform select remote-android`, `platform connect ${info.connect}`],
+        initCommands: ['platform select remote-android', `platform connect ${info.connect}`],
       });
     } else {
       vscode.window.showInformationMessage(`Android lldb-server ready at ${info.connect} (install CodeLLDB or attach with lldb).`);
@@ -452,55 +627,8 @@ async function cmdDebugOdin(): Promise<void> {
   }
 }
 
-function resolvedAndroidSdk(): string {
-  const cfg = vscode.workspace.getConfiguration('chiib').get<string>('androidSdkPath', '').trim();
-  if (cfg.length > 0) return cfg;
-  return process.env.ANDROID_HOME || process.env.ANDROID_SDK_ROOT || path.join(os.homedir(), 'Android', 'Sdk');
-}
-
-function findAdbBinary(): string {
-  const cand = path.join(resolvedAndroidSdk(), 'platform-tools', 'adb');
-  return fs.existsSync(cand) ? cand : 'adb';
-}
-
-function findEmulatorBinary(): string {
-  const cand = path.join(resolvedAndroidSdk(), 'emulator', 'emulator');
-  return fs.existsSync(cand) ? cand : 'emulator';
-}
-
-function randomAlnum(len: number): string {
-  const chars = 'abcdefghijklmnopqrstuvwxyz0123456789';
-  const bytes = crypto.randomBytes(len);
-  let out = '';
-  for (let i = 0; i < len; i++) out += chars[bytes[i] % chars.length];
-  return out;
-}
-
-function parseMdnsService(stdout: string, serviceName: string, serviceType: string): string | undefined {
-  for (const line of stdout.split(/\r?\n/)) {
-    const parts = line.trim().split(/\s+/);
-    if (parts.length >= 3 && parts[0] === serviceName && parts[1].includes(serviceType)) {
-      return parts[2];
-    }
-  }
-  return undefined;
-}
-
-async function cmdPairAndroidQr(): Promise<void> {
-  const adb = findAdbBinary();
-  const serviceName = `chiib-${randomAlnum(8)}`;
-  const password = randomAlnum(8);
-  const payload = `WIFI:T:ADB;S:${serviceName};P:${password};;`;
-  const svg = renderQrSvg(payload, 260);
-
-  const panel = vscode.window.createWebviewPanel(
-    'chiibAdbQr',
-    'chiib: Pair Android Device (QR)',
-    vscode.ViewColumn.Beside,
-    { enableScripts: false },
-  );
-
-  const renderHtml = (status: string, isError = false, done = false) => `<!DOCTYPE html>
+function renderQrPanelHtml(svg: string, status: string, isError = false, done = false): string {
+  return `<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8">
@@ -510,6 +638,7 @@ async function cmdPairAndroidQr(): Promise<void> {
     .qr { display: inline-block; padding: 12px; background: #ffffff; border-radius: 8px; margin: 12px 0; }
     .status { margin-top: 12px; font-size: 13px; color: ${isError ? 'var(--vscode-errorForeground)' : done ? 'var(--vscode-testing-iconPassed)' : 'var(--vscode-descriptionForeground)'}; }
     ol { text-align: left; font-size: 12px; line-height: 1.6; color: var(--vscode-descriptionForeground); padding-left: 18px; }
+    p.hint { font-size: 11px; color: var(--vscode-descriptionForeground); }
   </style>
 </head>
 <body>
@@ -522,80 +651,112 @@ async function cmdPairAndroidQr(): Promise<void> {
       <li>Tap <b>Pair device with QR code</b> and scan above.</li>
     </ol>
     <div class="status">${status}</div>
+    <p class="hint">Close this panel to cancel.</p>
   </div>
 </body>
 </html>`;
+}
 
-  panel.webview.html = renderHtml('Waiting for phone to scan QR code...');
+async function cmdPairAndroidQr(): Promise<void> {
+  const startRes = await execChiib(['android', 'qr-start', '--json']);
+  if (startRes.code !== 0) {
+    vscode.window.showErrorMessage(`chiib Android QR pairing failed: ${startRes.stderr || startRes.stdout}`);
+    return;
+  }
+  let info: { service?: string; password?: string; payload?: string } = {};
+  try {
+    info = JSON.parse(startRes.stdout) as typeof info;
+  } catch {
+    vscode.window.showErrorMessage('chiib Android QR pairing returned invalid JSON.');
+    return;
+  }
+  if (!info.service || !info.password || !info.payload) {
+    vscode.window.showErrorMessage('chiib Android QR pairing returned incomplete credentials.');
+    return;
+  }
+  const svg = renderQrSvg(info.payload, 260);
+  const panel = vscode.window.createWebviewPanel(
+    'chiibAdbQr',
+    'chiib: Pair Android Device (QR)',
+    vscode.ViewColumn.Beside,
+    { enableScripts: false },
+  );
 
+  panel.webview.html = renderQrPanelHtml(svg, 'Waiting for phone to scan QR code...');
   let disposed = false;
   panel.onDidDispose(() => { disposed = true; });
 
-  // Ensure adb server is running so mDNS discovery is active.
-  await new Promise<void>((resolve) => {
-    cp.execFile(adb, ['start-server'], () => resolve());
-  });
-
   const deadline = Date.now() + 180_000;
   let pairedEndpoint: string | undefined;
-
   while (!disposed && Date.now() < deadline) {
-    const out = await new Promise<string>((resolve) => {
-      cp.execFile(adb, ['mdns', 'services'], (err, stdout) => resolve(err ? '' : stdout));
-    });
-    pairedEndpoint = parseMdnsService(out, serviceName, '_adb-tls-pairing._tcp');
-    if (pairedEndpoint) break;
+    const findRes = await execChiib(['android', 'mdns-find', '--service', info.service, '--json'], { quiet: true });
+    if (disposed) return;
+    if (findRes.code === 0) {
+      try {
+        const found = JSON.parse(findRes.stdout) as { endpoint?: string };
+        if (found.endpoint) {
+          pairedEndpoint = found.endpoint;
+          break;
+        }
+      } catch {
+        // keep polling
+      }
+    }
     await new Promise((r) => setTimeout(r, 800));
   }
 
   if (disposed) return;
   if (!pairedEndpoint) {
-    panel.webview.html = renderHtml('Timed out waiting for QR scan (3 min). Close and re-run the command to try again.', true);
+    panel.webview.html = renderQrPanelHtml(svg, 'Timed out waiting for QR scan (3 min). Close and re-run the command to try again.', true);
     return;
   }
 
-  panel.webview.html = renderHtml(`Found phone at ${pairedEndpoint} — pairing...`);
-  const pairRes = await new Promise<{ ok: boolean; msg: string }>((resolve) => {
-    cp.execFile(adb, ['pair', pairedEndpoint!, password], (err, stdout, stderr) => {
-      resolve({ ok: !err, msg: (stdout || stderr || String(err)).trim() });
-    });
-  });
-
+  panel.webview.html = renderQrPanelHtml(svg, `Found phone at ${pairedEndpoint} — pairing...`);
+  const pairRes = await execChiib(['android', 'pair', pairedEndpoint, info.password, '--json']);
   if (disposed) return;
-  if (!pairRes.ok || !pairRes.msg.toLowerCase().includes('successfully paired')) {
-    panel.webview.html = renderHtml(`Pairing failed: ${pairRes.msg}`, true);
-    vscode.window.showErrorMessage(`ADB QR pairing failed: ${pairRes.msg}`);
+  let pairInfo: { ok?: boolean; message?: string } = {};
+  try {
+    pairInfo = JSON.parse(pairRes.stdout) as typeof pairInfo;
+  } catch {
+    // fall through to failure message
+  }
+  if (pairRes.code !== 0 || !pairInfo.ok) {
+    const msg = pairInfo.message || pairRes.stderr || pairRes.stdout || 'pairing failed';
+    panel.webview.html = renderQrPanelHtml(svg, `Pairing failed: ${msg}`, true);
+    vscode.window.showErrorMessage(`ADB QR pairing failed: ${msg}`);
     return;
   }
 
-  panel.webview.html = renderHtml('Paired! Waiting for Wireless Debugging connection...', false, true);
-
-  // Give adb's built-in mDNS auto-connect a moment, then offer target selection.
+  panel.webview.html = renderQrPanelHtml(svg, 'Paired! Waiting for Wireless Debugging connection...', false, true);
   await new Promise((r) => setTimeout(r, 2000));
-  if (!disposed) {
-    const res = await execCtl(['devices', '--json']);
-    if (res.code === 0) {
-      try {
-        const targets = JSON.parse(res.stdout) as ChiibTarget[];
-        const android = targets.find((t) => t.id !== 'desktop' && t.state === 'device');
-        if (android) {
-          selectedTarget = android;
-          updateTargetStatus();
-          panel.webview.html = renderHtml(`Connected and selected: ${android.name} (${android.id})`, false, true);
-          vscode.window.showInformationMessage(`Android paired & selected: ${android.name} (${android.id})`);
-          return;
-        }
-      } catch {
-        // fall through
-      }
-    }
-    panel.webview.html = renderHtml('Paired successfully! Click the status bar target to select your phone.', false, true);
-    vscode.window.showInformationMessage('Android device paired via QR code!');
+  if (disposed) return;
+  await refreshTargets();
+  const android = cachedTargets.find((t) => t.id !== 'desktop' && t.state === 'device');
+  if (android) {
+    selectedTarget = android;
+    persistTarget(currentContext);
+    updateTargetStatus();
+    panel.webview.html = renderQrPanelHtml(svg, `Connected and selected: ${android.name} (${android.id})`, false, true);
+    vscode.window.showInformationMessage(`Android paired & selected: ${android.name} (${android.id})`);
+    return;
   }
+  panel.webview.html = renderQrPanelHtml(svg, 'Paired successfully! Click the status bar target to select your phone.', false, true);
+  vscode.window.showInformationMessage('Android device paired via QR code!');
+}
+
+function parseOkMessage(stdout: string, stderr: string, code: number): { ok: boolean; message: string } {
+  try {
+    const parsed = JSON.parse(stdout) as { ok?: boolean; message?: string; error?: string };
+    if (typeof parsed.ok === 'boolean') {
+      return { ok: parsed.ok, message: parsed.message ?? parsed.error ?? '' };
+    }
+  } catch {
+    // fall through
+  }
+  return { ok: code === 0, message: stderr || stdout };
 }
 
 async function cmdPairAndroidWifi(): Promise<void> {
-  const adb = findAdbBinary();
   const pairAddr = await vscode.window.showInputBox({
     prompt: 'Wi-Fi Pairing IP:Port (from Developer options -> Wireless debugging -> Pair with pairing code)',
     placeHolder: '192.168.1.42:37123',
@@ -607,56 +768,58 @@ async function cmdPairAndroidWifi(): Promise<void> {
   });
   if (!code) return;
 
-  const pairRes = await new Promise<{ ok: boolean; msg: string }>((resolve) => {
-    cp.execFile(adb, ['pair', pairAddr.trim(), code.trim()], (err, stdout, stderr) => {
-      resolve({ ok: !err, msg: (stdout || stderr || String(err)).trim() });
-    });
-  });
-  if (!pairRes.ok) {
-    vscode.window.showErrorMessage(`adb pair failed: ${pairRes.msg}`);
+  const res = await execChiib(['android', 'pair', pairAddr.trim(), code.trim(), '--json']);
+  const info = parseOkMessage(res.stdout, res.stderr, res.code);
+  if (!info.ok) {
+    vscode.window.showErrorMessage(`adb pair failed: ${info.message}`);
     return;
   }
-  vscode.window.showInformationMessage(`Paired: ${pairRes.msg}`);
+  vscode.window.showInformationMessage(`Paired: ${info.message}`);
   await cmdConnectAndroidWifi();
 }
 
 async function cmdConnectAndroidWifi(): Promise<void> {
-  const adb = findAdbBinary();
   const connAddr = await vscode.window.showInputBox({
     prompt: 'Wireless Debugging IP:Port (shown on main Wireless debugging screen)',
     placeHolder: '192.168.1.42:41234',
   });
   if (!connAddr) return;
 
-  const res = await new Promise<{ ok: boolean; msg: string }>((resolve) => {
-    cp.execFile(adb, ['connect', connAddr.trim()], (err, stdout, stderr) => {
-      resolve({ ok: !err, msg: (stdout || stderr || String(err)).trim() });
-    });
-  });
-  if (!res.ok || res.msg.toLowerCase().includes('failed') || res.msg.toLowerCase().includes('unable')) {
-    vscode.window.showErrorMessage(`adb connect failed: ${res.msg}`);
+  const res = await execChiib(['android', 'connect', connAddr.trim(), '--json']);
+  const info = parseOkMessage(res.stdout, res.stderr, res.code);
+  if (!info.ok) {
+    vscode.window.showErrorMessage(`adb connect failed: ${info.message}`);
     return;
   }
-  vscode.window.showInformationMessage(`ADB connected: ${res.msg}`);
+  vscode.window.showInformationMessage(`ADB connected: ${info.message}`);
   await cmdSelectTarget();
 }
 
 async function cmdLaunchEmulator(): Promise<void> {
-  const emu = findEmulatorBinary();
-  const avds = await new Promise<string[]>((resolve) => {
-    cp.execFile(emu, ['-list-avds'], (err, stdout) => {
-      if (err) return resolve([]);
-      resolve(stdout.split(/\r?\n/).map((s) => s.trim()).filter(Boolean));
-    });
-  });
+  const res = await execChiib(['android', 'emulators', '--json']);
+  if (res.code !== 0) {
+    vscode.window.showErrorMessage(`chiib Android emulator list failed: ${res.stderr || res.stdout}`);
+    return;
+  }
+  let avds: string[] = [];
+  try {
+    const parsed = JSON.parse(res.stdout) as { avds?: string[] };
+    avds = parsed.avds ?? [];
+  } catch {
+    vscode.window.showErrorMessage('chiib Android emulator list returned invalid JSON.');
+    return;
+  }
   if (avds.length === 0) {
     vscode.window.showWarningMessage('No Android AVDs found (create one in Android Studio Device Manager).');
     return;
   }
   const picked = await vscode.window.showQuickPick(avds, { placeHolder: 'Select Android Emulator (AVD) to launch' });
   if (!picked) return;
-  const child = cp.spawn(emu, ['-avd', picked], { detached: true, stdio: 'ignore' });
-  child.unref();
+  const launch = await execChiib(['android', 'emulator', picked]);
+  if (launch.code !== 0) {
+    vscode.window.showErrorMessage(`chiib emulator launch failed: ${launch.stderr || launch.stdout}`);
+    return;
+  }
   vscode.window.showInformationMessage(`Launching emulator "${picked}"...`);
 }
 
@@ -665,32 +828,27 @@ async function cmdForwardAndroid(): Promise<void> {
     vscode.window.showWarningMessage('Select an Android device from the status bar first.');
     return;
   }
-  const res = await execCtl(['forward', '--target', selectedTarget.id]);
+  const res = await execChiib(['android', 'forward', '--target', selectedTarget.id]);
   if (res.code === 0) {
     vscode.window.setStatusBarMessage(`$(plug) ${res.stdout}`, 3500);
   } else {
-    vscode.window.showErrorMessage(`chiib-ctl forward failed: ${res.stderr || res.stdout}`);
+    vscode.window.showErrorMessage(`chiib forward failed: ${res.stderr || res.stdout}`);
   }
 }
 
 async function cmdDoctor(): Promise<void> {
-  const out = vscode.window.createOutputChannel('chiib Doctor');
-  out.clear();
-  out.show(true);
-  const res = await execCtl(['doctor']);
-  out.appendLine(res.stdout || res.stderr || 'No output from chiib-ctl doctor');
+  output?.clear();
+  output?.show(true);
+  const res = await execChiib(['doctor']);
+  logLine(res.stdout || res.stderr || 'No output from chiib doctor');
 }
-
-let extensionRoot = '';
 
 function findChiibLuauDefs(): string | undefined {
   const root = workspaceRoot();
   const projDefs = path.join(root, '.chiib', 'chiib.d.luau');
   if (fs.existsSync(projDefs)) return '.chiib/chiib.d.luau';
-
   const localDefs = path.join(root, 'luau', 'chiib.d.luau');
   if (fs.existsSync(localDefs)) return 'luau/chiib.d.luau';
-
   if (extensionRoot) {
     const bundled = path.join(extensionRoot, 'chiib.d.luau');
     if (fs.existsSync(bundled)) return bundled;
@@ -699,33 +857,45 @@ function findChiibLuauDefs(): string | undefined {
 }
 
 async function cmdConfigureLuauLsp(): Promise<void> {
+  const sync = await execChiib(['sync-types']);
+  if (sync.code !== 0) {
+    vscode.window.showWarningMessage(`Could not sync chiib Luau definitions: ${sync.stderr || sync.stdout}`);
+  }
   const defs = findChiibLuauDefs();
   if (!defs) {
-    vscode.window.showWarningMessage('Could not locate luau/chiib.d.luau (check ols.json chiib collection or CHIIB_ROOT).');
+    vscode.window.showWarningMessage('Could not locate luau/chiib.d.luau (run chiib sync-types or check CHIIB_ROOT).');
     return;
   }
   const cfg = vscode.workspace.getConfiguration('luau-lsp');
   const current = cfg.get<string[]>('types.definitionFiles', []);
   if (!current.includes(defs)) {
     await cfg.update('types.definitionFiles', [...current, defs], vscode.ConfigurationTarget.Workspace);
-    await cfg.update('platform.type', 'standard', vscode.ConfigurationTarget.Workspace);
-    vscode.window.showInformationMessage(`Configured luau-lsp with ${defs}.`);
-  } else {
-    vscode.window.showInformationMessage('luau/chiib.d.luau is already configured for luau-lsp.');
   }
+  await cfg.update('platform.type', 'standard', vscode.ConfigurationTarget.Workspace);
+  vscode.window.showInformationMessage(`Configured luau-lsp with ${defs}.`);
 }
 
 export function activate(context: vscode.ExtensionContext): void {
+  currentContext = context;
   extensionRoot = context.extensionPath;
   globalVersionsRoot = path.join(context.globalStorageUri.fsPath, 'versions');
   const pkgVer = (context.extension.packageJSON as { version?: string })?.version;
   if (pkgVer) extensionVersion = pkgVer;
-  const isProject = isChiibWorkspace();
-  void vscode.commands.executeCommand('setContext', 'chiib.isProject', isProject);
+  output = vscode.window.createOutputChannel('chiib');
+  context.subscriptions.push(output);
+
+  const updateProjectContext = () => {
+    const isProject = isChiibWorkspace();
+    void vscode.commands.executeCommand('setContext', 'chiib.isProject', isProject);
+    void vscode.commands.executeCommand('setContext', 'chiib.hasAndroid', isProject && projectHasAndroid());
+    return isProject;
+  };
+  const isProject = updateProjectContext();
 
   context.subscriptions.push(
     vscode.commands.registerCommand('chiib.newProject', cmdNewProject),
     vscode.commands.registerCommand('chiib.run', cmdRun),
+    vscode.commands.registerCommand('chiib.stop', cmdStop),
     vscode.commands.registerCommand('chiib.debugLuau', cmdDebugLuau),
     vscode.commands.registerCommand('chiib.debugOdin', cmdDebugOdin),
     vscode.commands.registerCommand('chiib.forwardAndroid', cmdForwardAndroid),
@@ -742,65 +912,65 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.commands.registerCommand('chiib.configureLuauLsp', cmdConfigureLuauLsp),
     vscode.debug.registerDebugAdapterDescriptorFactory('chiib-luau', {
       createDebugAdapterDescriptor: () =>
-        new vscode.DebugAdapterExecutable(ctlPath(), ['dap'], {
-          cwd: workspaceRoot(),
-          env: toolsEnv() as { [key: string]: string },
+        new vscode.DebugAdapterExecutable(resolveBin('chiib-dap'), [], {
+          cwd: projectRoot(),
+          env: toolsEnv(),
         }),
+    }),
+    vscode.workspace.onDidSaveTextDocument(schedulePushOnSave),
+    vscode.workspace.onDidChangeWorkspaceFolders(() => {
+      if (updateProjectContext()) void refreshTargets();
+    }),
+    vscode.tasks.onDidEndTaskProcess((e) => {
+      if (e.execution === activeRunExecution) {
+        activeRunExecution = undefined;
+        updateRunStatus();
+      }
     }),
   );
 
-  if (!isProject) {
-    return;
-  }
+  if (!isProject) return;
 
-  void checkToolsInstalled();
+  const saved = context.workspaceState.get<ChiibTarget>('chiib.selectedTarget');
+  if (saved && saved.id) selectedTarget = saved;
 
   targetStatus = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 100);
   targetStatus.command = 'chiib.selectTarget';
   updateTargetStatus();
   targetStatus.show();
 
-  const runBtn = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 99);
-  runBtn.text = '$(play) chiib';
-  runBtn.tooltip = 'Run chiib app on selected target';
-  runBtn.command = 'chiib.run';
-  runBtn.show();
+  runStatus = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 99);
+  updateRunStatus();
+  runStatus.show();
 
-  const dbgBtn = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 98.5);
-  dbgBtn.text = '$(debug-alt)';
-  dbgBtn.tooltip = 'Attach chiib Luau Remote Debugger';
-  dbgBtn.command = 'chiib.debugLuau';
-  dbgBtn.show();
+  reloadStatus = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 98);
+  reloadStatus.text = '$(debug-restart)';
+  reloadStatus.tooltip = 'Hot Reload (Odin) / Push active Luau file';
+  reloadStatus.command = 'chiib.reload';
+  reloadStatus.show();
 
-  const reloadBtn = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 98);
-  reloadBtn.text = '$(debug-restart)';
-  reloadBtn.tooltip = 'Hot Reload (Odin) / Push (Luau)';
-  reloadBtn.command = 'chiib.reload';
-  reloadBtn.show();
+  inspStatus = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 97);
+  inspStatus.text = '$(inspect)';
+  inspStatus.tooltip = 'Open native chiib DevTools Companion';
+  inspStatus.command = 'chiib.openInspector';
+  inspStatus.show();
 
-  const inspBtn = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 97);
-  inspBtn.text = '$(inspect)';
-  inspBtn.tooltip = 'Open native chiib DevTools Companion';
-  inspBtn.command = 'chiib.openInspector';
-  inspBtn.show();
+  context.subscriptions.push(targetStatus, runStatus, reloadStatus, inspStatus);
 
-  context.subscriptions.push(
-    targetStatus,
-    runBtn,
-    dbgBtn,
-    reloadBtn,
-    inspBtn,
-    vscode.workspace.onDidSaveTextDocument((doc) => {
-      if (
-        doc.fileName.endsWith('.luau') &&
-        vscode.workspace.getConfiguration('chiib').get<boolean>('autoPushLuauOnSave', false)
-      ) {
-        void cmdPushLuau(doc.uri.fsPath);
-      }
-    }),
-  );
+  void checkToolsInstalled();
+  void refreshTargets();
+  refreshTimer = setInterval(() => { void refreshTargets(); }, 5000);
+  context.subscriptions.push({ dispose: () => { if (refreshTimer) clearInterval(refreshTimer); } });
 }
 
 export function deactivate(): void {
-  // Terminals and status bar items are cleaned up via context.subscriptions.
+  if (refreshTimer) {
+    clearInterval(refreshTimer);
+    refreshTimer = undefined;
+  }
+  if (pushTimer) {
+    clearTimeout(pushTimer);
+    pushTimer = undefined;
+  }
+  pendingPushFiles.clear();
 }

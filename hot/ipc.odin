@@ -1,7 +1,7 @@
 package hot
 
 // Framed loopback-TCP IPC and discovery helpers shared by chiib-hot and
-// chiib-ctl: ephemeral 127.0.0.1 port + per-session random token written to
+// chiib-rpc: ephemeral 127.0.0.1 port + per-session random token written to
 // a mode-0600 discovery JSON file, with a fixed 16-byte little-endian header
 // framing each JSON body.
 
@@ -29,7 +29,7 @@ Ipc_Header :: struct #packed {
 }
 
 // Ipc_Discovery is written to `<runtime_dir>/chiib-hot-<pid>.json` by
-// chiib-hot and read by chiib-ctl to locate and authenticate to a live host.
+// chiib-hot and read by chiib/chiib-rpc to locate and authenticate to a live host.
 Ipc_Discovery :: struct {
 	pid:   int    `json:"pid"`,
 	port:  int    `json:"port"`,

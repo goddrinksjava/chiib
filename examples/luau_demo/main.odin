@@ -1,14 +1,15 @@
 package main
 
 // luau_demo — hybrid Odin + Luau desktop example. Renders an Odin host
-// toolbar alongside a live-reloading `applet.luau` subtree with `chiib:plugin`
-// Policy enforcement, `chiib.schema` state preservation, scope-safe error
-// isolation, remote `script.reload`, and a custom Odin widget called from Luau.
+// toolbar alongside an explicitly reloadable `applet.luau` subtree with
+// `chiib:plugin` Policy enforcement, `chiib.schema` state preservation,
+// scope-safe error isolation, remote `script.reload`, and a custom Odin widget
+// called from Luau. Reload is triggered by the Reload button or `chiib push`,
+// never automatically on file save.
 
 import "core:fmt"
 import "core:mem"
 import "core:os"
-import "core:time"
 import inspect "chiib:inspect"
 import remote "chiib:inspect/remote"
 import luau "chiib:luau"
@@ -27,8 +28,6 @@ State :: struct {
 	shell_handle:   sh.Shell_Handle,
 	dbg_bridge:     rawptr,
 	mod_id:         luau.Module_Id,
-	last_mtime:     time.Time,
-	last_check_ms:  i64,
 	reload_count:   int,
 	last_err:       luau.Error,
 	last_err_owned: string,
@@ -103,23 +102,9 @@ remote_script_reloader :: proc(name, src: string, user: rawptr, al: mem.Allocato
 	return ok, err_msg
 }
 
-poll_file_watch :: proc(st: ^State, now_ms: i64) {
-	if now_ms - st.last_check_ms < 250 { return }
-	st.last_check_ms = now_ms
-	fi, err := os.stat(APPLET_PATH, context.temp_allocator)
-	if err != nil { return }
-	if fi.modification_time != st.last_mtime {
-		st.last_mtime = fi.modification_time
-		try_reload_from_disk(st)
-	}
-}
-
 build :: proc(ctx: ^ui.Context, state_raw: rawptr) {
 	st := cast(^State)state_raw
 	_ = remote.server_poll(&st.remote_srv, ctx, nil, &st.logs)
-	poll_file_watch(st, ctx.now_ms)
-	// Gentle 250ms poll for demo file watching.
-	ui.wake(ctx, ctx.now_ms + 250)
 
 	root := ui.key_from(0, "luau_demo")
 	if ui.column_scope(ctx, ui.Options{
@@ -207,10 +192,6 @@ main :: proc() {
 		os.exit(1)
 	}
 	defer delete(src)
-
-	if fi, serr := os.stat(APPLET_PATH, context.temp_allocator); serr == nil {
-		st.last_mtime = fi.modification_time
-	}
 
 	mod_id, lerr := luau.load_module(&st.rt, "applet.luau", string(src), {
 		allowed_channels    = {"host.greet"},

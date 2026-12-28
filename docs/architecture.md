@@ -25,7 +25,7 @@
 | `luau` / `luau/analysis` | Sandboxed Luau 0.660 scripting runtime, state-preserving reload, remote step debugger, optional `--!strict` static analysis | Platform windowing |
 | `hot` | DLL hot-reload host library (swap, keep-migration, IPC supervisor) | — |
 | `inspect` / `inspect/remote` | Dev overlay, tree/state/logs/profile inspection, JSON-RPC remote server (`script.reload`, `debug.*`) | — |
-| `dev` | Shared DX orchestration (devices, sessions, manifest, scaffolding, launcher, doctor, machine-local config) used by `chiib-ctl` and `chiib-inspect` | — |
+| `dev` | Shared DX orchestration (devices, sessions, manifest, scaffolding, launcher, doctor, machine-local config) used by `chiib`, `chiib-rpc`, `chiib-dap`, and `chiib-inspect` | — |
 
 Collections: build with `-collection:chiib=.`; import as `chiib:ui`.
 
@@ -54,4 +54,4 @@ reference them.
 - **Physical pixels (`Px :: distinct f32`):** Used everywhere across `ui`, `widgets`, and `render` (no separate `Logical` type). Callers scale explicitly via `ui.dp(ctx, v)` / `ui.dp_inset(...)`, and widget `*_style_default(ctx)` constructors return pre-scaled `Px` structs.
 - **Static FreeType + HarfBuzz on Android:** Android's public NDK blocks private system `libfreetype.so`/`libharfbuzz.so`, and Java-side `StaticLayout` adds JNI and bitmap-upload overhead. Bundling minimal static FreeType + HarfBuzz paired with NDK `ASystemFontIterator` keeps shaping zero-JNI and cross-platform consistent.
 - **Luau + language-agnostic `chiib:plugin`:** Luau provides fast sandboxed `--!strict` scripting with frame CPU/memory budgets and coroutines; native capabilities sit behind a tagged-value `MethodChannel`/`EventChannel` registry shared across Odin, Luau, and C-ABI (`chiib:bindings`).
-- **Shared `chiib:dev` + ultra-thin IDE extensions:** Target discovery, session management, launching, Luau live-push, and DAP debugging live in `chiib:dev` / `chiib-ctl` so CLI, native `chiib-inspect`, VS Code, and Zed never diverge.
+- **Shared `chiib:dev` + ultra-thin IDE extensions:** Target discovery, session management, launching, explicit Luau push, and DAP debugging live in `chiib:dev` / `chiib` / `chiib-rpc` / `chiib-dap` so CLI, native `chiib-inspect`, VS Code, and Zed never diverge.

@@ -1,11 +1,11 @@
 package main
 
-// chiib-ctl — unified developer CLI over `chiib:dev`.
+// chiib — project, build, run, and device CLI over `chiib:dev`.
 //
-// Manages desktop & Android targets, live `chiib-hot` and `chiib:inspect/remote`
-// sessions, app launching, Luau live-push (`--watch`), remote inspection,
-// editor jumps, and toolchain diagnostics (`doctor`). Supports `--json` for
-// IDE extensions, scripts, and agents.
+// Manages desktop & Android targets, app launching, Android device helpers
+// and APK builds, Luau push (`--watch` is explicit), editor jumps, and
+// toolchain diagnostics. Live hot-host and remote-inspector queries live in
+// `chiib-rpc`; the DAP adapter lives in `chiib-dap`.
 
 import "core:encoding/json"
 import "core:fmt"
@@ -14,90 +14,82 @@ import "core:strconv"
 import "core:strings"
 import "core:time"
 import dev "chiib:dev"
-import hot "chiib:hot"
 import remote "chiib:inspect/remote"
 
-Ipc_Ok_Check :: struct {
-	ok: bool `json:"ok"`,
-}
-
 Opts :: struct {
-	as_json:     bool,
-	target:      string,
-	session:     string,
-	pid:         int,
-	disc_file:   string,
-	host:        string,
-	port:        int,
-	token:       string,
-	so_path:     string,
-	backend:     string,
-	abi:         string,
-	out_path:    string,
-	lang:        string,
-	platform:    string,
-	template:    string,
-	app_name:    string,
-	android_pkg: string,
-	android_sdk: Maybe(string),
-	android_ndk: Maybe(string),
-	java_home:   Maybe(string),
-	module_name: string,
-	tag:         string,
-	editor:      string,
-	limit:       int,
-	use_hot:     Maybe(bool),
-	no_vendor:   bool,
-	inspect_def: bool,
-	watch:       bool,
-	app_arg:     string,
-	cmd:         string,
-	pos:         [dynamic]string,
+	as_json:      bool,
+	target:       string,
+	session:      string,
+	host:          string,
+	port:          int,
+	token:         string,
+	backend:       string,
+	abi:           string,
+	out_path:      string,
+	lang:          string,
+	platform:      string,
+	app_name:      string,
+	android_pkg:   string,
+	android_sdk:   Maybe(string),
+	android_ndk:   Maybe(string),
+	java_home:     Maybe(string),
+	service_name:  string,
+	password:      string,
+	editor:        string,
+	module_name:   string,
+	use_hot:       Maybe(bool),
+	no_vendor:     bool,
+	inspect_def:   bool,
+	watch:         bool,
+	app_arg:       string,
+	cmd:           string,
+	pos:           [dynamic]string,
 }
 
 usage :: proc() {
-	fmt.eprintln(`chiib-ctl — unified chiib developer CLI
+	fmt.eprintln(`chiib — project, build, run, and device CLI
 
 Usage:
-  chiib-ctl [global flags] <command> [args...]
+  chiib [global flags] <command> [args...]
 
-Orchestration:
+Project:
   new <dir> [--lang odin|luau|hybrid] [--platform desktop|mobile|both] [--name N] [--package P]
                                     Scaffold a new chiib project with chiib.json
-  devices                           List desktop and connected Android targets
-  sessions                          List live chiib-hot and remote-inspector sessions
-  run [<app_dir>] [flags]           Run app (reads chiib.json when <app_dir> omitted)
-  build-apk [<app_dir>] [flags]     Build Android APK using chiib.json (abis/permissions)
-  push [<file.luau>] [--watch]      Push Luau source (reads luau_entry from chiib.json)
-  inspect [--app <dir>]             Launch native chiib-inspect companion window
-  dap                               Run Luau Debug Adapter Protocol bridge (for VS Code)
-  debug [<app_dir>] [--target ID]   Prepare Odin LLDB debug binary (desktop) or lldb-server (Android)
-  forward --target <adb_serial>     Forward Android remote inspector port (tcp:9229)
-  open <file>[:<line>]              Open source location in VS Code or Zed
   manifest                          Show resolved chiib.json project manifest
   sync-types [<dir>]                Write/update .chiib/chiib.d.luau for luau-lsp
   config [--android-sdk P] [--android-ndk P] [--java-home P]
                                     View or set machine-local SDK/NDK/JDK overrides
   doctor                            Check Odin, chiib tools, Luau, Android & LSP setup
-  version                           Print chiib-ctl version (--version / -v)
+  open <file>[:<line>]              Open source location in VS Code or Zed
 
-Hot-Reload Host (chiib-hot):
-  reload [--so <path>]              Rebuild/swap DLL in live chiib-hot
-  rollback | reset-state | wake     Control live chiib-hot host
-  info | stats | quit               Inspect or stop live chiib-hot host
-  inspect <toggle|on|off|freeze|unfreeze|pick|capture>
+Build & run:
+  run [<app_dir>] [flags]           Run app (reads chiib.json when <app_dir> omitted)
+  build-apk [<app_dir>] [flags]     Build Android APK using chiib.json (abis/permissions)
+  push [<file.luau>] [--watch]      Explicitly push Luau source (reads luau_entry from chiib.json)
+  devtools [--app <dir>]            Launch native chiib-inspect companion window
+  debug [<app_dir>] [--target ID]   Prepare Odin LLDB debug binary (desktop) or lldb-server (Android)
 
-Remote Inspector (desktop & Android):
-  hello | tree | state | profile    Query live remote target
-  logs [--limit N] [--tag T]        Fetch structured logs
-  freeze | unfreeze | pick <x> <y>  Control remote target
+Targets & devices:
+  devices                           List desktop and connected Android targets
+  sessions                          List live chiib-hot and remote-inspector sessions
+  android pair <addr> <code>        Pair an Android device wirelessly with a code
+  android connect <addr>            Connect ADB over Wi-Fi
+  android emulators                 List Android emulator AVDs
+  android emulator <avd>            Launch an Android emulator AVD
+  android forward [--target ID]     Forward Android remote inspector port (tcp:9229)
+  android qr-start                  Generate ADB QR pairing credentials/payload
+  android mdns-find --service NAME  Find the pairing endpoint for a QR service name
+
+Live protocol control is in chiib-rpc:
+  chiib-rpc hot reload              Trigger hot reload in a live chiib-hot host
+  chiib-rpc tree | logs | state     Query a live remote inspector target
 
 Global flags:
   --json                            Machine-readable JSON output
   --target <desktop|adb_serial>     Select deployment target
   --session <id|pid|app>            Select live session
-  --pid <pid> | --file <path>       Target specific chiib-hot discovery
-  --host <h> --port <p> --token <t> Connect directly to a remote inspector`)
+  --host <h> --port <p> --token <t> Connect directly to a remote inspector
+  --version / -v                    Print chiib version`)
 }
 
 main :: proc() {
@@ -107,37 +99,23 @@ main :: proc() {
 print_json :: proc(v: any) {
 	b, err := json.marshal(v, {pretty = true, use_enum_names = true}, context.temp_allocator)
 	if err != nil {
-		fmt.eprintln(`{"ok":false,"error":"json marshal failed"}`)
+		fmt.println(`{"ok":false,"error":"json marshal failed"}`)
 		return
 	}
 	fmt.println(string(b))
 }
 
-resolve_hot_session :: proc(o: ^Opts) -> (dev.Session, bool) {
-	if len(o.disc_file) > 0 {
-		if d, ok := hot.ipc_read_discovery(o.disc_file, context.temp_allocator); ok {
-			return dev.Session{
-				id = "file", kind = .Hot_Host, pid = d.pid, app = d.app,
-				host = "127.0.0.1", port = d.port, token = d.token,
-			}, true
+fail :: proc(o: ^Opts, message: string, code := 1) -> int {
+	if o.as_json {
+		Out :: struct {
+			ok:    bool   `json:"ok"`,
+			error: string `json:"error"`,
 		}
-		return {}, false
+		print_json(Out{ok = false, error = message})
+	} else {
+		fmt.eprintf("chiib: %s\n", message)
 	}
-	if o.pid > 0 {
-		p := hot.ipc_discovery_path(o.pid, context.temp_allocator)
-		if d, ok := hot.ipc_read_discovery(p, context.temp_allocator); ok {
-			return dev.Session{
-				id = fmt.tprintf("hot:%d", d.pid), kind = .Hot_Host, pid = d.pid, app = d.app,
-				host = "127.0.0.1", port = d.port, token = d.token,
-			}, true
-		}
-		return {}, false
-	}
-	sessions := dev.discover_sessions(context.temp_allocator)
-	if s, ok := dev.resolve_session(sessions[:], o.session, .Hot_Host); ok {
-		return s, true
-	}
-	return {}, false
+	return code
 }
 
 resolve_remote_session :: proc(o: ^Opts) -> (dev.Session, bool) {
@@ -157,12 +135,14 @@ resolve_remote_session :: proc(o: ^Opts) -> (dev.Session, bool) {
 	return {}, false
 }
 
-is_hot_inspect_mode :: proc(s: string) -> bool {
-	switch s {
-	case "toggle", "on", "off", "freeze", "unfreeze", "pick", "capture":
-		return true
+resolve_manifest_defaults :: proc(o: ^Opts) -> (m: dev.Manifest, proj_dir: string, has_manifest: bool) {
+	start := len(o.pos) > 0 ? o.pos[0] : ""
+	if mp, pdir, ok := dev.find_manifest(start, context.temp_allocator); ok {
+		if loaded, lok := dev.load_manifest(mp, context.temp_allocator); lok {
+			return loaded, pdir, true
+		}
 	}
-	return false
+	return {}, "", false
 }
 
 cmd_devices :: proc(o: ^Opts) -> int {
@@ -195,34 +175,10 @@ cmd_sessions :: proc(o: ^Opts) -> int {
 	return 0
 }
 
-resolve_manifest_defaults :: proc(o: ^Opts) -> (m: dev.Manifest, proj_dir: string, has_manifest: bool) {
-	start := len(o.pos) > 0 ? o.pos[0] : ""
-	if mp, pdir, ok := dev.find_manifest(start, context.temp_allocator); ok {
-		if loaded, lok := dev.load_manifest(mp, context.temp_allocator); lok {
-			return loaded, pdir, true
-		}
-	}
-	return {}, "", false
-}
-
 cmd_new :: proc(o: ^Opts) -> int {
-	if len(o.pos) == 0 {
-		fmt.eprintln("chiib-ctl new: missing <dir>")
-		return 2
-	}
+	if len(o.pos) == 0 { return fail(o, "new: missing <dir>", 2) }
 	lang := dev.Scaffold_Lang.Odin
 	plat := dev.Scaffold_Platform.Desktop
-
-	// Legacy --template alias (desktop|mobile|hybrid).
-	switch strings.to_lower(o.template, context.temp_allocator) {
-	case "":
-	case "desktop": lang = .Odin; plat = .Desktop
-	case "mobile":  lang = .Odin; plat = .Mobile
-	case "hybrid":  lang = .Hybrid; plat = .Both
-	case:
-		fmt.eprintf("chiib-ctl new: unknown --template '%s'\n", o.template)
-		return 2
-	}
 
 	switch strings.to_lower(o.lang, context.temp_allocator) {
 	case "":
@@ -230,18 +186,16 @@ cmd_new :: proc(o: ^Opts) -> int {
 	case "luau":   lang = .Luau
 	case "hybrid": lang = .Hybrid
 	case:
-		fmt.eprintf("chiib-ctl new: unknown --lang '%s' (expected odin|luau|hybrid)\n", o.lang)
-		return 2
+		return fail(o, fmt.tprintf("new: unknown --lang '%s' (expected odin|luau|hybrid)", o.lang), 2)
 	}
 
 	switch strings.to_lower(o.platform, context.temp_allocator) {
 	case "":
-	case "desktop":         plat = .Desktop
-	case "mobile":          plat = .Mobile
-	case "both", "hybrid":  plat = .Both
+	case "desktop":        plat = .Desktop
+	case "mobile":         plat = .Mobile
+	case "both", "hybrid": plat = .Both
 	case:
-		fmt.eprintf("chiib-ctl new: unknown --platform '%s' (expected desktop|mobile|both)\n", o.platform)
-		return 2
+		return fail(o, fmt.tprintf("new: unknown --platform '%s' (expected desktop|mobile|both)", o.platform), 2)
 	}
 
 	ok, err_msg := dev.scaffold_project({
@@ -252,11 +206,18 @@ cmd_new :: proc(o: ^Opts) -> int {
 		lang         = lang,
 		platform     = plat,
 	}, context.temp_allocator)
-	if !ok {
-		fmt.eprintf("chiib-ctl new: %s\n", err_msg)
-		return 1
+	if !ok { return fail(o, fmt.tprintf("new: %s", err_msg)) }
+	if o.as_json {
+		Out :: struct {
+			ok:       bool   `json:"ok"`,
+			dir:      string `json:"dir"`,
+			lang:     string `json:"lang"`,
+			platform: string `json:"platform"`,
+		}
+		print_json(Out{ok = true, dir = o.pos[0], lang = fmt.tprintf("%v", lang), platform = fmt.tprintf("%v", plat)})
+	} else {
+		fmt.printf("Created chiib project at %s (%v / %v)\n", o.pos[0], lang, plat)
 	}
-	fmt.printf("Created chiib project at %s (%v / %v)\n", o.pos[0], lang, plat)
 	return 0
 }
 
@@ -270,19 +231,23 @@ cmd_sync_types :: proc(o: ^Opts) -> int {
 		}
 	}
 	if !dev.write_luau_defs(dir) {
-		fmt.eprintf("chiib-ctl sync-types: failed to write %s/.chiib/chiib.d.luau\n", dir)
-		return 1
+		return fail(o, fmt.tprintf("sync-types: failed to write %s/.chiib/chiib.d.luau", dir))
 	}
-	fmt.printf("Wrote %s/.chiib/chiib.d.luau\n", dir)
+	if o.as_json {
+		Out :: struct {
+			ok:   bool   `json:"ok"`,
+			path: string `json:"path"`,
+		}
+		print_json(Out{ok = true, path = fmt.tprintf("%s/.chiib/chiib.d.luau", dir)})
+	} else {
+		fmt.printf("Wrote %s/.chiib/chiib.d.luau\n", dir)
+	}
 	return 0
 }
 
 cmd_manifest :: proc(o: ^Opts) -> int {
 	m, pdir, ok := resolve_manifest_defaults(o)
-	if !ok {
-		fmt.eprintln("chiib-ctl manifest: no chiib.json found")
-		return 1
-	}
+	if !ok { return fail(o, "manifest: no chiib.json found") }
 	if o.as_json {
 		print_json(m)
 		return 0
@@ -304,10 +269,7 @@ cmd_build_apk :: proc(o: ^Opts) -> int {
 		entry := len(m.entry) > 0 ? m.entry : "src"
 		app_dir = fmt.tprintf("%s/%s", pdir, entry)
 	}
-	if len(app_dir) == 0 {
-		fmt.eprintln("chiib-ctl build-apk: missing <app_dir> (and no chiib.json found)")
-		return 2
-	}
+	if len(app_dir) == 0 { return fail(o, "build-apk: missing <app_dir> (and no chiib.json found)", 2) }
 	abis: []string
 	if len(o.abi) > 0 {
 		abis = strings.split(o.abi, ",", context.temp_allocator)
@@ -319,11 +281,16 @@ cmd_build_apk :: proc(o: ^Opts) -> int {
 		abis        = abis,
 		android_pkg = has_m ? m.android.pkg : "",
 	}, o.out_path, context.temp_allocator)
-	if !ok {
-		fmt.eprintf("chiib-ctl build-apk: %s\n", err_msg)
-		return 1
+	if !ok { return fail(o, fmt.tprintf("build-apk: %s", err_msg)) }
+	if o.as_json {
+		Out :: struct {
+			ok:  bool   `json:"ok"`,
+			apk: string `json:"apk"`,
+		}
+		print_json(Out{ok = true, apk = apk})
+	} else {
+		fmt.printf("built APK: %s\n", apk)
 	}
-	fmt.printf("built APK: %s\n", apk)
 	return 0
 }
 
@@ -334,10 +301,7 @@ cmd_run :: proc(o: ^Opts) -> int {
 		entry := len(m.entry) > 0 ? m.entry : "src"
 		app_dir = fmt.tprintf("%s/%s", pdir, entry)
 	}
-	if len(app_dir) == 0 {
-		fmt.eprintln("chiib-ctl run: missing <app_dir> (and no chiib.json found)")
-		return 2
-	}
+	if len(app_dir) == 0 { return fail(o, "run: missing <app_dir> (and no chiib.json found)", 2) }
 	use_hot := o.use_hot
 	if use_hot == nil && has_m { use_hot = m.hot }
 	backend := len(o.backend) > 0 ? o.backend : (has_m ? m.backend : "")
@@ -358,23 +322,39 @@ cmd_run :: proc(o: ^Opts) -> int {
 		inspect     = o.inspect_def,
 	}
 	if cfg.target_id != "desktop" {
-		fmt.printf("chiib-ctl: building & deploying %s to Android target %s...\n", cfg.app_dir, cfg.target_id)
-		ok, err_msg := dev.run_android_app(cfg, context.temp_allocator)
-		if !ok {
-			fmt.eprintf("chiib-ctl: %s\n", err_msg)
-			return 1
+		if !o.as_json {
+			fmt.printf("chiib: building & deploying %s to Android target %s...\n", cfg.app_dir, cfg.target_id)
 		}
-		fmt.printf("chiib-ctl: launched on %s (remote inspector forwarded on 127.0.0.1:9229)\n", cfg.target_id)
+		ok, err_msg := dev.run_android_app(cfg, context.temp_allocator)
+		if !ok { return fail(o, fmt.tprintf("run: %s", err_msg)) }
+		if o.as_json {
+			Out :: struct {
+				ok:     bool   `json:"ok"`,
+				target: string `json:"target"`,
+				app:    string `json:"app"`,
+			}
+			print_json(Out{ok = true, target = cfg.target_id, app = cfg.app_dir})
+		} else {
+			fmt.printf("chiib: launched on %s (remote inspector forwarded on 127.0.0.1:9229)\n", cfg.target_id)
+		}
 		return 0
 	}
 
-	proc_h, err_msg := dev.start_desktop_app(cfg, true, context.temp_allocator)
-	if len(err_msg) > 0 {
-		fmt.eprintf("chiib-ctl: %s\n", err_msg)
-		return 1
+	if o.as_json {
+		_, err_msg := dev.start_desktop_app(cfg, false, context.temp_allocator)
+		if len(err_msg) > 0 { return fail(o, fmt.tprintf("run: %s", err_msg)) }
+		Out :: struct {
+			ok:     bool   `json:"ok"`,
+			target: string `json:"target"`,
+			app:    string `json:"app"`,
+		}
+		print_json(Out{ok = true, target = "desktop", app = cfg.app_dir})
+		return 0
 	}
+	proc_h, err_msg := dev.start_desktop_app(cfg, true, context.temp_allocator)
+	if len(err_msg) > 0 { return fail(o, fmt.tprintf("run: %s", err_msg)) }
 	state, werr := os.process_wait(proc_h.handle)
-	if werr != nil { return 1 }
+	if werr != nil { return fail(o, "run: failed waiting for desktop app") }
 	return state.exit_code
 }
 
@@ -385,22 +365,33 @@ cmd_push :: proc(o: ^Opts) -> int {
 			path = fmt.tprintf("%s/%s", pdir, m.luau_entry)
 		}
 	}
-	if len(path) == 0 {
-		fmt.eprintln("chiib-ctl push: missing <file.luau> (and no luau_entry in chiib.json)")
-		return 2
+	if len(path) == 0 { return fail(o, "push: missing <file.luau> (and no luau_entry in chiib.json)", 2) }
+	if _, err := os.stat(path, context.temp_allocator); err != nil {
+		return fail(o, fmt.tprintf("push: file not found: %s", path))
 	}
 	do_one := proc(o: ^Opts, path: string) -> bool {
 		sess, ok := resolve_remote_session(o)
 		if !ok {
-			fmt.eprintln("chiib-ctl push: no live remote inspector session found")
+			if !o.as_json { fmt.eprintln("chiib: push: no live remote inspector session found") }
 			return false
 		}
 		pok, perr := dev.push_luau_file(sess, path, o.module_name, context.temp_allocator)
 		if !pok {
-			fmt.eprintf("chiib-ctl push: %s\n", perr)
+			if !o.as_json { fmt.eprintf("chiib: push: %s\n", perr) }
 			return false
 		}
-		fmt.printf("pushed %s -> %s (%s:%d)\n", path, sess.app, sess.host, sess.port)
+		if o.as_json {
+			Out :: struct {
+				ok:     bool   `json:"ok"`,
+				file:   string `json:"file"`,
+				app:    string `json:"app"`,
+				host:   string `json:"host"`,
+				port:   int    `json:"port"`,
+			}
+			print_json(Out{ok = true, file = path, app = sess.app, host = sess.host, port = sess.port})
+		} else {
+			fmt.printf("pushed %s -> %s (%s:%d)\n", path, sess.app, sess.host, sess.port)
+		}
 		return true
 	}
 
@@ -408,7 +399,7 @@ cmd_push :: proc(o: ^Opts) -> int {
 		return do_one(o, path) ? 0 : 1
 	}
 
-	fmt.printf("chiib-ctl: watching %s (Ctrl-C to stop)...\n", path)
+	if !o.as_json { fmt.printf("chiib: watching %s (Ctrl-C to stop)...\n", path) }
 	last_mtime: time.Time
 	if fi, err := os.stat(path, context.temp_allocator); err == nil {
 		last_mtime = fi.modification_time
@@ -425,12 +416,9 @@ cmd_push :: proc(o: ^Opts) -> int {
 	}
 }
 
-cmd_launch_inspector :: proc(o: ^Opts) -> int {
+cmd_devtools :: proc(o: ^Opts) -> int {
 	bin, ok := dev.find_tool_binary("chiib-inspect", context.temp_allocator)
-	if !ok {
-		fmt.eprintln("chiib-ctl inspect: chiib-inspect binary not found (run sh scripts/install-tools.sh)")
-		return 1
-	}
+	if !ok { return fail(o, "devtools: chiib-inspect binary not found (run sh scripts/install-tools.sh)") }
 	argv := make([dynamic]string, 0, 8, context.temp_allocator)
 	append(&argv, bin)
 	if len(o.app_arg) > 0 { append(&argv, "--app", o.app_arg) }
@@ -439,18 +427,12 @@ cmd_launch_inspector :: proc(o: ^Opts) -> int {
 	if len(o.host) > 0 { append(&argv, "--host", o.host) }
 	if len(o.token) > 0 { append(&argv, "--token", o.token) }
 	_, perr := os.process_start(os.Process_Desc{command = argv[:]})
-	if perr != nil {
-		fmt.eprintf("chiib-ctl inspect: failed to launch %s (%v)\n", bin, perr)
-		return 1
-	}
+	if perr != nil { return fail(o, fmt.tprintf("devtools: failed to launch %s (%v)", bin, perr)) }
 	return 0
 }
 
 cmd_open :: proc(o: ^Opts) -> int {
-	if len(o.pos) == 0 {
-		fmt.eprintln("chiib-ctl open: missing <file>[:<line>]")
-		return 2
-	}
+	if len(o.pos) == 0 { return fail(o, "open: missing <file>[:<line>]", 2) }
 	raw := o.pos[0]
 	file := raw
 	line := 1
@@ -466,8 +448,7 @@ cmd_open :: proc(o: ^Opts) -> int {
 	case "zed":            kind = .Zed
 	}
 	if !dev.open_in_editor(file, line, kind) {
-		fmt.eprintf("chiib-ctl open: no supported editor found for %s:%d\n", file, line)
-		return 1
+		return fail(o, fmt.tprintf("open: no supported editor found for %s:%d", file, line))
 	}
 	return 0
 }
@@ -487,63 +468,144 @@ cmd_doctor :: proc(o: ^Opts) -> int {
 		case .Missing: tag = "[MISS]"; has_missing = true
 		}
 		fmt.printf("%s %-18s  %s\n", tag, c.name, c.detail)
-		if len(c.hint) > 0 {
-			fmt.printf("       -> %s\n", c.hint)
-		}
+		if len(c.hint) > 0 { fmt.printf("       -> %s\n", c.hint) }
 	}
 	return has_missing ? 1 : 0
 }
 
-cmd_hot_ipc :: proc(o: ^Opts, hot_cmd: string, mode := "") -> int {
-	sess, ok := resolve_hot_session(o)
-	if !ok {
-		fmt.eprintln(`{"ok":false,"error":"no live chiib-hot instance found (or ambiguous; pass --pid or --session)"}`)
-		return 1
-	}
-	rep, rok := dev.hot_ipc_call(sess, hot_cmd, o.so_path, mode, context.temp_allocator)
-	if !rok {
-		fmt.eprintln(`{"ok":false,"error":"chiib-hot IPC call failed"}`)
-		return 1
-	}
-	fmt.println(string(rep))
-	chk: Ipc_Ok_Check
-	if uerr := json.unmarshal(rep, &chk); uerr == nil && chk.ok {
-		return 0
-	}
-	return 1
-}
-
-cmd_remote_rpc :: proc(o: ^Opts, req: remote.Rpc_Request) -> int {
-	sess, ok := resolve_remote_session(o)
-	if !ok {
-		fmt.eprintln(`{"ok":false,"error":"no live remote inspector session found (pass --session or --port/--token)"}`)
-		return 1
-	}
-	raw, rok := dev.remote_rpc_call(sess, req, context.temp_allocator)
-	if !rok {
-		fmt.eprintln(`{"ok":false,"error":"remote inspector RPC failed"}`)
-		return 1
-	}
-	fmt.println(string(raw))
-	chk: Ipc_Ok_Check
-	if uerr := json.unmarshal(raw, &chk); uerr == nil && chk.ok {
-		return 0
-	}
-	return 1
-}
-
-cmd_forward :: proc(o: ^Opts) -> int {
-	if len(o.target) == 0 || o.target == "desktop" {
-		fmt.eprintln("chiib-ctl forward: pass --target <adb_serial>")
-		return 2
+cmd_android_forward :: proc(o: ^Opts) -> int {
+	target := o.target
+	if len(target) == 0 || target == "desktop" {
+		targets := dev.discover_targets(context.temp_allocator)
+		found := ""
+		cnt := 0
+		for t in targets {
+			if t.kind != .Desktop && t.state == "device" {
+				found = t.id
+				cnt += 1
+			}
+		}
+		if cnt == 0 { return fail(o, "android forward: no connected Android device found (pass --target)") }
+		if cnt > 1 { return fail(o, "android forward: multiple Android devices connected (pass --target)") }
+		target = found
 	}
 	port := o.port > 0 ? o.port : 9229
-	if !dev.adb_forward(o.target, port, 9229) {
-		fmt.eprintf("chiib-ctl forward: adb forward failed for %s\n", o.target)
-		return 1
+	if !dev.adb_forward(target, port, 9229) {
+		return fail(o, fmt.tprintf("android forward: adb forward failed for %s", target))
 	}
-	fmt.printf("Forwarded 127.0.0.1:%d -> %s:9229\n", port, o.target)
+	if o.as_json {
+		Out :: struct {
+			ok:     bool   `json:"ok"`,
+			target: string `json:"target"`,
+			port:   int    `json:"port"`,
+		}
+		print_json(Out{ok = true, target = target, port = port})
+	} else {
+		fmt.printf("Forwarded 127.0.0.1:%d -> %s:9229\n", port, target)
+	}
 	return 0
+}
+
+cmd_android :: proc(o: ^Opts) -> int {
+	if len(o.pos) == 0 {
+		return fail(o, "android: missing subcommand (pair|connect|emulators|emulator|forward|qr-start|mdns-find)", 2)
+	}
+	sub := o.pos[0]
+	args := o.pos[1:]
+	switch sub {
+	case "pair":
+		if len(args) < 2 { return fail(o, "android pair: usage: chiib android pair <addr> <code>", 2) }
+		ok, msg := dev.adb_pair(args[0], args[1], context.temp_allocator)
+		if o.as_json {
+			Out :: struct {
+				ok:      bool   `json:"ok"`,
+				message: string `json:"message"`,
+			}
+			print_json(Out{ok = ok, message = msg})
+		} else if len(msg) > 0 {
+			fmt.println(msg)
+		}
+		return ok ? 0 : 1
+	case "connect":
+		if len(args) < 1 { return fail(o, "android connect: usage: chiib android connect <addr>", 2) }
+		ok, msg := dev.adb_connect(args[0], context.temp_allocator)
+		if o.as_json {
+			Out :: struct {
+				ok:      bool   `json:"ok"`,
+				message: string `json:"message"`,
+			}
+			print_json(Out{ok = ok, message = msg})
+		} else if len(msg) > 0 {
+			fmt.println(msg)
+		}
+		return ok ? 0 : 1
+	case "emulators":
+		avds := dev.list_avds(context.temp_allocator)
+		defer dev.avds_destroy(&avds, context.temp_allocator)
+		if o.as_json {
+			Out :: struct {
+				avds: []string `json:"avds"`,
+			}
+			print_json(Out{avds = avds[:]})
+		} else {
+			for a in avds { fmt.println(a) }
+		}
+		return 0
+	case "emulator":
+		if len(args) < 1 { return fail(o, "android emulator: usage: chiib android emulator <avd>", 2) }
+		ok, err_msg := dev.launch_emulator(args[0], context.temp_allocator)
+		if !ok { return fail(o, fmt.tprintf("android emulator: %s", err_msg)) }
+		if o.as_json {
+			Out :: struct {
+				ok:  bool   `json:"ok"`,
+				avd: string `json:"avd"`,
+			}
+			print_json(Out{ok = true, avd = args[0]})
+		} else {
+			fmt.printf("Launching emulator \"%s\"...\n", args[0])
+		}
+		return 0
+	case "forward":
+		return cmd_android_forward(o)
+	case "qr-start":
+		info := dev.qr_pair_info_start(context.temp_allocator)
+		if o.as_json {
+			Out :: struct {
+				service:  string `json:"service"`,
+				password: string `json:"password"`,
+				payload:  string `json:"payload"`,
+			}
+			print_json(Out{service = info.service, password = info.password, payload = info.payload})
+		} else {
+			fmt.printf("service:  %s\npassword: %s\npayload:  %s\n", info.service, info.password, info.payload)
+		}
+		return 0
+	case "mdns-find":
+		if len(o.service_name) == 0 {
+			return fail(o, "android mdns-find: missing --service <name>", 2)
+		}
+		endpoint, ok := dev.adb_mdns_find_pairing(o.service_name, context.temp_allocator)
+		if o.as_json {
+			Out :: struct {
+				ok:       bool   `json:"ok"`,
+				endpoint: string `json:"endpoint"`,
+				error:    string `json:"error,omitempty"`,
+			}
+			if ok {
+				print_json(Out{ok = true, endpoint = endpoint})
+				return 0
+			}
+			print_json(Out{ok = false, error = "not found"})
+			return 1
+		}
+		if ok {
+			fmt.println(endpoint)
+			return 0
+		}
+		return 1
+	case:
+		return fail(o, fmt.tprintf("android: unknown subcommand '%s'", sub), 2)
+	}
 }
 
 cmd_debug :: proc(o: ^Opts) -> int {
@@ -553,30 +615,24 @@ cmd_debug :: proc(o: ^Opts) -> int {
 		entry := len(m.entry) > 0 ? m.entry : "src"
 		app_dir = fmt.tprintf("%s/%s", pdir, entry)
 	}
-	if len(app_dir) == 0 {
-		fmt.eprintln("chiib-ctl debug: missing <app_dir> (and no chiib.json found)")
-		return 2
-	}
+	if len(app_dir) == 0 { return fail(o, "debug: missing <app_dir> (and no chiib.json found)", 2) }
 	target := len(o.target) > 0 ? o.target : "desktop"
 	if target != "desktop" {
 		ndk, ok_ndk := dev.find_android_ndk(context.temp_allocator)
 		if !ok_ndk || len(ndk) == 0 {
-			fmt.eprintln("chiib-ctl debug: Android NDK not found (install NDK in Android Studio SDK Manager)")
-			return 1
+			return fail(o, "debug: Android NDK not found (install NDK in Android Studio SDK Manager)")
 		}
 		abi_dir := o.abi == "x86_64" ? "x86_64" : "aarch64"
-		// Locate lldb-server under NDK llvm clang resource dir.
 		find_st, find_out, _, ferr := os.process_exec(os.Process_Desc{
 			command = {"find", ndk, "-path", fmt.tprintf("*/%s/lldb-server", abi_dir), "-type", "f"},
 		}, context.temp_allocator)
 		srv_path := strings.trim_space(string(find_out))
 		if ferr != nil || find_st.exit_code != 0 || len(srv_path) == 0 {
-			fmt.eprintf("chiib-ctl debug: lldb-server (%s) not found under %s\n", abi_dir, ndk)
-			return 1
+			return fail(o, fmt.tprintf("debug: lldb-server (%s) not found under %s", abi_dir, ndk))
 		}
 		if nl := strings.index_byte(srv_path, '\n'); nl >= 0 { srv_path = srv_path[:nl] }
 		adb_bin, adb_ok := dev.find_tool_binary("adb", context.temp_allocator)
-		if !adb_ok { fmt.eprintln("chiib-ctl debug: adb not found"); return 1 }
+		if !adb_ok { return fail(o, "debug: adb not found") }
 		_, _, _, _ = os.process_exec(os.Process_Desc{command = {adb_bin, "-s", target, "push", srv_path, "/data/local/tmp/lldb-server"}}, context.temp_allocator)
 		_, _, _, _ = os.process_exec(os.Process_Desc{command = {adb_bin, "-s", target, "shell", "chmod", "+x", "/data/local/tmp/lldb-server"}}, context.temp_allocator)
 		_ = dev.adb_forward(target, 5039, 5039)
@@ -592,7 +648,7 @@ cmd_debug :: proc(o: ^Opts) -> int {
 
 	root, _ := dev.find_chiib_root(app_dir, context.temp_allocator)
 	odin_bin, ok_odin := dev.find_tool_binary("odin", context.temp_allocator)
-	if !ok_odin { fmt.eprintln("chiib-ctl debug: odin not found"); return 1 }
+	if !ok_odin { return fail(o, "debug: odin not found") }
 	out_bin := fmt.tprintf("%s/chiib-debug-bin", os.temp_dir(context.temp_allocator))
 	cmd := make([dynamic]string, 0, 8, context.temp_allocator)
 	append(&cmd, odin_bin, "build", app_dir, "-debug", "-o:none", fmt.tprintf("-out:%s", out_bin))
@@ -601,8 +657,7 @@ cmd_debug :: proc(o: ^Opts) -> int {
 	st, out_b, err_b, perr := os.process_exec(os.Process_Desc{command = cmd[:]}, context.temp_allocator)
 	if perr != nil || st.exit_code != 0 {
 		msg := len(err_b) > 0 ? string(err_b) : string(out_b)
-		fmt.eprintf("chiib-ctl debug: build failed: %s\n", strings.trim_space(msg))
-		return 1
+		return fail(o, fmt.tprintf("debug: build failed: %s", strings.trim_space(msg)))
 	}
 	if o.as_json {
 		Info :: struct { mode: string `json:"mode"`, program: string `json:"program"` }
@@ -628,11 +683,8 @@ cmd_config :: proc(o: ^Opts) -> int {
 		cfg.java_home = jdk
 		changed = true
 	}
-	if changed {
-		if !dev.save_user_config(cfg) {
-			fmt.eprintln("chiib-ctl config: failed to write config file")
-			return 1
-		}
+	if changed && !dev.save_user_config(cfg) {
+		return fail(o, "config: failed to write config file")
 	}
 	cfg_path, _ := dev.user_config_path(context.temp_allocator)
 	eff_sdk, _ := dev.find_android_sdk(context.temp_allocator)
@@ -672,10 +724,10 @@ cmd_version :: proc(o: ^Opts) -> int {
 			name:    string `json:"name"`,
 			version: string `json:"version"`,
 		}
-		print_json(Ver{name = "chiib-ctl", version = dev.CHIIB_VERSION})
+		print_json(Ver{name = "chiib", version = dev.CHIIB_VERSION})
 		return 0
 	}
-	fmt.printf("chiib-ctl %s\n", dev.CHIIB_VERSION)
+	fmt.printf("chiib %s\n", dev.CHIIB_VERSION)
 	return 0
 }
 
@@ -713,11 +765,6 @@ run :: proc() -> int {
 			o.target = args[i + 1]; i += 2
 		case a == "--session" && i + 1 < len(args):
 			o.session = args[i + 1]; i += 2
-		case a == "--pid" && i + 1 < len(args):
-			if p, ok := strconv.parse_int(args[i + 1]); ok { o.pid = p }
-			i += 2
-		case a == "--file" && i + 1 < len(args):
-			o.disc_file = args[i + 1]; i += 2
 		case a == "--host" && i + 1 < len(args):
 			o.host = args[i + 1]; i += 2
 		case a == "--port" && i + 1 < len(args):
@@ -725,8 +772,6 @@ run :: proc() -> int {
 			i += 2
 		case a == "--token" && i + 1 < len(args):
 			o.token = args[i + 1]; i += 2
-		case a == "--so" && i + 1 < len(args):
-			o.so_path = args[i + 1]; i += 2
 		case a == "--backend" && i + 1 < len(args):
 			o.backend = args[i + 1]; i += 2
 		case a == "--abi" && i + 1 < len(args):
@@ -737,8 +782,6 @@ run :: proc() -> int {
 			o.lang = args[i + 1]; i += 2
 		case a == "--platform" && i + 1 < len(args):
 			o.platform = args[i + 1]; i += 2
-		case a == "--template" && i + 1 < len(args):
-			o.template = args[i + 1]; i += 2
 		case a == "--name" && i + 1 < len(args):
 			o.app_name = args[i + 1]; i += 2
 		case a == "--package" && i + 1 < len(args):
@@ -751,68 +794,49 @@ run :: proc() -> int {
 			o.java_home = args[i + 1]; i += 2
 		case a == "--module" && i + 1 < len(args):
 			o.module_name = args[i + 1]; i += 2
-		case a == "--tag" && i + 1 < len(args):
-			o.tag = args[i + 1]; i += 2
 		case a == "--editor" && i + 1 < len(args):
 			o.editor = args[i + 1]; i += 2
 		case a == "--app" && i + 1 < len(args):
 			o.app_arg = args[i + 1]; i += 2
-		case a == "--limit" && i + 1 < len(args):
-			if n, ok := strconv.parse_int(args[i + 1]); ok { o.limit = n }
-			i += 2
+		case a == "--service" && i + 1 < len(args):
+			o.service_name = args[i + 1]; i += 2
+		case a == "--password" && i + 1 < len(args):
+			o.password = args[i + 1]; i += 2
+		case a == "--":
+			for j := i + 1; j < len(args); j += 1 { append(&o.pos, args[j]) }
+			i = len(args)
 		case len(o.cmd) == 0:
 			o.cmd = a; i += 1
+		case strings.has_prefix(a, "-"):
+			return fail(&o, fmt.tprintf("unknown option '%s'", a), 2)
 		case:
 			append(&o.pos, a); i += 1
 		}
 	}
 
 	switch o.cmd {
-	case "version":   return cmd_version(&o)
-	case "dap":       return cmd_dap(&o)
-	case "debug":     return cmd_debug(&o)
-	case "forward":   return cmd_forward(&o)
-	case "new":       return cmd_new(&o)
+	case "version":    return cmd_version(&o)
+	case "debug":      return cmd_debug(&o)
+	case "new":        return cmd_new(&o)
 	case "manifest":   return cmd_manifest(&o)
 	case "sync-types": return cmd_sync_types(&o)
 	case "config":     return cmd_config(&o)
-	case "build-apk": return cmd_build_apk(&o)
-	case "devices":   return cmd_devices(&o)
-	case "sessions":  return cmd_sessions(&o)
-	case "run":       return cmd_run(&o)
-	case "push":      return cmd_push(&o)
-	case "open":      return cmd_open(&o)
-	case "doctor":    return cmd_doctor(&o)
-
+	case "build-apk":  return cmd_build_apk(&o)
+	case "devices":    return cmd_devices(&o)
+	case "sessions":   return cmd_sessions(&o)
+	case "run":        return cmd_run(&o)
+	case "push":       return cmd_push(&o)
+	case "open":       return cmd_open(&o)
+	case "doctor":     return cmd_doctor(&o)
+	case "android":    return cmd_android(&o)
+	case "forward":    return cmd_android_forward(&o)
+	case "devtools":   return cmd_devtools(&o)
 	case "inspect":
-		// Legacy `chiib-ctl inspect <toggle|on|off|...>` routes to chiib-hot;
-		// bare `chiib-ctl inspect` launches the native companion window.
-		if len(o.pos) > 0 && is_hot_inspect_mode(o.pos[0]) {
-			return cmd_hot_ipc(&o, "inspect", o.pos[0])
-		}
-		return cmd_launch_inspector(&o)
-
-	case "reload", "rollback", "reset-state", "info", "stats", "wake", "quit":
-		return cmd_hot_ipc(&o, o.cmd)
-
-	case "hello":    return cmd_remote_rpc(&o, {method = "hello"})
-	case "tree":     return cmd_remote_rpc(&o, {method = "tree.get"})
-	case "state":    return cmd_remote_rpc(&o, {method = "state.get"})
-	case "logs":     return cmd_remote_rpc(&o, {method = "logs.query", limit = o.limit > 0 ? o.limit : 200, tag = o.tag})
-	case "profile":  return cmd_remote_rpc(&o, {method = "profile.get"})
-	case "freeze":   return cmd_remote_rpc(&o, {method = "control.freeze"})
-	case "unfreeze": return cmd_remote_rpc(&o, {method = "control.unfreeze"})
-	case "pick":
-		x, y: f32 = 0, 0
-		if len(o.pos) >= 2 {
-			if v, ok := strconv.parse_f32(o.pos[0]); ok { x = v }
-			if v, ok := strconv.parse_f32(o.pos[1]); ok { y = v }
-		}
-		return cmd_remote_rpc(&o, {method = "control.pick_at", x = x, y = y})
-
+		return fail(&o, "inspect was split: use `chiib devtools` for the companion window; hot controls are in `chiib-rpc hot inspect`", 2)
+	case "reload", "rollback", "reset-state", "info", "stats", "wake", "quit",
+	     "hello", "tree", "state", "logs", "profile", "freeze", "unfreeze", "pick", "dap":
+		return fail(&o, fmt.tprintf("'%s' moved to chiib-rpc / chiib-dap (see chiib-rpc --help)", o.cmd), 2)
 	case:
-		fmt.eprintf("chiib-ctl: unknown command '%s'\n", o.cmd)
-		usage()
-		return 2
+		return fail(&o, fmt.tprintf("unknown command '%s'", o.cmd), 2)
 	}
 }

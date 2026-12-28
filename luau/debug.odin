@@ -88,7 +88,7 @@ remote_debug_pause_cb :: proc "c" (L: ^Lua_State, user: rawptr) {
 }
 
 // debug_attach_remote wires `rt` to a `chiib:inspect/remote` `Server` so VS Code
-// (`chiib-ctl dap`) can set breakpoints, pause, step, and inspect Luau stack
+// (`chiib-dap`) can set breakpoints, pause, step, and inspect Luau stack
 // frames and locals on desktop or Android. Caller keeps `bridge` alive until
 // `server_stop` / `luau.destroy`.
 debug_attach_remote :: proc(rt: ^Runtime, srv: ^remote.Server, bridge: ^rawptr) {

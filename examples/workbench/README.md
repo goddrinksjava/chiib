@@ -9,7 +9,7 @@ Standalone:
 odin run examples/workbench -collection:chiib=. -define:CHIIB_INSPECT=true -o:none
 ```
 
-With live DLL hot reload (`chiib-hot` + `chiib-ctl reload`):
+With live DLL hot reload (`chiib-hot` + `chiib-rpc hot reload`):
 ```sh
-chiib-ctl run examples/workbench --hot
+chiib run examples/workbench --hot
 ```

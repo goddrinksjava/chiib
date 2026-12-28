@@ -146,7 +146,7 @@ test_doctor_and_hot_detect :: proc(t: ^testing.T) {
 		testing.expect(t, detect_app_uses_hot("examples/workbench"))
 		testing.expect(t, !detect_app_uses_hot("examples/mobile_demo"))
 
-		// Relative start_dir (like `chiib-ctl run src`) must still walk up to root.
+		// Relative start_dir (like `chiib run src`) must still walk up to root.
 		rel_root, rel_ok := find_chiib_root("dev")
 		defer delete(rel_root)
 		testing.expect(t, rel_ok && rel_root == root)
@@ -228,10 +228,10 @@ test_shim_archive_url_uses_release_tag :: proc(t: ^testing.T) {
 	if v, ok := os.lookup_env("CHIIB_SHIMS_URL", context.temp_allocator); ok && len(v) > 0 {
 		return // explicit environment override takes precedence
 	}
-	url := shim_archive_url("0.2.0", context.temp_allocator)
-	testing.expect(t, strings.contains(url, "/releases/download/v0.2.0/chiib-shims-linux-x86_64.tar.gz"))
-	url_v := shim_archive_url("v0.2.0", context.temp_allocator)
-	testing.expect(t, strings.contains(url_v, "/releases/download/v0.2.0/"))
+	url := shim_archive_url("0.3.0", context.temp_allocator)
+	testing.expect(t, strings.contains(url, "/releases/download/v0.3.0/chiib-shims-linux-x86_64.tar.gz"))
+	url_v := shim_archive_url("v0.3.0", context.temp_allocator)
+	testing.expect(t, strings.contains(url_v, "/releases/download/v0.3.0/"))
 }
 
 @(test)
@@ -247,4 +247,23 @@ test_user_config_roundtrip :: proc(t: ^testing.T) {
 	defer user_config_destroy(&loaded)
 	testing.expect_value(t, loaded.android_sdk, "/opt/android/sdk")
 	testing.expect_value(t, loaded.android_ndk, "/opt/android/sdk/ndk/27.0.0")
+}
+
+@(test)
+test_android_mdns_parse_and_qr_payload :: proc(t: ^testing.T) {
+	sample := `List of discovered services
+chiib-test-1234	_adb-tls-pairing._tcp	192.168.1.42:37123
+other	_adb-tls-connect._tcp	192.168.1.42:41234`
+	ep, ok := parse_mdns_service(sample, "chiib-test-1234", "_adb-tls-pairing._tcp")
+	defer delete(ep)
+	testing.expect(t, ok && ep == "192.168.1.42:37123")
+
+	_, miss := parse_mdns_service(sample, "missing", "_adb-tls-pairing._tcp")
+	testing.expect(t, !miss)
+
+	info := qr_pair_info_start()
+	defer qr_pair_info_destroy(&info)
+	testing.expect(t, strings.has_prefix(info.service, "chiib-"))
+	testing.expect_value(t, len(info.password), 8)
+	testing.expect(t, strings.contains(info.payload, fmt.tprintf("WIFI:T:ADB;S:%s;P:%s;;", info.service, info.password)))
 }

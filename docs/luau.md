@@ -70,6 +70,13 @@ nullable, union, and nested object fields use their declared variants/defaults.
 Invalid schemas (for example a bare `{ count = s.number(0) }` passed as
 `M.schema`) fail load/reload with a `chiib.schema` error naming the bad path.
 
+## Updating scripts
+
+Luau scripts are not pushed automatically when saved. Update a live session
+explicitly with `chiib push <file.luau>` (or the VS Code `chiib: Push Luau File`
+command). `chiib push --watch` is an explicit opt-in for continuous pushing;
+the VS Code extension also leaves `chiib.pushLuauOnSave` disabled by default.
+
 ## Logging and hot-reload failures
 
 `chiib.log(message)` goes to the runtime `on_log` callback; the scaffold host
@@ -84,7 +91,7 @@ Luau output on Android.
 
 `ui`, `wdg`, `mobile`, `chiib`, `plugin`, `json`, `http`, and `task` are
 runtime-injected globals declared in `luau/chiib.d.luau`, copied into each
-project as `.chiib/chiib.d.luau` by `chiib-ctl new` / `chiib-ctl sync-types`.
+project as `.chiib/chiib.d.luau` by `chiib new` / `chiib sync-types`.
 Point luau-lsp at that file (the scaffold writes `.vscode/settings.json` and
 `.zed/settings.json`) or use `chiib:luau/analysis`, which embeds the same
 definitions by default. Module environments inherit the shared globals, and

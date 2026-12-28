@@ -1,7 +1,9 @@
 --!strict
--- Live-reloading hybrid Luau applet for examples/luau_demo.
--- Edit and save this file while luau_demo is running: state is preserved via
--- `chiib.schema`, and syntax/runtime errors are isolated without crashing Odin.
+-- Hybrid Luau applet for examples/luau_demo.
+-- Edit and save this file while luau_demo is running, then push it explicitly
+-- with `chiib push examples/luau_demo/applet.luau` (or click Reload in the app).
+-- State is preserved via `chiib.schema`, and syntax/runtime errors are isolated
+-- without crashing Odin.
 
 type State = {
 	count: number,

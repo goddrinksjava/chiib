@@ -22,5 +22,5 @@ Forward-looking priorities for chiib. Items are grouped by area rather than fixe
 
 ## Developer Experience & Distribution
 
-- **Extension marketplaces:** Publish `chiib-vscode` to the VS Code Marketplace and OpenVSX alongside prebuilt `chiib-ctl` / `chiib-hot` / `chiib-inspect` release archives for Linux, macOS, and Windows.
+- **Extension marketplaces:** Publish `chiib-vscode` to the VS Code Marketplace and OpenVSX alongside prebuilt `chiib` / `chiib-rpc` / `chiib-dap` / `chiib-hot` / `chiib-inspect` release archives for Linux, macOS, and Windows.
 - **Prebuilt native shim caches:** Optional release artifacts for `libchiib_luau.a`, `libchiib_vector.a`, and Android FreeType/HarfBuzz archives so first-time builds skip local C/C++ compilation.

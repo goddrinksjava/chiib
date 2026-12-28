@@ -7,7 +7,7 @@ import "core:path/filepath"
 import "core:strings"
 
 // CHIIB_LUAU_DEFS embeds the canonical `luau/chiib.d.luau` type definitions
-// directly into `chiib:dev` / `chiib-ctl` so scaffolded projects get portable,
+// directly into `chiib:dev` / `chiib` so scaffolded projects get portable,
 // self-contained `.chiib/chiib.d.luau` definitions without requiring the chiib
 // source tree to be cloned locally.
 CHIIB_LUAU_DEFS :: string(#load("../luau/chiib.d.luau"))
@@ -199,26 +199,26 @@ scaffold_project :: proc(
 	zed_tasks := `[
   {
     "label": "chiib: Run",
-    "command": "chiib-ctl",
+    "command": "chiib",
     "args": ["run", "--inspect"],
     "reveal": "always"
   },
   {
-    "label": "chiib: Reload",
-    "command": "chiib-ctl",
-    "args": ["reload"],
+    "label": "chiib: Hot Reload",
+    "command": "chiib-rpc",
+    "args": ["hot", "reload"],
     "reveal": "no_focus"
   },
   {
-    "label": "chiib: Push Luau",
-    "command": "chiib-ctl",
+    "label": "chiib: Push Luau File",
+    "command": "chiib",
     "args": ["push"],
     "reveal": "no_focus"
   },
   {
     "label": "chiib: Open DevTools Companion",
-    "command": "chiib-ctl",
-    "args": ["inspect"],
+    "command": "chiib",
+    "args": ["devtools"],
     "reveal": "never"
   }
 ]
@@ -283,7 +283,7 @@ build_luau_starter :: proc(app_name: string, plat: Scaffold_Platform, al := cont
 	case .Mobile:
 		return fmt.aprintf(
 `--!strict
--- Live-reloadable mobile Luau app. Push edits with: chiib-ctl push
+-- Live-reloadable mobile Luau app. Push edits explicitly with: chiib push
 
 type State = {{
 	count: number,
@@ -314,7 +314,7 @@ return {{
 	case .Both:
 		return fmt.aprintf(
 `--!strict
--- Adaptive Desktop + Mobile Luau app. Push edits with: chiib-ctl push
+-- Adaptive Desktop + Mobile Luau app. Push edits explicitly with: chiib push
 
 type State = {{
 	count: number,
@@ -348,7 +348,7 @@ return {{
 	case .Desktop:
 		return fmt.aprintf(
 `--!strict
--- Live-reloadable Desktop Luau app. Push edits with: chiib-ctl push
+-- Live-reloadable Desktop Luau app. Push edits explicitly with: chiib push
 
 type State = {{
 	count: number,
