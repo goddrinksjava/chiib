@@ -9,8 +9,13 @@ on:
 permissions:
   contents: write
 
+env:
+  ODIN_VERSION: dev-2026-12a
+  ODIN_ASSET: odin-linux-amd64-dev-2026-12a-christmas.tar.gz
+  ANDROID_NDK_VERSION: r27c
+
 jobs:
-  release-linux:
+  tools:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -25,30 +30,22 @@ jobs:
             libvulkan-dev libdbus-1-dev libpipewire-0.3-dev \
             libssl-dev curl tar xz-utils
 
-      - name: Build vector (ThorVG) static shim
-        run: sh scripts/build-vector-shim.sh
-
-      - name: Setup Android NDK
-        id: ndk
-        uses: nttld/setup-ndk@v1
+      - name: Cache vector (ThorVG) shim
+        id: vector-cache
+        uses: actions/cache@v4
         with:
-          ndk-version: r27c
+          path: images/vector_shim/lib
+          key: vector-shim-${{ runner.os }}-${{ hashFiles('scripts/build-vector-shim.sh', 'images/vector_shim/src/shim.cpp') }}
 
-      - name: Build Luau and Android shims
-        env:
-          ANDROID_NDK_HOME: ${{ steps.ndk.outputs.ndk-path }}
-        run: |
-          sh scripts/build-luau-shim.sh
-          sh scripts/build-android-deps.sh
-          sh scripts/build-luau-shim.sh --android all
-          sh scripts/package-shims.sh dist/chiib-shims-linux-x86_64.tar.gz
+      - name: Build vector (ThorVG) static shim
+        if: steps.vector-cache.outputs.cache-hit != 'true'
+        run: sh scripts/build-vector-shim.sh
 
       - name: Install Odin
         run: |
-          ODIN_URL=$(curl -fsSL https://api.github.com/repos/odin-lang/Odin/releases/latest \
-            | python3 -c "import json,sys; r=json.load(sys.stdin); print(next(a['browser_download_url'] for a in r['assets'] if 'linux-amd64' in a['name'] and a['name'].endswith('.tar.gz')))")
           mkdir -p "$HOME/.local/opt/odin"
-          curl -fsSL "$ODIN_URL" | tar -xz --strip-components=1 -C "$HOME/.local/opt/odin"
+          curl -fsSL "https://github.com/odin-lang/Odin/releases/download/${ODIN_VERSION}/${ODIN_ASSET}" \
+            | tar -xz --strip-components=1 -C "$HOME/.local/opt/odin"
           echo "$HOME/.local/opt/odin" >> "$GITHUB_PATH"
 
       - name: Build chiib tools
@@ -56,23 +53,183 @@ jobs:
           VER="${GITHUB_REF_NAME#v}"
           if [ -z "$VER" ] || [ "$VER" = "master" ]; then VER="0.8.0"; fi
           CHIIB_VERSION="$VER" PREFIX="$PWD/dist/tools" sh scripts/install-tools.sh
-          tar -C "$PWD/dist/tools/bin" -czf "$PWD/dist/chiib-tools-linux-x86_64.tar.gz" \
+          mkdir -p dist/release
+          tar -C "$PWD/dist/tools/bin" -czf "$PWD/dist/release/chiib-tools-linux-x86_64.tar.gz" \
             chiib chiib-rpc chiib-dap chiib-hot chiib-inspect chiib-icons
 
-      - name: Setup Node.js & package VS Code extension
+      - name: Upload tools artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: tools
+          path: dist/release
+          if-no-files-found: error
+
+      - name: Upload vector shim artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: vector-shim
+          path: images/vector_shim/lib/linux_amd64
+          if-no-files-found: error
+
+  luau-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Cache Luau desktop shim
+        id: luau-linux-cache
+        uses: actions/cache@v4
+        with:
+          path: luau/shim/lib/linux_amd64
+          key: luau-shim-linux-${{ hashFiles('scripts/build-luau-shim.sh', 'luau/shim/src/chiib_luau_shim.cpp') }}
+
+      - name: Build Luau desktop shim
+        if: steps.luau-linux-cache.outputs.cache-hit != 'true'
+        run: sh scripts/build-luau-shim.sh
+
+      - name: Upload Luau desktop shim artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: luau-linux
+          path: luau/shim/lib/linux_amd64
+          if-no-files-found: error
+
+  android-shims:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Android NDK
+        id: ndk
+        uses: nttld/setup-ndk@v1
+        with:
+          ndk-version: ${{ env.ANDROID_NDK_VERSION }}
+
+      - name: Cache Android FreeType/HarfBuzz archives
+        id: android-deps-cache
+        uses: actions/cache@v4
+        with:
+          path: .android-deps
+          key: android-deps-${{ runner.os }}-${{ env.ANDROID_NDK_VERSION }}-${{ hashFiles('scripts/build-android-deps.sh') }}
+
+      - name: Build Android deps
+        if: steps.android-deps-cache.outputs.cache-hit != 'true'
+        env:
+          ANDROID_NDK_HOME: ${{ steps.ndk.outputs.ndk-path }}
+        run: sh scripts/build-android-deps.sh
+
+      - name: Cache Luau Android shims
+        id: luau-android-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            luau/shim/lib/android_arm64
+            luau/shim/lib/android_x86_64
+          key: luau-shim-android-${{ env.ANDROID_NDK_VERSION }}-${{ hashFiles('scripts/build-luau-shim.sh', 'luau/shim/src/chiib_luau_shim.cpp') }}
+
+      - name: Build Luau Android shims
+        if: steps.luau-android-cache.outputs.cache-hit != 'true'
+        env:
+          ANDROID_NDK_HOME: ${{ steps.ndk.outputs.ndk-path }}
+        run: sh scripts/build-luau-shim.sh --android all
+
+      - name: Upload Android deps artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-deps
+          path: |
+            .android-deps/arm64
+            .android-deps/x86_64
+          include-hidden-files: true
+          if-no-files-found: error
+
+      - name: Upload Luau Android shims artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: luau-android
+          path: |
+            luau/shim/lib/android_arm64
+            luau/shim/lib/android_x86_64
+          if-no-files-found: error
+
+  vscode:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
           node-version: '20'
+          cache: npm
+          cache-dependency-path: editors/vscode/package-lock.json
 
       - name: Build VS Code .vsix
         working-directory: editors/vscode
         run: |
-          npm install
+          npm ci --no-audit --no-fund
           npm run compile
-          npx @vscode/vsce package --out ../../dist/chiib-vscode.vsix
+          mkdir -p ../../dist/release
+          npx --yes @vscode/vsce package --out ../../dist/release/chiib-vscode.vsix
+
+      - name: Upload VS Code extension artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: vscode
+          path: dist/release
+          if-no-files-found: error
+
+  publish:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [tools, luau-linux, android-shims, vscode]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download tools artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: tools
+          path: dist
+
+      - name: Download VS Code extension artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: vscode
+          path: dist
+
+      - name: Download vector shim artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: vector-shim
+          path: images/vector_shim/lib/linux_amd64
+
+      - name: Download Luau desktop shim artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: luau-linux
+          path: luau/shim/lib/linux_amd64
+
+      - name: Download Android deps artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: android-deps
+          path: .android-deps
+
+      - name: Download Luau Android shims artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: luau-android
+          path: luau/shim/lib
+
+      - name: Package native shims
+        run: sh scripts/package-shims.sh dist/chiib-shims-linux-x86_64.tar.gz
 
       - name: Publish GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
           files: |

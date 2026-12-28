@@ -65,11 +65,13 @@ build_target() {
 	active=0
 	pids=""
 	objs=""
+	rebuilt=0
 	for src in $SRCS; do
 		base=$(printf '%s' "$src" | sed "s|$ROOT/||; s|/|_|g; s|\.cpp$|.o|")
 		obj="$objdir/$base"
 		objs="$objs $obj"
 		if [ ! -f "$obj" ] || [ "$src" -nt "$obj" ]; then
+			rebuilt=1
 			"$cxx_bin" $cxxflags -c "$src" -o "$obj" &
 			pids="$pids $!"
 			active=$((active + 1))
@@ -81,6 +83,11 @@ build_target() {
 		fi
 	done
 	for p in $pids; do wait "$p"; done
+
+	if [ "$rebuilt" -eq 0 ] && [ -f "$outdir/libchiib_luau.a" ]; then
+		echo "build-luau-shim: $outdir/libchiib_luau.a up to date"
+		return 0
+	fi
 
 	tmp_out="$outdir/libchiib_luau.a.tmp.$$"
 	rm -f "$tmp_out"

@@ -37,11 +37,13 @@ echo "build-luau-analysis-shim: compiling Luau.Analysis with $CXX (JOBS=$JOBS)..
 active=0
 pids=""
 objs=""
+rebuilt=0
 for src in $SRCS; do
 	base=$(printf '%s' "$src" | sed "s|$ROOT/||; s|/|_|g; s|\.cpp$|.o|")
 	obj="$OBJDIR/$base"
 	objs="$objs $obj"
 	if [ ! -f "$obj" ] || [ "$src" -nt "$obj" ]; then
+		rebuilt=1
 		"$CXX" $CXXFLAGS -c "$src" -o "$obj" &
 		pids="$pids $!"
 		active=$((active + 1))
@@ -53,6 +55,11 @@ for src in $SRCS; do
 	fi
 done
 for p in $pids; do wait "$p"; done
+
+if [ "$rebuilt" -eq 0 ] && [ -f "$OUTDIR/libchiib_luau_analysis.a" ]; then
+	echo "build-luau-analysis-shim: $OUTDIR/libchiib_luau_analysis.a up to date"
+	exit 0
+fi
 
 TMP_OUT="$OUTDIR/libchiib_luau_analysis.a.tmp.$$"
 rm -f "$TMP_OUT"

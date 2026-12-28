@@ -94,7 +94,7 @@ drain_phase() {
 run_test_pkg() {
   pkg=$1
   safe=$(printf '%s' "$pkg" | tr '/' '_')
-  out=$(odin test "$pkg" -collection:chiib=. -out:"$tmpdir/test-$safe.bin" 2>&1) || {
+  out=$(odin test "$pkg" -collection:chiib=. -o:none -out:"$tmpdir/test-$safe.bin" 2>&1) || {
     case "$out" in
       *"no procedures with @(test)"*) return 0 ;;
     esac
@@ -204,7 +204,7 @@ esac
 for pkg in $tests; do
   spawn "test:$pkg" run_test_pkg "$pkg"
 done
-spawn "test:ui-inspect" odin test ui -collection:chiib=. -define:CHIIB_INSPECT=true -out:"$tmpdir/test-ui-inspect.bin"
+spawn "test:ui-inspect" odin test ui -collection:chiib=. -o:none -define:CHIIB_INSPECT=true -out:"$tmpdir/test-ui-inspect.bin"
 drain_phase
 
 echo "== examples build + fuzz + shaders + ABI + docs (JOBS=$JOBS) =="
