@@ -99,6 +99,15 @@ luau_io_arg_array_str :: proc(u: rawptr, arr_idx: int, elem_idx: int) -> (string
 }
 
 @(private = "file")
+luau_io_arg_array_f64 :: proc(u: rawptr, arr_idx: int, elem_idx: int) -> (f64, bool) {
+	L := cast(^Lua_State)u
+	rawgeti(L, c.int(arr_idx + 1), c.int(elem_idx + 1))
+	defer lua_pop(L, 1)
+	if type(L, -1) != LUA_TNUMBER { return 0, false }
+	return tonumber(L, -1), true
+}
+
+@(private = "file")
 luau_io_arg_array_fill :: proc(
 	u: rawptr,
 	arr_idx: int,
@@ -231,6 +240,20 @@ luau_io_call_fn :: proc(u: rawptr, fn_idx: int, nargs: int, nrets: int) -> (bool
 }
 
 @(private = "file")
+luau_io_call_fn_2i :: proc(u: rawptr, fn_idx: int, a: i64, b: i64) -> (bool, string) {
+	L := cast(^Lua_State)u
+	pushvalue(L, c.int(fn_idx + 1))
+	pushinteger(L, a)
+	pushinteger(L, b)
+	if pcall(L, 2, 0) != LUA_OK {
+		msg := strings.clone(lua_to_str(L, -1), context.temp_allocator)
+		lua_pop(L, 1)
+		return false, msg
+	}
+	return true, ""
+}
+
+@(private = "file")
 luau_host_io :: proc(L: ^Lua_State, argc: int) -> bind.Host_IO {
 	return bind.Host_IO{
 		user        = L,
@@ -245,6 +268,7 @@ luau_host_io :: proc(L: ^Lua_State, argc: int) -> bind.Host_IO {
 		arg_table        = luau_io_arg_table,
 		arg_array_len    = luau_io_arg_array_len,
 		arg_array_str    = luau_io_arg_array_str,
+		arg_array_f64    = luau_io_arg_array_f64,
 		arg_array_fill   = luau_io_arg_array_fill,
 		arg_value        = luau_io_arg_value,
 		push_nil         = luau_io_push_nil,
@@ -260,6 +284,7 @@ luau_host_io :: proc(L: ^Lua_State, argc: int) -> bind.Host_IO {
 		release_fn       = luau_io_release_fn,
 		call_text_filter = luau_io_call_text_filter,
 		call_fn          = luau_io_call_fn,
+		call_fn_2i       = luau_io_call_fn_2i,
 	}
 }
 

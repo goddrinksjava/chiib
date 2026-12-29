@@ -1,14 +1,14 @@
 package bindings
 
-// Language-agnostic Material 3 extra bindings hosted inside `chiib:bindings`.
+// Language-agnostic Material 3 bindings hosted inside `chiib:bindings`.
 //
 // Every procedure here speaks only `Host_IO` (zero `^Lua_State`, zero JS/C#
 // specifics), so Luau, TypeScript/JS, C#, and C-ABI all share one
 // implementation:
-// - 15 widgets/scopes are auto-bound directly via `add_proc` / `add_scope_proc`
-//   (using generic `in_out` pointers & `Param_Role`).
-// - 18 widgets needing Lucide icon lookup, `index_base` adjustment, `State_Store`
-//   text buffers, or `Host_Filter_Bridge` callbacks use `add_fast_proc` over
+// - 1:1 widgets and `@(deferred_in)` scopes are auto-bound via `add_proc` /
+//   `add_scope_proc` (using generic `in_out` pointers & `Param_Role`).
+// - Widgets needing Lucide icon lookup, `index_base` adjustment, `State_Store`
+//   persistence, or `Host_Filter_Bridge` callbacks use `add_fast_proc` over
 //   `call.io`.
 
 import "core:strings"
@@ -27,31 +27,183 @@ resolve_icon :: proc(name: string) -> (m3.Icon_Draw_Proc, rawptr) {
 }
 
 @(private = "file")
-io_key :: proc(io: ^Host_IO, idx: int) -> u64 {
-	v, ok := io.arg_i64(io.user, idx)
-	if !ok { return 0 }
-	return u64(v)
+parse_m3_contrast :: proc(s: string) -> m3.Contrast {
+	switch s {
+	case "medium": return .Medium
+	case "high":   return .High
+	}
+	return .Standard
 }
 
 @(private = "file")
-io_fill_struct :: proc(call: ^Call, idx: int, dst: ^$T) -> bool {
+parse_m3_variant :: proc(name: string) -> m3.Scheme_Variant {
+	switch strings.to_lower(name, context.temp_allocator) {
+	case "vibrant":     return .Vibrant
+	case "expressive":  return .Expressive
+	case "content":     return .Content
+	case "neutral":     return .Neutral
+	case "monochrome":  return .Monochrome
+	case "fidelity":    return .Fidelity
+	case "rainbow":     return .Rainbow
+	case "fruit_salad": return .Fruit_Salad
+	}
+	return .Tonal_Spot
+}
+
+@(private = "file")
+parse_m3_type_role :: proc(name: string) -> m3.Type_Role {
+	switch strings.to_lower(name, context.temp_allocator) {
+	case "display_large":   return .Display_Large
+	case "display_medium":  return .Display_Medium
+	case "display_small":   return .Display_Small
+	case "headline_large":  return .Headline_Large
+	case "headline_medium": return .Headline_Medium
+	case "headline_small":  return .Headline_Small
+	case "title_large":     return .Title_Large
+	case "title_medium":    return .Title_Medium
+	case "title_small":     return .Title_Small
+	case "body_large":      return .Body_Large
+	case "body_medium":     return .Body_Medium
+	case "body_small":      return .Body_Small
+	case "label_large":     return .Label_Large
+	case "label_medium":    return .Label_Medium
+	case "label_small":     return .Label_Small
+	}
+	return .Body_Large
+}
+
+@(private = "file")
+parse_m3_btn_var :: proc(s: string) -> m3.Button_Variant {
+	switch s {
+	case "tonal":    return .Tonal
+	case "outlined": return .Outlined
+	case "text":     return .Text
+	case "elevated": return .Elevated
+	case "danger":   return .Danger
+	}
+	return .Filled
+}
+
+// --- Themes & scopes -------------------------------------------------------
+
+@(private = "file")
+h_m3_default_scheme :: proc(call: ^Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, Error) {
+	ctx, err := host_io_require_ctx(call)
+	if len(err.message) > 0 { return nil, err }
 	io := call.io
-	if io == nil || idx < 0 || idx >= io.argc { return false }
-	reader, handle, ok := io.arg_table(io.user, idx)
-	if !ok { return false }
-	cache := call.cache
-	if cache == nil && call.registry != nil { cache = &call.registry.reflect }
-	fill_struct(cache, &reader, handle, call.ctx, dst)
-	return true
+	Opts :: struct {
+		dark:     bool,
+		contrast: string,
+	}
+	opts: Opts
+	_ = host_io_fill_struct(call, 0, &opts)
+	base := m3.default_theme()
+	scheme := m3.scheme_for(&base.schemes, opts.dark, parse_m3_contrast(opts.contrast))
+	io.push_value(io.user, to_value(scheme, call.allocator, ctx)); io.ret_count += 1
+	return nil, {}
+}
+
+@(private = "file")
+h_m3_theme_scope :: proc(call: ^Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, Error) {
+	ctx, err := host_io_require_ctx(call)
+	if len(err.message) > 0 { return nil, err }
+	io := call.io
+	if io.argc < 2 || io.arg_kind(io.user, 0) != .Table || !io.arg_is_fn(io.user, 1) {
+		return nil, Error{message = "material3.theme_scope expects (scheme, body)"}
+	}
+	scheme: m3.Color_Scheme
+	_ = host_io_fill_struct(call, 0, &scheme)
+	m3.scheme_push(ctx, scheme)
+	ok, berr := io.call_body(io.user, 1)
+	m3.scheme_pop(ctx)
+	if !ok { return nil, Error{message = berr} }
+	return nil, {}
+}
+
+@(private = "file")
+h_m3_color_scope :: proc(call: ^Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, Error) {
+	ctx, err := host_io_require_ctx(call)
+	if len(err.message) > 0 { return nil, err }
+	io := call.io
+	if io.argc < 2 || io.arg_kind(io.user, 0) != .Table || !io.arg_is_fn(io.user, 1) {
+		return nil, Error{message = "material3.color_scope expects (overrides, body)"}
+	}
+	overrides: m3.Color_Overrides
+	_ = host_io_fill_struct(call, 0, &overrides)
+	scheme := m3.current_scheme(ctx)
+	m3.apply_color_overrides(&scheme, overrides)
+	m3.scheme_push(ctx, scheme)
+	ok, berr := io.call_body(io.user, 1)
+	m3.scheme_pop(ctx)
+	if !ok { return nil, Error{message = berr} }
+	return nil, {}
+}
+
+@(private = "file")
+h_m3_scheme_from_seed :: proc(call: ^Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, Error) {
+	ctx, err := host_io_require_ctx(call)
+	if len(err.message) > 0 { return nil, err }
+	io := call.io
+	seed_v, sok := io.arg_f64(io.user, 0)
+	if !sok { return nil, Error{message = "material3.scheme_from_seed expects (seed, opts?)"} }
+	Opts :: struct {
+		dark:     bool,
+		contrast: string,
+		variant:  string,
+	}
+	o: Opts
+	_ = host_io_fill_struct(call, 1, &o)
+	sopts := m3.Scheme_Options{
+		seed     = ui.Packed_Color(u32(seed_v)),
+		dark     = o.dark,
+		contrast = parse_m3_contrast(o.contrast),
+		variant  = parse_m3_variant(o.variant),
+	}
+	scheme := m3.scheme_from_options(sopts)
+	io.push_value(io.user, to_value(scheme, call.allocator, ctx)); io.ret_count += 1
+	return nil, {}
+}
+
+@(private = "file")
+h_m3_seed_scope :: proc(call: ^Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, Error) {
+	ctx, err := host_io_require_ctx(call)
+	if len(err.message) > 0 { return nil, err }
+	io := call.io
+	if io.argc < 2 || io.arg_kind(io.user, 0) != .Table || !io.arg_is_fn(io.user, 1) {
+		return nil, Error{message = "material3.seed_scope expects (opts, body)"}
+	}
+	Opts :: struct {
+		seed:     Maybe(ui.Packed_Color),
+		dark:     bool,
+		contrast: string,
+		variant:  string,
+	}
+	o: Opts
+	_ = host_io_fill_struct(call, 0, &o)
+	seed, has_seed := o.seed.?
+	if !has_seed { return nil, Error{message = "material3.seed_scope requires opts.seed"} }
+	sopts := m3.Scheme_Options{
+		seed     = seed,
+		dark     = o.dark,
+		contrast = parse_m3_contrast(o.contrast),
+		variant  = parse_m3_variant(o.variant),
+	}
+	m3.scheme_push(ctx, m3.scheme_from_options_cached(sopts))
+	ok, berr := io.call_body(io.user, 1)
+	m3.scheme_pop(ctx)
+	if !ok { return nil, Error{message = berr} }
+	return nil, {}
 }
 
 @(private = "file")
 h_m3_typography_scope :: proc(call: ^Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, Error) {
+	ctx, err := host_io_require_ctx(call)
+	if len(err.message) > 0 { return nil, err }
 	io := call.io
-	if io == nil || io.argc < 2 || !io.arg_is_fn(io.user, 1) {
+	if io.argc < 2 || !io.arg_is_fn(io.user, 1) {
 		return nil, Error{message = "material3.typography_scope expects (overrides, body)"}
 	}
-	typo := m3.current_typography(call.ctx)
+	typo := m3.current_typography(ctx)
 	if reader, handle, ok := io.arg_table(io.user, 0); ok {
 		role_names := [m3.Type_Role]string{
 			.Display_Large   = "display_large",
@@ -77,7 +229,7 @@ h_m3_typography_scope :: proc(call: ^Call, _: []plug.Value, _: rawptr) -> ([]plu
 			typo:   ^m3.Typography,
 			names:  ^[m3.Type_Role]string,
 		}
-		vc := Typo_Visit{reader = &reader, cache = call.cache, ctx = call.ctx, typo = &typo, names = &role_names}
+		vc := Typo_Visit{reader = &reader, cache = call.cache, ctx = ctx, typo = &typo, names = &role_names}
 		reader.iter_fields(reader.user, handle, &vc, proc(u: rawptr, k: string, vh: int, kind: Value_Kind) {
 			if kind != .Table { return }
 			v := cast(^Typo_Visit)u
@@ -89,29 +241,70 @@ h_m3_typography_scope :: proc(call: ^Call, _: []plug.Value, _: rawptr) -> ([]plu
 			}
 		})
 	}
-	m3.typography_push(call.ctx, typo)
-	ok, err := io.call_body(io.user, 1)
-	m3.typography_pop(call.ctx)
-	if !ok { return nil, Error{message = err} }
+	m3.typography_push(ctx, typo)
+	ok, berr := io.call_body(io.user, 1)
+	m3.typography_pop(ctx)
+	if !ok { return nil, Error{message = berr} }
+	return nil, {}
+}
+
+// --- Core Material 3 widgets -----------------------------------------------
+
+@(private = "file")
+h_m3_text :: proc(call: ^Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, Error) {
+	ctx, err := host_io_require_ctx(call)
+	if len(err.message) > 0 { return nil, err }
+	io := call.io
+	content, _ := io.arg_string(io.user, 0)
+	role := m3.Type_Role.Body_Large
+	if s, ok := io.arg_string(io.user, 1); ok { role = parse_m3_type_role(s) }
+	opts: m3.Text_Opts
+	_ = host_io_fill_struct(call, 2, &opts)
+	m3.text(ctx, content, role, opts, call.loc)
 	return nil, {}
 }
 
 @(private = "file")
-parse_m3_btn_var :: proc(s: string) -> m3.Button_Variant {
-	switch s {
-	case "tonal":    return .Tonal
-	case "outlined": return .Outlined
-	case "text":     return .Text
-	case "elevated": return .Elevated
-	case "danger":   return .Danger
-	}
-	return .Filled
+h_m3_divider :: proc(call: ^Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, Error) {
+	ctx, err := host_io_require_ctx(call)
+	if len(err.message) > 0 { return nil, err }
+	vertical, _ := call.io.arg_bool(call.io.user, 0)
+	m3.divider(ctx, vertical, {}, call.loc)
+	return nil, {}
+}
+
+@(private = "file")
+h_m3_badge :: proc(call: ^Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, Error) {
+	ctx, err := host_io_require_ctx(call)
+	if len(err.message) > 0 { return nil, err }
+	txt, _ := call.io.arg_string(call.io.user, 0)
+	m3.badge(ctx, txt, {}, call.loc)
+	return nil, {}
+}
+
+@(private = "file")
+h_m3_button :: proc(call: ^Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, Error) {
+	ctx, err := host_io_require_ctx(call)
+	if len(err.message) > 0 { return nil, err }
+	io := call.io
+	k, kerr := host_io_require_key(io, 0)
+	if len(kerr.message) > 0 { return nil, kerr }
+	label, _ := io.arg_string(io.user, 1)
+	variant := m3.Button_Variant.Filled
+	if s, ok := io.arg_string(io.user, 2); ok { variant = parse_m3_btn_var(s) }
+	opts: m3.Button_Opts
+	_ = host_io_fill_struct(call, 3, &opts)
+	io.push_bool(io.user, m3.button(ctx, k, label, variant, opts, loc = call.loc)); io.ret_count += 1
+	return nil, {}
 }
 
 @(private = "file")
 h_m3_button_scope :: proc(call: ^Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, Error) {
+	ctx, err := host_io_require_ctx(call)
+	if len(err.message) > 0 { return nil, err }
 	io := call.io
-	k := io_key(io, 0)
+	k, kerr := host_io_require_key(io, 0)
+	if len(kerr.message) > 0 { return nil, kerr }
 	variant := m3.Button_Variant.Filled
 	opts: m3.Button_Opts
 	body_idx := 1
@@ -120,24 +313,27 @@ h_m3_button_scope :: proc(call: ^Call, _: []plug.Value, _: rawptr) -> ([]plug.Va
 		body_idx = 2
 	}
 	if body_idx < io.argc && io.arg_kind(io.user, body_idx) == .Table {
-		_ = io_fill_struct(call, body_idx, &opts)
+		_ = host_io_fill_struct(call, body_idx, &opts)
 		body_idx += 1
 	}
 	if body_idx >= io.argc || !io.arg_is_fn(io.user, body_idx) {
 		return nil, Error{message = "material3.button_scope expects (key, variant?, opts?, body)"}
 	}
-	_, clicked := m3.button_begin(call.ctx, k, variant, opts, loc = call.loc)
-	ok, err := io.call_body(io.user, body_idx)
-	m3.button_end(call.ctx)
-	if !ok { return nil, Error{message = err} }
+	_, clicked := m3.button_begin(ctx, k, variant, opts, loc = call.loc)
+	ok, berr := io.call_body(io.user, body_idx)
+	m3.button_end(ctx)
+	if !ok { return nil, Error{message = berr} }
 	io.push_bool(io.user, clicked); io.ret_count += 1
 	return nil, {}
 }
 
 @(private = "file")
 h_m3_card :: proc(call: ^Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, Error) {
+	ctx, err := host_io_require_ctx(call)
+	if len(err.message) > 0 { return nil, err }
 	io := call.io
-	k := io_key(io, 0)
+	k, kerr := host_io_require_key(io, 0)
+	if len(kerr.message) > 0 { return nil, kerr }
 	variant := m3.Card_Variant.Elevated
 	opts: m3.Card_Opts
 	body_idx := 1
@@ -149,29 +345,77 @@ h_m3_card :: proc(call: ^Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, Err
 		body_idx = 2
 	}
 	if body_idx < io.argc && io.arg_kind(io.user, body_idx) == .Table {
-		_ = io_fill_struct(call, body_idx, &opts)
+		_ = host_io_fill_struct(call, body_idx, &opts)
 		body_idx += 1
 	}
 	if body_idx >= io.argc || !io.arg_is_fn(io.user, body_idx) {
 		return nil, Error{message = "material3.card expects (key, variant?, opts?, body)"}
 	}
-	_, clicked := m3.card_begin(call.ctx, k, variant, opts, loc = call.loc)
-	ok, err := io.call_body(io.user, body_idx)
-	m3.card_end(call.ctx)
-	if !ok { return nil, Error{message = err} }
+	_, clicked := m3.card_begin(ctx, k, variant, opts, loc = call.loc)
+	ok, berr := io.call_body(io.user, body_idx)
+	m3.card_end(ctx)
+	if !ok { return nil, Error{message = berr} }
 	io.push_bool(io.user, clicked); io.ret_count += 1
 	return nil, {}
 }
 
 @(private = "file")
-h_m3_top_bar_scope :: proc(call: ^Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, Error) {
+h_m3_top_bar :: proc(call: ^Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, Error) {
+	ctx, err := host_io_require_ctx(call)
+	if len(err.message) > 0 { return nil, err }
 	io := call.io
-	k := io_key(io, 0)
+	k, kerr := host_io_require_key(io, 0)
+	if len(kerr.message) > 0 { return nil, kerr }
+	title, _ := io.arg_string(io.user, 1)
+	opts: m3.Top_Bar_Opts
+	act_clicked: i32 = -1
+	opts.out_action = &act_clicked
+	if io.argc >= 3 && io.arg_kind(io.user, 2) == .Table {
+		_ = host_io_fill_struct(call, 2, &opts)
+		if len(opts.back_text) > 0 {
+			opts.back_icon, opts.back_user = resolve_icon(opts.back_text)
+		}
+		// Extract optional `actions = { { icon = "..." }, ... }`.
+		val := io.arg_value(io.user, 2, call.allocator)
+		if m, ok := val.(map[string]plug.Value); ok {
+			if av, has := m["actions"]; has {
+				if arr, aok := av.([]plug.Value); aok && len(arr) > 0 {
+					acts := make([]m3.Top_Bar_Action, len(arr), ui.frame_allocator(ctx))
+					for item, i in arr {
+						im, iok := item.(map[string]plug.Value)
+						if !iok {
+							return nil, Error{message = "material3.top_bar actions must be tables with an icon field"}
+						}
+						nm := ""
+						if iv, ih := im["icon"]; ih {
+							if s, sok := iv.(string); sok { nm = strings.clone(s, ui.frame_allocator(ctx)) }
+						}
+						fn, usr := resolve_icon(nm)
+						acts[i] = {icon = nm, draw_icon = fn, icon_user = usr}
+					}
+					opts.actions = acts
+				}
+			}
+		}
+	}
+	back := m3.top_bar(ctx, k, title, opts)
+	io.push_bool(io.user, back); io.ret_count += 1
+	host_io_push_index(io, act_clicked)
+	return nil, {}
+}
+
+@(private = "file")
+h_m3_top_bar_scope :: proc(call: ^Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, Error) {
+	ctx, err := host_io_require_ctx(call)
+	if len(err.message) > 0 { return nil, err }
+	io := call.io
+	k, kerr := host_io_require_key(io, 0)
+	if len(kerr.message) > 0 { return nil, kerr }
 	title, _ := io.arg_string(io.user, 1)
 	opts: m3.Top_Bar_Opts
 	body_idx := 2
 	if io.argc >= 3 && io.arg_kind(io.user, 2) == .Table {
-		_ = io_fill_struct(call, 2, &opts)
+		_ = host_io_fill_struct(call, 2, &opts)
 		body_idx = 3
 	}
 	if body_idx >= io.argc || !io.arg_is_fn(io.user, body_idx) {
@@ -179,19 +423,356 @@ h_m3_top_bar_scope :: proc(call: ^Call, _: []plug.Value, _: rawptr) -> ([]plug.V
 	}
 	back := false
 	ok := true
-	err := ""
-	if m3.top_bar_scope(call.ctx, k, title, opts, &back) {
-		ok, err = io.call_body(io.user, body_idx)
+	berr := ""
+	if m3.top_bar_scope(ctx, k, title, opts, &back) {
+		ok, berr = io.call_body(io.user, body_idx)
 	}
-	if !ok { return nil, Error{message = err} }
+	if !ok { return nil, Error{message = berr} }
 	io.push_bool(io.user, back); io.ret_count += 1
 	return nil, {}
 }
 
 @(private = "file")
-h_m3_text_field :: proc(call: ^Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, Error) {
+parse_nav_items_io :: proc(call: ^Call, idx: int) -> ([]m3.Bottom_Nav_Item, Error) {
 	io := call.io
-	k := io_key(io, 0)
+	n, aok := io.arg_array_len(io.user, idx)
+	if !aok { return nil, {} }
+	items := make([]m3.Bottom_Nav_Item, n, ui.frame_allocator(call.ctx))
+	for i in 0 ..< n {
+		if !io.arg_array_fill(io.user, idx, i, call.cache, call.ctx, &items[i], type_info_of(m3.Bottom_Nav_Item)) {
+			return nil, Error{message = "mobile navigation items must be tables"}
+		}
+		if len(items[i].icon) > 0 {
+			items[i].draw_icon, items[i].icon_user = resolve_icon(items[i].icon)
+		}
+	}
+	return items, {}
+}
+
+@(private = "file")
+h_m3_bottom_bar :: proc(call: ^Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, Error) {
+	ctx, err := host_io_require_ctx(call)
+	if len(err.message) > 0 { return nil, err }
+	io := call.io
+	k, kerr := host_io_require_key(io, 0)
+	if len(kerr.message) > 0 { return nil, kerr }
+	items, ierr := parse_nav_items_io(call, 1)
+	if len(ierr.message) > 0 { return nil, ierr }
+	active, _ := host_io_arg_index(io, 2)
+	changed := m3.bottom_bar(ctx, k, items, &active)
+	host_io_push_index(io, active)
+	io.push_bool(io.user, changed); io.ret_count += 1
+	return nil, {}
+}
+
+@(private = "file")
+h_m3_nav_rail :: proc(call: ^Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, Error) {
+	ctx, err := host_io_require_ctx(call)
+	if len(err.message) > 0 { return nil, err }
+	io := call.io
+	k, kerr := host_io_require_key(io, 0)
+	if len(kerr.message) > 0 { return nil, kerr }
+	items, ierr := parse_nav_items_io(call, 1)
+	if len(ierr.message) > 0 { return nil, ierr }
+	active, _ := host_io_arg_index(io, 2)
+	changed := m3.nav_rail(ctx, k, items, &active)
+	host_io_push_index(io, active)
+	io.push_bool(io.user, changed); io.ret_count += 1
+	return nil, {}
+}
+
+@(private = "file")
+h_m3_fab :: proc(call: ^Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, Error) {
+	ctx, err := host_io_require_ctx(call)
+	if len(err.message) > 0 { return nil, err }
+	io := call.io
+	k, kerr := host_io_require_key(io, 0)
+	if len(kerr.message) > 0 { return nil, kerr }
+	opts := m3.Fab_Opts{icon = "plus"}
+	_ = host_io_fill_struct(call, 1, &opts)
+	if len(opts.icon) > 0 { opts.draw_icon, opts.icon_user = resolve_icon(opts.icon) }
+	io.push_bool(io.user, m3.fab(ctx, k, opts)); io.ret_count += 1
+	return nil, {}
+}
+
+@(private = "file")
+h_m3_list_tile :: proc(call: ^Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, Error) {
+	ctx, err := host_io_require_ctx(call)
+	if len(err.message) > 0 { return nil, err }
+	io := call.io
+	k, kerr := host_io_require_key(io, 0)
+	if len(kerr.message) > 0 { return nil, kerr }
+	if io.arg_kind(io.user, 1) != .Table {
+		return nil, Error{message = "material3.list_tile expects an opts table"}
+	}
+	opts: m3.List_Tile_Opts
+	_ = host_io_fill_struct(call, 1, &opts)
+	io.push_bool(io.user, m3.list_tile(ctx, k, opts)); io.ret_count += 1
+	return nil, {}
+}
+
+@(private = "file")
+h_m3_search_bar :: proc(call: ^Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, Error) {
+	ctx, err := host_io_require_ctx(call)
+	if len(err.message) > 0 { return nil, err }
+	io := call.io
+	k, kerr := host_io_require_key(io, 0)
+	if len(kerr.message) > 0 { return nil, kerr }
+	placeholder, _ := io.arg_string(io.user, 1)
+	val, _ := io.arg_string(io.user, 2)
+	st := material3_search_bar_state(call.state, k)
+	if string(st.text[:]) != val {
+		clear(&st.text)
+		append(&st.text, ..transmute([]u8)val)
+		st.head = i32(len(st.text))
+	}
+	s_fn, s_usr := resolve_icon("search")
+	c_fn, c_usr := resolve_icon("x")
+	changed, submitted := m3.search_bar(ctx, k, placeholder, st, s_fn, s_usr, c_fn, c_usr)
+	io.push_string(io.user, string(st.text[:])); io.ret_count += 1
+	io.push_bool(io.user, changed);              io.ret_count += 1
+	io.push_bool(io.user, submitted);            io.ret_count += 1
+	return nil, {}
+}
+
+@(private = "file")
+h_m3_filter_chip :: proc(call: ^Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, Error) {
+	ctx, err := host_io_require_ctx(call)
+	if len(err.message) > 0 { return nil, err }
+	io := call.io
+	k, kerr := host_io_require_key(io, 0)
+	if len(kerr.message) > 0 { return nil, kerr }
+	lbl, _ := io.arg_string(io.user, 1)
+	sel, _ := io.arg_bool(io.user, 2)
+	io.push_bool(io.user, m3.filter_chip(ctx, k, lbl, sel)); io.ret_count += 1
+	return nil, {}
+}
+
+@(private = "file")
+h_m3_segmented :: proc(call: ^Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, Error) {
+	ctx, err := host_io_require_ctx(call)
+	if len(err.message) > 0 { return nil, err }
+	io := call.io
+	k, kerr := host_io_require_key(io, 0)
+	if len(kerr.message) > 0 { return nil, kerr }
+	n, aok := io.arg_array_len(io.user, 1)
+	if !aok { return nil, Error{message = "material3.segmented expects array of labels"} }
+	labels := make([]string, n, ui.frame_allocator(ctx))
+	for i in 0 ..< n {
+		if s, sok := io.arg_array_str(io.user, 1, i); sok {
+			labels[i] = strings.clone(s, ui.frame_allocator(ctx))
+		}
+	}
+	sel, _ := host_io_arg_index(io, 2)
+	changed := m3.segmented_buttons(ctx, k, labels, &sel)
+	host_io_push_index(io, sel)
+	io.push_bool(io.user, changed); io.ret_count += 1
+	return nil, {}
+}
+
+@(private = "file")
+h_m3_picker :: proc(call: ^Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, Error) {
+	ctx, err := host_io_require_ctx(call)
+	if len(err.message) > 0 { return nil, err }
+	io := call.io
+	k, kerr := host_io_require_key(io, 0)
+	if len(kerr.message) > 0 { return nil, kerr }
+	n, aok := io.arg_array_len(io.user, 1)
+	if !aok { return nil, Error{message = "material3.picker expects array of strings"} }
+	opts := make([]string, n, ui.frame_allocator(ctx))
+	for i in 0 ..< n {
+		if s, sok := io.arg_array_str(io.user, 1, i); sok {
+			opts[i] = strings.clone(s, ui.frame_allocator(ctx))
+		}
+	}
+	sel, _ := host_io_arg_index(io, 2)
+	rows := 5
+	if rv, ok := io.arg_i64(io.user, 3); ok { rows = int(rv) }
+	sc := scroll_state(call.state, k)
+	changed := m3.picker(ctx, k, opts, &sel, sc, rows)
+	host_io_push_index(io, sel)
+	io.push_bool(io.user, changed); io.ret_count += 1
+	return nil, {}
+}
+
+@(private = "file")
+h_m3_dialog :: proc(call: ^Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, Error) {
+	ctx, err := host_io_require_ctx(call)
+	if len(err.message) > 0 { return nil, err }
+	io := call.io
+	k, kerr := host_io_require_key(io, 0)
+	if len(kerr.message) > 0 { return nil, kerr }
+	open, _ := io.arg_bool(io.user, 1)
+	title, _ := io.arg_string(io.user, 2)
+	width_dp: f32 = 320
+	if fv, ok := io.arg_f64(io.user, 4); ok { width_dp = f32(fv) }
+	ok := true
+	berr := ""
+	if m3.dialog_scope(ctx, k, &open, title, width_dp) {
+		if io.argc >= 4 && io.arg_is_fn(io.user, 3) {
+			ok, berr = io.call_body(io.user, 3)
+		}
+	}
+	if !ok { return nil, Error{message = berr} }
+	io.push_bool(io.user, open); io.ret_count += 1
+	return nil, {}
+}
+
+@(private = "file")
+h_m3_bottom_sheet :: proc(call: ^Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, Error) {
+	ctx, err := host_io_require_ctx(call)
+	if len(err.message) > 0 { return nil, err }
+	io := call.io
+	k, kerr := host_io_require_key(io, 0)
+	if len(kerr.message) > 0 { return nil, kerr }
+	want_open, _ := io.arg_bool(io.user, 1)
+	st := material3_bottom_sheet_state(call.state, k)
+	st.open = want_open
+	dismissed := false
+	ok := true
+	berr := ""
+	if m3.bottom_sheet_scope(ctx, k, st, &dismissed) {
+		if io.argc >= 3 && io.arg_is_fn(io.user, 2) {
+			ok, berr = io.call_body(io.user, 2)
+		}
+	}
+	if !ok { return nil, Error{message = berr} }
+	io.push_bool(io.user, st.open);   io.ret_count += 1
+	io.push_bool(io.user, dismissed); io.ret_count += 1
+	return nil, {}
+}
+
+@(private = "file")
+h_m3_action_sheet :: proc(call: ^Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, Error) {
+	ctx, err := host_io_require_ctx(call)
+	if len(err.message) > 0 { return nil, err }
+	io := call.io
+	k, kerr := host_io_require_key(io, 0)
+	if len(kerr.message) > 0 { return nil, kerr }
+	open, _ := io.arg_bool(io.user, 1)
+	title, _ := io.arg_string(io.user, 2)
+	n, _ := io.arg_array_len(io.user, 3)
+	items := make([]m3.Action_Item, n, ui.frame_allocator(ctx))
+	for i in 0 ..< n {
+		if !io.arg_array_fill(io.user, 3, i, call.cache, ctx, &items[i], type_info_of(m3.Action_Item)) {
+			return nil, Error{message = "material3.action_sheet items must be tables"}
+		}
+	}
+	chosen, picked := m3.action_sheet(ctx, k, &open, title, items)
+	io.push_bool(io.user, open); io.ret_count += 1
+	host_io_push_index(io, chosen)
+	io.push_bool(io.user, picked); io.ret_count += 1
+	return nil, {}
+}
+
+@(private = "file")
+h_m3_alert_dialog :: proc(call: ^Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, Error) {
+	ctx, err := host_io_require_ctx(call)
+	if len(err.message) > 0 { return nil, err }
+	io := call.io
+	k, kerr := host_io_require_key(io, 0)
+	if len(kerr.message) > 0 { return nil, kerr }
+	open, _ := io.arg_bool(io.user, 1)
+	title, _ := io.arg_string(io.user, 2)
+	msg, _ := io.arg_string(io.user, 3)
+	confirm := "OK"
+	if s, ok := io.arg_string(io.user, 4); ok { confirm = s }
+	cancel := "Cancel"
+	if s, ok := io.arg_string(io.user, 5); ok { cancel = s }
+	destructive, _ := io.arg_bool(io.user, 6)
+	res := m3.alert_dialog(ctx, k, &open, title, msg, confirm, cancel, destructive)
+	io.push_bool(io.user, open); io.ret_count += 1
+	switch res {
+	case .None:      io.push_string(io.user, "none")
+	case .Confirmed: io.push_string(io.user, "confirmed")
+	case .Cancelled: io.push_string(io.user, "cancelled")
+	}
+	io.ret_count += 1
+	return nil, {}
+}
+
+@(private = "file")
+h_m3_swipe_row :: proc(call: ^Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, Error) {
+	ctx, err := host_io_require_ctx(call)
+	if len(err.message) > 0 { return nil, err }
+	io := call.io
+	k, kerr := host_io_require_key(io, 0)
+	if len(kerr.message) > 0 { return nil, kerr }
+	title, _ := io.arg_string(io.user, 1)
+	action_lbl, _ := io.arg_string(io.user, 2)
+	sub, _ := io.arg_string(io.user, 3)
+	st := material3_swipe_row_state(call.state, k)
+	r_clk, a_clk := m3.swipe_row(ctx, k, title, action_lbl, st, sub)
+	io.push_bool(io.user, r_clk); io.ret_count += 1
+	io.push_bool(io.user, a_clk); io.ret_count += 1
+	return nil, {}
+}
+
+@(private = "file")
+h_m3_pull_to_refresh :: proc(call: ^Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, Error) {
+	ctx, err := host_io_require_ctx(call)
+	if len(err.message) > 0 { return nil, err }
+	io := call.io
+	k, kerr := host_io_require_key(io, 0)
+	if len(kerr.message) > 0 { return nil, kerr }
+	refreshing, _ := io.arg_bool(io.user, 1)
+	st := material3_pull_refresh_state(call.state, k)
+	st.refreshing = refreshing
+	sc := scroll_state(call.state, k)
+	trig := m3.pull_to_refresh(ctx, k, st, sc)
+	ok := true
+	berr := ""
+	if io.argc >= 3 && io.arg_is_fn(io.user, 2) {
+		if ui.scroll_scope(ctx, {key = k, width = ui.fill(), height = ui.grow(), thumbs = {.Y}}, sc) {
+			ok, berr = io.call_body(io.user, 2)
+		}
+	}
+	if !ok { return nil, Error{message = berr} }
+	io.push_bool(io.user, trig); io.ret_count += 1
+	return nil, {}
+}
+
+@(private = "file")
+h_m3_snackbar_show :: proc(call: ^Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, Error) {
+	ctx, err := host_io_require_ctx(call)
+	if len(err.message) > 0 { return nil, err }
+	io := call.io
+	msg, _ := io.arg_string(io.user, 0)
+	act, _ := io.arg_string(io.user, 1)
+	ttl: i64 = 3500
+	if tv, ok := io.arg_i64(io.user, 2); ok { ttl = tv }
+	m3.snackbar_show(&call.state.m3_snackbar, ctx.now_ms, msg, act, ttl, call.state.allocator)
+	return nil, {}
+}
+
+@(private = "file")
+h_m3_snackbar :: proc(call: ^Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, Error) {
+	ctx, err := host_io_require_ctx(call)
+	if len(err.message) > 0 { return nil, err }
+	io := call.io
+	k: u64
+	if io.argc >= 1 && io.arg_kind(io.user, 0) != .Nil {
+		kerr: Error
+		k, kerr = host_io_require_key(io, 0)
+		if len(kerr.message) > 0 { return nil, kerr }
+	} else {
+		k = ui.key(ctx, "snackbar")
+	}
+	off: f32 = 16
+	if fv, ok := io.arg_f64(io.user, 1); ok { off = f32(fv) }
+	io.push_bool(io.user, m3.snackbar(ctx, k, &call.state.m3_snackbar, off)); io.ret_count += 1
+	return nil, {}
+}
+
+// --- Extended Material 3 widgets & filters ---------------------------------
+
+@(private = "file")
+h_m3_text_field :: proc(call: ^Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, Error) {
+	ctx, err := host_io_require_ctx(call)
+	if len(err.message) > 0 { return nil, err }
+	io := call.io
+	k, kerr := host_io_require_key(io, 0)
+	if len(kerr.message) > 0 { return nil, kerr }
 	val, _ := io.arg_string(io.user, 1)
 	variant := m3.Text_Field_Variant.Outlined
 	opts: m3.Text_Field_Opts
@@ -203,7 +784,7 @@ h_m3_text_field :: proc(call: ^Call, _: []plug.Value, _: rawptr) -> ([]plug.Valu
 	bridge: Host_Filter_Bridge
 	has_filter := false
 	if opt_idx < io.argc && io.arg_kind(io.user, opt_idx) == .Table {
-		_ = io_fill_struct(call, opt_idx, &opts)
+		_ = host_io_fill_struct(call, opt_idx, &opts)
 		if io.arg_field_fn != nil {
 			fh, exists, is_fn := io.arg_field_fn(io.user, opt_idx, "on_filter")
 			if exists && !is_fn {
@@ -223,7 +804,7 @@ h_m3_text_field :: proc(call: ^Call, _: []plug.Value, _: rawptr) -> ([]plug.Valu
 		append(&st.text, ..transmute([]u8)val)
 		st.head = i32(len(st.text))
 	}
-	changed, submitted := m3.text_field(call.ctx, k, st, variant, opts, loc = call.loc)
+	changed, submitted := m3.text_field(ctx, k, st, variant, opts, loc = call.loc)
 	if has_filter && io.release_fn != nil { io.release_fn(io.user, bridge.fn_handle) }
 	if len(bridge.err_msg) > 0 { return nil, Error{message = bridge.err_msg} }
 	io.push_string(io.user, string(st.text[:])); io.ret_count += 1
@@ -234,32 +815,41 @@ h_m3_text_field :: proc(call: ^Call, _: []plug.Value, _: rawptr) -> ([]plug.Valu
 
 @(private = "file")
 h_m3_progress_linear :: proc(call: ^Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, Error) {
+	ctx, err := host_io_require_ctx(call)
+	if len(err.message) > 0 { return nil, err }
 	io := call.io
-	k := io_key(io, 0)
+	k, kerr := host_io_require_key(io, 0)
+	if len(kerr.message) > 0 { return nil, kerr }
 	val: f32 = -1
 	if fv, ok := io.arg_f64(io.user, 1); ok { val = f32(fv) }
-	m3.progress_linear(call.ctx, k, val, loc = call.loc)
+	m3.progress_linear(ctx, k, val, loc = call.loc)
 	return nil, {}
 }
 
 @(private = "file")
 h_m3_progress_circular :: proc(call: ^Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, Error) {
+	ctx, err := host_io_require_ctx(call)
+	if len(err.message) > 0 { return nil, err }
 	io := call.io
-	k := io_key(io, 0)
+	k, kerr := host_io_require_key(io, 0)
+	if len(kerr.message) > 0 { return nil, kerr }
 	val: f32 = -1
 	sz: f32 = 40
 	sw: f32 = 4
 	if fv, ok := io.arg_f64(io.user, 1); ok { val = f32(fv) }
 	if fv, ok := io.arg_f64(io.user, 2); ok { sz = f32(fv) }
 	if fv, ok := io.arg_f64(io.user, 3); ok { sw = f32(fv) }
-	m3.progress_circular(call.ctx, k, val, sz, sw, loc = call.loc)
+	m3.progress_circular(ctx, k, val, sz, sw, loc = call.loc)
 	return nil, {}
 }
 
 @(private = "file")
 h_m3_icon_button :: proc(call: ^Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, Error) {
+	ctx, err := host_io_require_ctx(call)
+	if len(err.message) > 0 { return nil, err }
 	io := call.io
-	k := io_key(io, 0)
+	k, kerr := host_io_require_key(io, 0)
+	if len(kerr.message) > 0 { return nil, kerr }
 	variant := m3.Icon_Button_Variant.Standard
 	opts: m3.Icon_Button_Opts
 	opt_idx := 1
@@ -271,52 +861,61 @@ h_m3_icon_button :: proc(call: ^Call, _: []plug.Value, _: rawptr) -> ([]plug.Val
 		}
 		opt_idx = 2
 	}
-	if io_fill_struct(call, opt_idx, &opts) && len(opts.icon) > 0 {
+	if host_io_fill_struct(call, opt_idx, &opts) && len(opts.icon) > 0 {
 		opts.draw_icon, opts.icon_user = resolve_icon(opts.icon)
 	}
-	io.push_bool(io.user, m3.icon_button(call.ctx, k, variant, opts, loc = call.loc)); io.ret_count += 1
+	io.push_bool(io.user, m3.icon_button(ctx, k, variant, opts, loc = call.loc)); io.ret_count += 1
 	return nil, {}
 }
 
 @(private = "file")
 h_m3_assist_chip :: proc(call: ^Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, Error) {
+	ctx, err := host_io_require_ctx(call)
+	if len(err.message) > 0 { return nil, err }
 	io := call.io
-	k := io_key(io, 0)
+	k, kerr := host_io_require_key(io, 0)
+	if len(kerr.message) > 0 { return nil, kerr }
 	lbl, _ := io.arg_string(io.user, 1)
 	opts: m3.Chip_Opts
-	if io_fill_struct(call, 2, &opts) && len(opts.icon) > 0 {
+	if host_io_fill_struct(call, 2, &opts) && len(opts.icon) > 0 {
 		opts.draw_icon, opts.icon_user = resolve_icon(opts.icon)
 	}
-	io.push_bool(io.user, m3.assist_chip(call.ctx, k, lbl, opts, loc = call.loc)); io.ret_count += 1
+	io.push_bool(io.user, m3.assist_chip(ctx, k, lbl, opts, loc = call.loc)); io.ret_count += 1
 	return nil, {}
 }
 
 @(private = "file")
 h_m3_suggestion_chip :: proc(call: ^Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, Error) {
+	ctx, err := host_io_require_ctx(call)
+	if len(err.message) > 0 { return nil, err }
 	io := call.io
-	k := io_key(io, 0)
+	k, kerr := host_io_require_key(io, 0)
+	if len(kerr.message) > 0 { return nil, kerr }
 	lbl, _ := io.arg_string(io.user, 1)
 	opts: m3.Chip_Opts
-	if io_fill_struct(call, 2, &opts) && len(opts.icon) > 0 {
+	if host_io_fill_struct(call, 2, &opts) && len(opts.icon) > 0 {
 		opts.draw_icon, opts.icon_user = resolve_icon(opts.icon)
 	}
-	io.push_bool(io.user, m3.suggestion_chip(call.ctx, k, lbl, opts, loc = call.loc)); io.ret_count += 1
+	io.push_bool(io.user, m3.suggestion_chip(ctx, k, lbl, opts, loc = call.loc)); io.ret_count += 1
 	return nil, {}
 }
 
 @(private = "file")
 h_m3_input_chip :: proc(call: ^Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, Error) {
+	ctx, err := host_io_require_ctx(call)
+	if len(err.message) > 0 { return nil, err }
 	io := call.io
-	k := io_key(io, 0)
+	k, kerr := host_io_require_key(io, 0)
+	if len(kerr.message) > 0 { return nil, kerr }
 	lbl, _ := io.arg_string(io.user, 1)
 	sel, _ := io.arg_bool(io.user, 2)
 	dism := true
 	if b, ok := io.arg_bool(io.user, 3); ok { dism = b }
 	opts: m3.Chip_Opts
-	if io_fill_struct(call, 4, &opts) && len(opts.icon) > 0 {
+	if host_io_fill_struct(call, 4, &opts) && len(opts.icon) > 0 {
 		opts.draw_icon, opts.icon_user = resolve_icon(opts.icon)
 	}
-	clicked, dismissed := m3.input_chip(call.ctx, k, lbl, sel, dism, opts, loc = call.loc)
+	clicked, dismissed := m3.input_chip(ctx, k, lbl, sel, dism, opts, loc = call.loc)
 	io.push_bool(io.user, clicked);   io.ret_count += 1
 	io.push_bool(io.user, dismissed); io.ret_count += 1
 	return nil, {}
@@ -324,22 +923,25 @@ h_m3_input_chip :: proc(call: ^Call, _: []plug.Value, _: rawptr) -> ([]plug.Valu
 
 @(private = "file")
 h_m3_tabs :: proc(call: ^Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, Error) {
+	ctx, err := host_io_require_ctx(call)
+	if len(err.message) > 0 { return nil, err }
 	io := call.io
-	k := io_key(io, 0)
+	k, kerr := host_io_require_key(io, 0)
+	if len(kerr.message) > 0 { return nil, kerr }
 	n, aok := io.arg_array_len(io.user, 1)
 	if !aok { return nil, Error{message = "material3.tabs expects items array"} }
-	items := make([]m3.Tab_Item, n, ui.frame_allocator(call.ctx))
+	items := make([]m3.Tab_Item, n, ui.frame_allocator(ctx))
 	for i in 0 ..< n {
 		if s, sok := io.arg_array_str(io.user, 1, i); sok {
-			items[i].label = strings.clone(s, ui.frame_allocator(call.ctx))
-		} else if io.arg_array_fill(io.user, 1, i, call.cache, call.ctx, &items[i], type_info_of(m3.Tab_Item)) {
+			items[i].label = strings.clone(s, ui.frame_allocator(ctx))
+		} else if io.arg_array_fill(io.user, 1, i, call.cache, ctx, &items[i], type_info_of(m3.Tab_Item)) {
 			if len(items[i].icon) > 0 { items[i].draw_icon, items[i].icon_user = resolve_icon(items[i].icon) }
 		}
 	}
 	active, _ := host_io_arg_index(io, 2)
 	variant := m3.Tab_Variant.Primary
 	if s, ok := io.arg_string(io.user, 3); ok && s == "secondary" { variant = .Secondary }
-	changed := m3.tabs(call.ctx, k, items, &active, variant, loc = call.loc)
+	changed := m3.tabs(ctx, k, items, &active, variant, loc = call.loc)
 	host_io_push_index(io, active)
 	io.push_bool(io.user, changed); io.ret_count += 1
 	return nil, {}
@@ -347,13 +949,16 @@ h_m3_tabs :: proc(call: ^Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, Err
 
 @(private = "file")
 h_m3_nav_drawer :: proc(call: ^Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, Error) {
+	ctx, err := host_io_require_ctx(call)
+	if len(err.message) > 0 { return nil, err }
 	io := call.io
-	k := io_key(io, 0)
+	k, kerr := host_io_require_key(io, 0)
+	if len(kerr.message) > 0 { return nil, kerr }
 	n, aok := io.arg_array_len(io.user, 1)
 	if !aok { return nil, Error{message = "material3.nav_drawer expects items array"} }
-	items := make([]m3.Nav_Drawer_Item, n, ui.frame_allocator(call.ctx))
+	items := make([]m3.Nav_Drawer_Item, n, ui.frame_allocator(ctx))
 	for i in 0 ..< n {
-		if io.arg_array_fill(io.user, 1, i, call.cache, call.ctx, &items[i], type_info_of(m3.Nav_Drawer_Item)) {
+		if io.arg_array_fill(io.user, 1, i, call.cache, ctx, &items[i], type_info_of(m3.Nav_Drawer_Item)) {
 			if len(items[i].icon) > 0 { items[i].draw_icon, items[i].icon_user = resolve_icon(items[i].icon) }
 		}
 	}
@@ -365,10 +970,10 @@ h_m3_nav_drawer :: proc(call: ^Call, _: []plug.Value, _: rawptr) -> ([]plug.Valu
 		width_dp: f32,
 	}
 	dopts: Drawer_Opts
-	_ = io_fill_struct(call, 3, &dopts)
+	_ = host_io_fill_struct(call, 3, &dopts)
 	open := dopts.open.? or_else true
 	w_dp := dopts.width_dp > 0 ? dopts.width_dp : 300
-	changed := m3.nav_drawer(call.ctx, k, items, &active, &open, dopts.variant, dopts.header, w_dp, loc = call.loc)
+	changed := m3.nav_drawer(ctx, k, items, &active, &open, dopts.variant, dopts.header, w_dp, loc = call.loc)
 	host_io_push_index(io, active)
 	io.push_bool(io.user, changed); io.ret_count += 1
 	io.push_bool(io.user, open);    io.ret_count += 1
@@ -377,29 +982,33 @@ h_m3_nav_drawer :: proc(call: ^Call, _: []plug.Value, _: rawptr) -> ([]plug.Valu
 
 @(private = "file")
 h_m3_menu :: proc(call: ^Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, Error) {
+	ctx, err := host_io_require_ctx(call)
+	if len(err.message) > 0 { return nil, err }
 	io := call.io
-	k := io_key(io, 0)
-	anchor := io_key(io, 1)
+	k, kerr := host_io_require_key(io, 0)
+	if len(kerr.message) > 0 { return nil, kerr }
+	anchor, aerr := host_io_require_key(io, 1)
+	if len(aerr.message) > 0 { return nil, aerr }
 	open, _ := io.arg_bool(io.user, 2)
 	n, aok := io.arg_array_len(io.user, 3)
 	if !aok { return nil, Error{message = "material3.menu expects items array"} }
-	items := make([]m3.Menu_Item, n, ui.frame_allocator(call.ctx))
+	items := make([]m3.Menu_Item, n, ui.frame_allocator(ctx))
 	for i in 0 ..< n {
 		if s, sok := io.arg_array_str(io.user, 3, i); sok {
-			items[i].label = strings.clone(s, ui.frame_allocator(call.ctx))
-		} else if io.arg_array_fill(io.user, 3, i, call.cache, call.ctx, &items[i], type_info_of(m3.Menu_Item)) {
+			items[i].label = strings.clone(s, ui.frame_allocator(ctx))
+		} else if io.arg_array_fill(io.user, 3, i, call.cache, ctx, &items[i], type_info_of(m3.Menu_Item)) {
 			if len(items[i].icon) > 0 { items[i].draw_icon, items[i].icon_user = resolve_icon(items[i].icon) }
 		}
 	}
 	min_w: f32 = 160
 	if fv, ok := io.arg_f64(io.user, 4); ok { min_w = f32(fv) }
-	picked := m3.menu(call.ctx, k, anchor, &open, items, min_w, loc = call.loc)
+	picked := m3.menu(ctx, k, anchor, &open, items, min_w, loc = call.loc)
 	host_io_push_index(io, picked)
 	io.push_bool(io.user, open); io.ret_count += 1
 	return nil, {}
 }
 
-@(private = "file")
+@(private)
 h_filter_digits :: proc(call: ^Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, Error) {
 	io := call.io
 	old, _ := io.arg_string(io.user, 0)
@@ -410,7 +1019,7 @@ h_filter_digits :: proc(call: ^Call, _: []plug.Value, _: rawptr) -> ([]plug.Valu
 	return nil, {}
 }
 
-@(private = "file")
+@(private)
 h_filter_int :: proc(call: ^Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, Error) {
 	io := call.io
 	old, _ := io.arg_string(io.user, 0)
@@ -421,7 +1030,7 @@ h_filter_int :: proc(call: ^Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, 
 	return nil, {}
 }
 
-@(private = "file")
+@(private)
 h_filter_decimal :: proc(call: ^Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, Error) {
 	io := call.io
 	old, _ := io.arg_string(io.user, 0)
@@ -438,7 +1047,7 @@ h_filter_decimal :: proc(call: ^Call, _: []plug.Value, _: rawptr) -> ([]plug.Val
 	return nil, {}
 }
 
-@(private = "file")
+@(private)
 h_filter_uppercase :: proc(call: ^Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, Error) {
 	io := call.io
 	old, _ := io.arg_string(io.user, 0)
@@ -450,11 +1059,12 @@ h_filter_uppercase :: proc(call: ^Call, _: []plug.Value, _: rawptr) -> ([]plug.V
 	return nil, {}
 }
 
-// register_material3_extra registers all extended Material 3 widgets, scopes,
-// and filters into `mod` using language-agnostic `add_proc`, `add_scope_proc`,
+// register_material3 registers the complete Material 3 widget, theme, scope,
+// and filter API into `mod` using language-agnostic `add_proc`, `add_scope_proc`,
 // and `Host_IO`-backed `add_fast_proc`.
-register_material3_extra :: proc(mod: ^Module) {
+register_material3 :: proc(mod: ^Module) {
 	// Auto-bound via generic `in_out` pointers & `@(deferred_in)` scopes.
+	add_proc(mod, "current_scheme", "Active Material 3 Color_Scheme.", m3.current_scheme)
 	add_proc(mod, "window_size_class", "Material 3 window width class.", m3.window_size_class)
 	add_scope_proc(mod, "shapes_scope", "Material 3 shapes scope.", m3.shapes_scope, m3.shapes_scope_end)
 	add_scope_proc(mod, "motion_scope", "Material 3 motion scope.", m3.motion_scope, m3.motion_scope_end)
@@ -472,10 +1082,36 @@ register_material3_extra :: proc(mod: ^Module) {
 	add_proc(mod, "time_picker", "Material 3 time picker.", m3.time_picker)
 
 	// Language-agnostic Host_IO handlers (shared across Luau, JS/TS, C#).
+	add_fast_proc(mod, Proc_Spec{name = "default_scheme", doc = "Default Material 3 Color_Scheme."}, h_m3_default_scheme)
+	add_fast_proc(mod, Proc_Spec{name = "theme_scope", doc = "Push a Material 3 Color_Scheme for body."}, h_m3_theme_scope)
+	add_fast_proc(mod, Proc_Spec{name = "color_scope", doc = "Override active Material 3 colors for body."}, h_m3_color_scope)
+	add_fast_proc(mod, Proc_Spec{name = "scheme_from_seed", doc = "Generate a Material 3 Color_Scheme from a seed color."}, h_m3_scheme_from_seed)
+	add_fast_proc(mod, Proc_Spec{name = "seed_scope", doc = "Push a seed-generated Material 3 Color_Scheme for body."}, h_m3_seed_scope)
 	add_fast_proc(mod, Proc_Spec{name = "typography_scope", doc = "Material 3 typography scope."}, h_m3_typography_scope)
+	add_fast_proc(mod, Proc_Spec{name = "text", doc = "Material 3 typographic text."}, h_m3_text)
+	add_fast_proc(mod, Proc_Spec{name = "divider", doc = "Material 3 divider."}, h_m3_divider)
+	add_fast_proc(mod, Proc_Spec{name = "badge", doc = "Material 3 badge."}, h_m3_badge)
+	add_fast_proc(mod, Proc_Spec{name = "button", doc = "Material 3 button."}, h_m3_button)
 	add_fast_proc(mod, Proc_Spec{name = "button_scope", doc = "Composable Material 3 button scope."}, h_m3_button_scope)
 	add_fast_proc(mod, Proc_Spec{name = "card", doc = "Composable Material 3 card container."}, h_m3_card)
+	add_fast_proc(mod, Proc_Spec{name = "top_bar", doc = "Material 3 top app bar.", returns = {{name = "back", type_str = "boolean"}, {name = "action", type_str = "number", role = .Index}}}, h_m3_top_bar)
 	add_fast_proc(mod, Proc_Spec{name = "top_bar_scope", doc = "Composable Material 3 top bar scope."}, h_m3_top_bar_scope)
+	add_fast_proc(mod, Proc_Spec{name = "bottom_bar", doc = "Material 3 bottom navigation bar.", params = {{name = "key", type_str = "number"}, {name = "items", type_str = "any"}, {name = "active", type_str = "number", role = .Index}}}, h_m3_bottom_bar)
+	add_fast_proc(mod, Proc_Spec{name = "nav_rail", doc = "Material 3 navigation rail.", params = {{name = "key", type_str = "number"}, {name = "items", type_str = "any"}, {name = "active", type_str = "number", role = .Index}}}, h_m3_nav_rail)
+	add_fast_proc(mod, Proc_Spec{name = "fab", doc = "Material 3 floating action button."}, h_m3_fab)
+	add_fast_proc(mod, Proc_Spec{name = "list_tile", doc = "Material 3 list tile."}, h_m3_list_tile)
+	add_fast_proc(mod, Proc_Spec{name = "search_bar", doc = "Material 3 search bar."}, h_m3_search_bar)
+	add_fast_proc(mod, Proc_Spec{name = "filter_chip", doc = "Material 3 filter chip."}, h_m3_filter_chip)
+	add_fast_proc(mod, Proc_Spec{name = "segmented", doc = "Material 3 segmented buttons.", params = {{name = "key", type_str = "number"}, {name = "labels", type_str = "any"}, {name = "selected", type_str = "number", role = .Index}}}, h_m3_segmented)
+	add_fast_proc(mod, Proc_Spec{name = "picker", doc = "Material 3 wheel picker.", params = {{name = "key", type_str = "number"}, {name = "options", type_str = "any"}, {name = "selected", type_str = "number", role = .Index}}}, h_m3_picker)
+	add_fast_proc(mod, Proc_Spec{name = "dialog", doc = "Material 3 dialog scope."}, h_m3_dialog)
+	add_fast_proc(mod, Proc_Spec{name = "bottom_sheet", doc = "Material 3 bottom sheet scope."}, h_m3_bottom_sheet)
+	add_fast_proc(mod, Proc_Spec{name = "action_sheet", doc = "Material 3 action sheet.", returns = {{name = "open", type_str = "boolean", role = .In_Out}, {name = "chosen", type_str = "number", role = .Index}, {name = "picked", type_str = "boolean"}}}, h_m3_action_sheet)
+	add_fast_proc(mod, Proc_Spec{name = "alert_dialog", doc = "Material 3 alert dialog."}, h_m3_alert_dialog)
+	add_fast_proc(mod, Proc_Spec{name = "swipe_row", doc = "Material 3 swipe-to-reveal row."}, h_m3_swipe_row)
+	add_fast_proc(mod, Proc_Spec{name = "pull_to_refresh", doc = "Material 3 pull-to-refresh container."}, h_m3_pull_to_refresh)
+	add_fast_proc(mod, Proc_Spec{name = "snackbar_show", doc = "Queue a Material 3 snackbar message."}, h_m3_snackbar_show)
+	add_fast_proc(mod, Proc_Spec{name = "snackbar", doc = "Render active Material 3 snackbar."}, h_m3_snackbar)
 	add_fast_proc(mod, Proc_Spec{name = "icon_button", doc = "Material 3 icon button."}, h_m3_icon_button)
 	add_fast_proc(mod, Proc_Spec{name = "text_field", doc = "Material 3 text field with on_filter."}, h_m3_text_field)
 	add_fast_proc(mod, Proc_Spec{name = "progress_linear", doc = "Material 3 linear progress indicator."}, h_m3_progress_linear)

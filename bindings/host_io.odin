@@ -35,6 +35,7 @@ Host_IO :: struct {
 	// Optional array element access (0-based `arr_idx`, 0-based `elem_idx`).
 	arg_array_len:    proc(u: rawptr, idx: int) -> (int, bool),
 	arg_array_str:    proc(u: rawptr, arr_idx: int, elem_idx: int) -> (string, bool),
+	arg_array_f64:    proc(u: rawptr, arr_idx: int, elem_idx: int) -> (f64, bool),
 	arg_array_fill:   proc(u: rawptr, arr_idx: int, elem_idx: int, cache: ^Reflect_Cache, ctx: ^ui.Context, dst: rawptr, ti: ^runtime.Type_Info) -> bool,
 	// Fallback to boxed plug.Value for complex/nested types (slices, maps, unions).
 	arg_value:        proc(u: rawptr, idx: int, al: mem.Allocator) -> plug.Value,
@@ -59,6 +60,7 @@ Host_IO :: struct {
 	release_fn:       proc(u: rawptr, fn_handle: int),
 	call_text_filter: proc(u: rawptr, fn_handle: int, old_text: string, proposed: ^[dynamic]u8) -> (accepted: bool, err: string),
 	call_fn:          proc(u: rawptr, fn_idx: int, nargs: int, nrets: int) -> (ok: bool, err: string),
+	call_fn_2i:       proc(u: rawptr, fn_idx: int, a: i64, b: i64) -> (ok: bool, err: string),
 }
 
 // Host_Filter_Bridge bridges a language-agnostic `Host_IO` callback handle to
@@ -101,6 +103,47 @@ host_io_push_index :: proc(io: ^Host_IO, zero_based: i32) {
 		io.push_i64(io.user, i64(zero_based + io.index_base))
 	}
 	io.ret_count += 1
+}
+
+// host_io_key reads a numeric widget key from argument `idx`.
+host_io_key :: proc(io: ^Host_IO, idx: int) -> (u64, bool) {
+	if io == nil || idx < 0 || idx >= io.argc { return 0, false }
+	fv, ok := io.arg_f64(io.user, idx)
+	if !ok { return 0, false }
+	return u64(fv), true
+}
+
+// host_io_require_key reads a numeric widget key or returns a descriptive error.
+@(private)
+host_io_require_key :: proc(io: ^Host_IO, idx: int) -> (u64, Error) {
+	k, ok := host_io_key(io, idx)
+	if !ok {
+		return 0, Error{message = "widget key must be a number (use ui.key(\"name\") or ui.key_from(base, \"name\"))"}
+	}
+	return k, {}
+}
+
+// host_io_fill_struct populates `dst` from the table at argument `idx` using
+// zero-allocation `Table_Reader` reflection.
+@(private)
+host_io_fill_struct :: proc(call: ^Call, idx: int, dst: ^$T) -> bool {
+	io := call.io
+	if io == nil || idx < 0 || idx >= io.argc { return false }
+	reader, handle, ok := io.arg_table(io.user, idx)
+	if !ok { return false }
+	cache := call.cache
+	if cache == nil && call.registry != nil { cache = &call.registry.reflect }
+	fill_struct(cache, &reader, handle, call.ctx, dst)
+	return true
+}
+
+// host_io_require_ctx verifies an active UI frame context is bound on `call`.
+@(private)
+host_io_require_ctx :: proc(call: ^Call) -> (^ui.Context, Error) {
+	if call == nil || call.ctx == nil || call.io == nil {
+		return nil, Error{message = "UI widget called outside an active frame"}
+	}
+	return call.ctx, {}
 }
 
 // decode_arg_io reads argument `idx` directly from `call.io` without boxing

@@ -24,6 +24,10 @@ State_Store :: struct {
 	multi_selects: map[u64]wdg.Multi_Select_State,
 	tables:        map[u64]wdg.Table_State,
 	m3_search_bars: map[u64]m3.Search_Bar_State,
+	m3_sheets:      map[u64]m3.Bottom_Sheet_State,
+	m3_swipes:      map[u64]m3.Swipe_Row_State,
+	m3_refresh:     map[u64]m3.Pull_Refresh_State,
+	m3_snackbar:    m3.Snackbar_State,
 
 	// Generic per-(module, key) state owned by third-party bindings.
 	user_states: map[State_Ref]User_State,
@@ -57,6 +61,9 @@ state_store_init :: proc(s: ^State_Store, allocator := context.allocator) {
 	s.multi_selects = make(map[u64]wdg.Multi_Select_State, 4, allocator)
 	s.tables = make(map[u64]wdg.Table_State, 4, allocator)
 	s.m3_search_bars = make(map[u64]m3.Search_Bar_State, 4, allocator)
+	s.m3_sheets = make(map[u64]m3.Bottom_Sheet_State, 4, allocator)
+	s.m3_swipes = make(map[u64]m3.Swipe_Row_State, 8, allocator)
+	s.m3_refresh = make(map[u64]m3.Pull_Refresh_State, 4, allocator)
 	s.user_states = make(map[State_Ref]User_State, 8, allocator)
 }
 
@@ -82,6 +89,10 @@ state_store_destroy :: proc(s: ^State_Store) {
 	delete(s.tables)
 	for _, &st in s.m3_search_bars { m3.search_bar_state_destroy(&st) }
 	delete(s.m3_search_bars)
+	delete(s.m3_sheets)
+	delete(s.m3_swipes)
+	delete(s.m3_refresh)
+	m3.snackbar_destroy(&s.m3_snackbar)
 	delete(s.menus)
 	delete(s.splits)
 	wdg.toast_queue_destroy(&s.toasts)
@@ -190,4 +201,22 @@ table_state :: proc(s: ^State_Store, key: u64) -> ^wdg.Table_State {
 material3_search_bar_state :: proc(s: ^State_Store, key: u64) -> ^m3.Search_Bar_State {
 	if _, ok := s.m3_search_bars[key]; !ok { s.m3_search_bars[key] = {} }
 	return &s.m3_search_bars[key]
+}
+
+// material3_bottom_sheet_state returns persistent Material 3 bottom sheet state.
+material3_bottom_sheet_state :: proc(s: ^State_Store, key: u64) -> ^m3.Bottom_Sheet_State {
+	if _, ok := s.m3_sheets[key]; !ok { s.m3_sheets[key] = {} }
+	return &s.m3_sheets[key]
+}
+
+// material3_swipe_row_state returns persistent Material 3 swipe row state.
+material3_swipe_row_state :: proc(s: ^State_Store, key: u64) -> ^m3.Swipe_Row_State {
+	if _, ok := s.m3_swipes[key]; !ok { s.m3_swipes[key] = {} }
+	return &s.m3_swipes[key]
+}
+
+// material3_pull_refresh_state returns persistent Material 3 pull-to-refresh state.
+material3_pull_refresh_state :: proc(s: ^State_Store, key: u64) -> ^m3.Pull_Refresh_State {
+	if _, ok := s.m3_refresh[key]; !ok { s.m3_refresh[key] = {} }
+	return &s.m3_refresh[key]
 }
