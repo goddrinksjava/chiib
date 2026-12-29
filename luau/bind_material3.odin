@@ -721,7 +721,9 @@ register_material3_bindings :: proc(rt: ^Runtime) {
 	register_fn(L, "pull_to_refresh", l_mob_pull_to_refresh)
 	register_fn(L, "snackbar_show", l_mob_snackbar_show)
 	register_fn(L, "snackbar", l_mob_snackbar)
-	register_material3_extra_bindings(rt)
+	extra_mod := bind.register_module(&rt.builtin_bindings, "material3_extra")
+	bind.register_material3_extra(extra_mod)
+	mount_binding_module_into_table(L, extra_mod)
 	setglobal(L, "material3")
 	register_platform_mobile_bindings(L)
 }

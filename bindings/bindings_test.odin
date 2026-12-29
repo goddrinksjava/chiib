@@ -156,8 +156,8 @@ test_third_party_module_spec_and_bind_tags :: proc(t: ^testing.T) {
 	add_proc(&spec, {
 		name    = "view",
 		doc     = "Renders an interactive map.",
-		params  = {{"key", "string"}, {"opts", "MapOpts?"}},
-		returns = {{"clicked", "boolean"}},
+		params  = {{name = "key", type_str = "string"}, {name = "opts", type_str = "MapOpts?"}},
+		returns = {{name = "clicked", type_str = "boolean"}},
 	})
 
 	sb: strings.Builder
@@ -401,8 +401,8 @@ test_bind_field_visibility_readonly_expose_and_proc_overrides :: proc(t: ^testin
 	// Typed registration overrides: doc/params/returns and skip.
 	p := add_proc_typed_opts(mod, "add", "auto doc", reg_map_count, {
 		doc = "override doc",
-		params = {{"x", "number"}},
-		returns = {{"sum", "number"}},
+		params = {{name = "x", type_str = "number"}},
+		returns = {{name = "sum", type_str = "number"}},
 	})
 	testing.expect(t, p != nil)
 	testing.expect_value(t, p.spec.doc, "override doc")

@@ -37,6 +37,7 @@ Call :: struct {
 	module:    ^Module,
 	proc_entry: ^Proc,
 	args:      []plug.Value,
+	io:        ^Host_IO, // non-nil when host VM supports zero-alloc direct I/O
 	user:      rawptr,
 	loc:       runtime.Source_Code_Location, // VM caller location (injected for Source_Code_Location params)
 }
@@ -51,6 +52,7 @@ Proc :: struct {
 	holder:    rawptr, // typed function holder (owned by module)
 	user:      rawptr, // handler-provided user pointer (Call.user)
 	call_user: rawptr, // third Handler argument: holder for typed procs, user otherwise
+	fast_io:   bool,   // true when handler supports direct `Call.io` without `args` slice
 }
 
 // Scope_Mode selects how a scope procedure passes its opener result to its
@@ -77,6 +79,7 @@ Scope_Proc :: struct {
 	close_user:    rawptr,
 	mode:          Scope_Mode,
 	user:          rawptr,
+	fast_io:       bool,
 }
 
 // Scope_Overrides configures typed scope registration.
@@ -334,6 +337,14 @@ add_proc_module :: proc(m: ^Module, spec: Proc_Spec, handler: Handler, user: raw
 	return p
 }
 
+// add_fast_proc registers a language-agnostic `Host_IO` handler (`fast_io = true`)
+// that reads arguments and pushes results directly via `call.io`.
+add_fast_proc :: proc(m: ^Module, spec: Proc_Spec, handler: Handler, user: rawptr = nil) -> ^Proc {
+	p := add_proc_module(m, spec, handler, user)
+	if p != nil { p.fast_io = true }
+	return p
+}
+
 // find_binding_proc looks up a registered procedure on a module.
 find_binding_proc :: proc(m: ^Module, name: string) -> ^Proc {
 	if m == nil { return nil }
@@ -547,10 +558,12 @@ auto_spec_from_proc :: proc(m: ^Module, name, doc: string, fn_ti: ^runtime.Type_
 				append(&params, Param_Spec{
 					name     = strings.clone(pname, al),
 					type_str = strings.clone(tstr, al),
+					role     = .In_Out,
 				})
 				append(&results, Param_Spec{
 					name     = strings.clone(pname, al),
 					type_str = strings.clone(tstr, al),
+					role     = .In_Out,
 				})
 				register_named_type_recursive(m, elem, &seen)
 			} else {
@@ -630,6 +643,7 @@ add_proc_typed_opts :: proc(
 	if p != nil {
 		p.holder = holder
 		p.call_user = holder
+		p.fast_io = true
 	}
 	free_param_specs(&spec, al)
 	delete(spec.doc, al)
@@ -692,6 +706,7 @@ add_scope_proc :: proc(
 	scope_params[len(open_spec.params)] = Param_Spec{
 		name     = strings.clone("body", al),
 		type_str = strings.clone("() -> ()", al),
+		role     = .Scope_Body,
 	}
 	spec := Proc_Spec{
 		name    = strings.clone(name, al),
@@ -718,6 +733,7 @@ add_scope_proc :: proc(
 		close_holder  = close_holder,
 		mode          = opts.mode,
 		user          = user,
+		fast_io       = true,
 	}
 	append(&m.scopes, sc)
 	// Mirror into Module_Spec for definition generation.

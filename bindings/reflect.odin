@@ -405,3 +405,16 @@ fill_struct :: proc(
 ) {
 	fill_struct_raw(cache, r, table_handle, ctx, rawptr(dst), type_info_of(T), 0, on_unknown, unknown_user)
 }
+
+// fill_struct_by_type is the type-erased counterpart of `fill_struct` for
+// `Host_IO.arg_array_fill` adapters.
+fill_struct_by_type :: proc(
+	cache: ^Reflect_Cache,
+	r: ^Table_Reader,
+	table_handle: int,
+	ctx: ^ui.Context,
+	dst: rawptr,
+	ti: ^runtime.Type_Info,
+) {
+	fill_struct_raw(cache, r, table_handle, ctx, dst, ti, 0, nil, nil)
+}

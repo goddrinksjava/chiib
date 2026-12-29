@@ -15,10 +15,22 @@ Target_Lang :: enum u8 {
 	C_Header,
 }
 
+// Param_Role carries semantic meaning for a parameter or return value so each
+// language adapter can emit idiomatic bindings (e.g. Luau returns In_Out as a
+// tuple and offsets Index by 1; C# emits `ref T` and 0-based indices).
+Param_Role :: enum u8 {
+	In,
+	In_Out,
+	Index,
+	Callback,
+	Scope_Body,
+}
+
 // Param_Spec describes one parameter or return value in a `Proc_Spec`.
 Param_Spec :: struct {
 	name:     string,
 	type_str: string, // e.g. "string", "number", "boolean", "MapOpts?"
+	role:     Param_Role,
 }
 
 // Proc_Spec describes one exported procedure/widget in a `Module_Spec`.

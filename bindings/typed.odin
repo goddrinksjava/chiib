@@ -45,6 +45,9 @@ decode_enum_raw :: proc(ti: ^runtime.Type_Info, v: plug.Value) -> (raw: i64, ok:
 
 @(private)
 decode_arg :: proc($T: typeid, call: ^Call, args: []plug.Value, idx: int) -> (out: T, ok: bool) {
+	if call != nil && call.io != nil {
+		return decode_arg_io(T, call, idx)
+	}
 	if idx < 0 || idx >= len(args) { return {}, true }
 	return decode_value(T, call, args[idx])
 }
@@ -211,6 +214,10 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                 return nil, {}
             } else {
                 v0 := h.fn()
+                if call != nil && call.io != nil {
+                    push_result_io(call, v0)
+                    return nil, {}
+                }
                 res := result_list(call, 1)
                 res[0] = to_value(v0, call.allocator, call.ctx)
                 return res, {}
@@ -222,11 +229,20 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
             when R1 == Error {
                 v0, e := h.fn()
                 if e.message != "" { return nil, e }
+                if call != nil && call.io != nil {
+                    push_result_io(call, v0)
+                    return nil, {}
+                }
                 res := result_list(call, 1)
                 res[0] = to_value(v0, call.allocator, call.ctx)
                 return res, {}
             } else {
                 v0, v1 := h.fn()
+                if call != nil && call.io != nil {
+                    push_result_io(call, v0)
+                    push_result_io(call, v1)
+                    return nil, {}
+                }
                 res := result_list(call, 2)
                 res[0] = to_value(v0, call.allocator, call.ctx)
                 res[1] = to_value(v1, call.allocator, call.ctx)
@@ -240,12 +256,23 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
             when R2 == Error {
                 v0, v1, e := h.fn()
                 if e.message != "" { return nil, e }
+                if call != nil && call.io != nil {
+                    push_result_io(call, v0)
+                    push_result_io(call, v1)
+                    return nil, {}
+                }
                 res := result_list(call, 2)
                 res[0] = to_value(v0, call.allocator, call.ctx)
                 res[1] = to_value(v1, call.allocator, call.ctx)
                 return res, {}
             } else {
                 v0, v1, v2 := h.fn()
+                if call != nil && call.io != nil {
+                    push_result_io(call, v0)
+                    push_result_io(call, v1)
+                    push_result_io(call, v2)
+                    return nil, {}
+                }
                 res := result_list(call, 3)
                 res[0] = to_value(v0, call.allocator, call.ctx)
                 res[1] = to_value(v1, call.allocator, call.ctx)
@@ -261,6 +288,12 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
             when R3 == Error {
                 v0, v1, v2, e := h.fn()
                 if e.message != "" { return nil, e }
+                if call != nil && call.io != nil {
+                    push_result_io(call, v0)
+                    push_result_io(call, v1)
+                    push_result_io(call, v2)
+                    return nil, {}
+                }
                 res := result_list(call, 3)
                 res[0] = to_value(v0, call.allocator, call.ctx)
                 res[1] = to_value(v1, call.allocator, call.ctx)
@@ -268,6 +301,13 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                 return res, {}
             } else {
                 v0, v1, v2, v3 := h.fn()
+                if call != nil && call.io != nil {
+                    push_result_io(call, v0)
+                    push_result_io(call, v1)
+                    push_result_io(call, v2)
+                    push_result_io(call, v3)
+                    return nil, {}
+                }
                 res := result_list(call, 4)
                 res[0] = to_value(v0, call.allocator, call.ctx)
                 res[1] = to_value(v1, call.allocator, call.ctx)
@@ -296,6 +336,10 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         return nil, {}
                     } else {
                         v0 := h.fn(call)
+                        if call != nil && call.io != nil {
+                            push_result_io(call, v0)
+                            return nil, {}
+                        }
                         res := result_list(call, 1)
                         res[0] = to_value(v0, call.allocator, call.ctx)
                         return res, {}
@@ -307,11 +351,20 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                     when R1 == Error {
                         v0, e := h.fn(call)
                         if e.message != "" { return nil, e }
+                        if call != nil && call.io != nil {
+                            push_result_io(call, v0)
+                            return nil, {}
+                        }
                         res := result_list(call, 1)
                         res[0] = to_value(v0, call.allocator, call.ctx)
                         return res, {}
                     } else {
                         v0, v1 := h.fn(call)
+                        if call != nil && call.io != nil {
+                            push_result_io(call, v0)
+                            push_result_io(call, v1)
+                            return nil, {}
+                        }
                         res := result_list(call, 2)
                         res[0] = to_value(v0, call.allocator, call.ctx)
                         res[1] = to_value(v1, call.allocator, call.ctx)
@@ -325,12 +378,23 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                     when R2 == Error {
                         v0, v1, e := h.fn(call)
                         if e.message != "" { return nil, e }
+                        if call != nil && call.io != nil {
+                            push_result_io(call, v0)
+                            push_result_io(call, v1)
+                            return nil, {}
+                        }
                         res := result_list(call, 2)
                         res[0] = to_value(v0, call.allocator, call.ctx)
                         res[1] = to_value(v1, call.allocator, call.ctx)
                         return res, {}
                     } else {
                         v0, v1, v2 := h.fn(call)
+                        if call != nil && call.io != nil {
+                            push_result_io(call, v0)
+                            push_result_io(call, v1)
+                            push_result_io(call, v2)
+                            return nil, {}
+                        }
                         res := result_list(call, 3)
                         res[0] = to_value(v0, call.allocator, call.ctx)
                         res[1] = to_value(v1, call.allocator, call.ctx)
@@ -346,6 +410,12 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                     when R3 == Error {
                         v0, v1, v2, e := h.fn(call)
                         if e.message != "" { return nil, e }
+                        if call != nil && call.io != nil {
+                            push_result_io(call, v0)
+                            push_result_io(call, v1)
+                            push_result_io(call, v2)
+                            return nil, {}
+                        }
                         res := result_list(call, 3)
                         res[0] = to_value(v0, call.allocator, call.ctx)
                         res[1] = to_value(v1, call.allocator, call.ctx)
@@ -353,6 +423,13 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         return res, {}
                     } else {
                         v0, v1, v2, v3 := h.fn(call)
+                        if call != nil && call.io != nil {
+                            push_result_io(call, v0)
+                            push_result_io(call, v1)
+                            push_result_io(call, v2)
+                            push_result_io(call, v3)
+                            return nil, {}
+                        }
                         res := result_list(call, 4)
                         res[0] = to_value(v0, call.allocator, call.ctx)
                         res[1] = to_value(v1, call.allocator, call.ctx)
@@ -377,6 +454,10 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         return nil, {}
                     } else {
                         v0 := h.fn(call.ctx)
+                        if call != nil && call.io != nil {
+                            push_result_io(call, v0)
+                            return nil, {}
+                        }
                         res := result_list(call, 1)
                         res[0] = to_value(v0, call.allocator, call.ctx)
                         return res, {}
@@ -388,11 +469,20 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                     when R1 == Error {
                         v0, e := h.fn(call.ctx)
                         if e.message != "" { return nil, e }
+                        if call != nil && call.io != nil {
+                            push_result_io(call, v0)
+                            return nil, {}
+                        }
                         res := result_list(call, 1)
                         res[0] = to_value(v0, call.allocator, call.ctx)
                         return res, {}
                     } else {
                         v0, v1 := h.fn(call.ctx)
+                        if call != nil && call.io != nil {
+                            push_result_io(call, v0)
+                            push_result_io(call, v1)
+                            return nil, {}
+                        }
                         res := result_list(call, 2)
                         res[0] = to_value(v0, call.allocator, call.ctx)
                         res[1] = to_value(v1, call.allocator, call.ctx)
@@ -406,12 +496,23 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                     when R2 == Error {
                         v0, v1, e := h.fn(call.ctx)
                         if e.message != "" { return nil, e }
+                        if call != nil && call.io != nil {
+                            push_result_io(call, v0)
+                            push_result_io(call, v1)
+                            return nil, {}
+                        }
                         res := result_list(call, 2)
                         res[0] = to_value(v0, call.allocator, call.ctx)
                         res[1] = to_value(v1, call.allocator, call.ctx)
                         return res, {}
                     } else {
                         v0, v1, v2 := h.fn(call.ctx)
+                        if call != nil && call.io != nil {
+                            push_result_io(call, v0)
+                            push_result_io(call, v1)
+                            push_result_io(call, v2)
+                            return nil, {}
+                        }
                         res := result_list(call, 3)
                         res[0] = to_value(v0, call.allocator, call.ctx)
                         res[1] = to_value(v1, call.allocator, call.ctx)
@@ -427,6 +528,12 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                     when R3 == Error {
                         v0, v1, v2, e := h.fn(call.ctx)
                         if e.message != "" { return nil, e }
+                        if call != nil && call.io != nil {
+                            push_result_io(call, v0)
+                            push_result_io(call, v1)
+                            push_result_io(call, v2)
+                            return nil, {}
+                        }
                         res := result_list(call, 3)
                         res[0] = to_value(v0, call.allocator, call.ctx)
                         res[1] = to_value(v1, call.allocator, call.ctx)
@@ -434,6 +541,13 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         return res, {}
                     } else {
                         v0, v1, v2, v3 := h.fn(call.ctx)
+                        if call != nil && call.io != nil {
+                            push_result_io(call, v0)
+                            push_result_io(call, v1)
+                            push_result_io(call, v2)
+                            push_result_io(call, v3)
+                            return nil, {}
+                        }
                         res := result_list(call, 4)
                         res[0] = to_value(v0, call.allocator, call.ctx)
                         res[1] = to_value(v1, call.allocator, call.ctx)
@@ -461,6 +575,10 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         return nil, {}
                     } else {
                         v0 := h.fn(call.loc)
+                        if call != nil && call.io != nil {
+                            push_result_io(call, v0)
+                            return nil, {}
+                        }
                         res := result_list(call, 1)
                         res[0] = to_value(v0, call.allocator, call.ctx)
                         return res, {}
@@ -472,11 +590,20 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                     when R1 == Error {
                         v0, e := h.fn(call.loc)
                         if e.message != "" { return nil, e }
+                        if call != nil && call.io != nil {
+                            push_result_io(call, v0)
+                            return nil, {}
+                        }
                         res := result_list(call, 1)
                         res[0] = to_value(v0, call.allocator, call.ctx)
                         return res, {}
                     } else {
                         v0, v1 := h.fn(call.loc)
+                        if call != nil && call.io != nil {
+                            push_result_io(call, v0)
+                            push_result_io(call, v1)
+                            return nil, {}
+                        }
                         res := result_list(call, 2)
                         res[0] = to_value(v0, call.allocator, call.ctx)
                         res[1] = to_value(v1, call.allocator, call.ctx)
@@ -490,12 +617,23 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                     when R2 == Error {
                         v0, v1, e := h.fn(call.loc)
                         if e.message != "" { return nil, e }
+                        if call != nil && call.io != nil {
+                            push_result_io(call, v0)
+                            push_result_io(call, v1)
+                            return nil, {}
+                        }
                         res := result_list(call, 2)
                         res[0] = to_value(v0, call.allocator, call.ctx)
                         res[1] = to_value(v1, call.allocator, call.ctx)
                         return res, {}
                     } else {
                         v0, v1, v2 := h.fn(call.loc)
+                        if call != nil && call.io != nil {
+                            push_result_io(call, v0)
+                            push_result_io(call, v1)
+                            push_result_io(call, v2)
+                            return nil, {}
+                        }
                         res := result_list(call, 3)
                         res[0] = to_value(v0, call.allocator, call.ctx)
                         res[1] = to_value(v1, call.allocator, call.ctx)
@@ -511,6 +649,12 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                     when R3 == Error {
                         v0, v1, v2, e := h.fn(call.loc)
                         if e.message != "" { return nil, e }
+                        if call != nil && call.io != nil {
+                            push_result_io(call, v0)
+                            push_result_io(call, v1)
+                            push_result_io(call, v2)
+                            return nil, {}
+                        }
                         res := result_list(call, 3)
                         res[0] = to_value(v0, call.allocator, call.ctx)
                         res[1] = to_value(v1, call.allocator, call.ctx)
@@ -518,6 +662,13 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         return res, {}
                     } else {
                         v0, v1, v2, v3 := h.fn(call.loc)
+                        if call != nil && call.io != nil {
+                            push_result_io(call, v0)
+                            push_result_io(call, v1)
+                            push_result_io(call, v2)
+                            push_result_io(call, v3)
+                            return nil, {}
+                        }
                         res := result_list(call, 4)
                         res[0] = to_value(v0, call.allocator, call.ctx)
                         res[1] = to_value(v1, call.allocator, call.ctx)
@@ -542,6 +693,10 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         return nil, {}
                     } else {
                         v0 := h.fn(call.user)
+                        if call != nil && call.io != nil {
+                            push_result_io(call, v0)
+                            return nil, {}
+                        }
                         res := result_list(call, 1)
                         res[0] = to_value(v0, call.allocator, call.ctx)
                         return res, {}
@@ -553,11 +708,20 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                     when R1 == Error {
                         v0, e := h.fn(call.user)
                         if e.message != "" { return nil, e }
+                        if call != nil && call.io != nil {
+                            push_result_io(call, v0)
+                            return nil, {}
+                        }
                         res := result_list(call, 1)
                         res[0] = to_value(v0, call.allocator, call.ctx)
                         return res, {}
                     } else {
                         v0, v1 := h.fn(call.user)
+                        if call != nil && call.io != nil {
+                            push_result_io(call, v0)
+                            push_result_io(call, v1)
+                            return nil, {}
+                        }
                         res := result_list(call, 2)
                         res[0] = to_value(v0, call.allocator, call.ctx)
                         res[1] = to_value(v1, call.allocator, call.ctx)
@@ -571,12 +735,23 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                     when R2 == Error {
                         v0, v1, e := h.fn(call.user)
                         if e.message != "" { return nil, e }
+                        if call != nil && call.io != nil {
+                            push_result_io(call, v0)
+                            push_result_io(call, v1)
+                            return nil, {}
+                        }
                         res := result_list(call, 2)
                         res[0] = to_value(v0, call.allocator, call.ctx)
                         res[1] = to_value(v1, call.allocator, call.ctx)
                         return res, {}
                     } else {
                         v0, v1, v2 := h.fn(call.user)
+                        if call != nil && call.io != nil {
+                            push_result_io(call, v0)
+                            push_result_io(call, v1)
+                            push_result_io(call, v2)
+                            return nil, {}
+                        }
                         res := result_list(call, 3)
                         res[0] = to_value(v0, call.allocator, call.ctx)
                         res[1] = to_value(v1, call.allocator, call.ctx)
@@ -592,6 +767,12 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                     when R3 == Error {
                         v0, v1, v2, e := h.fn(call.user)
                         if e.message != "" { return nil, e }
+                        if call != nil && call.io != nil {
+                            push_result_io(call, v0)
+                            push_result_io(call, v1)
+                            push_result_io(call, v2)
+                            return nil, {}
+                        }
                         res := result_list(call, 3)
                         res[0] = to_value(v0, call.allocator, call.ctx)
                         res[1] = to_value(v1, call.allocator, call.ctx)
@@ -599,6 +780,13 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         return res, {}
                     } else {
                         v0, v1, v2, v3 := h.fn(call.user)
+                        if call != nil && call.io != nil {
+                            push_result_io(call, v0)
+                            push_result_io(call, v1)
+                            push_result_io(call, v2)
+                            push_result_io(call, v3)
+                            return nil, {}
+                        }
                         res := result_list(call, 4)
                         res[0] = to_value(v0, call.allocator, call.ctx)
                         res[1] = to_value(v1, call.allocator, call.ctx)
@@ -616,6 +804,10 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                 if !ok0 { return nil, arg_error(0) }
                 when NRETS == 0 {
                     h.fn(a0)
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0)
                         if io_n == 0 { return nil, {} }
                         res := result_list(call, io_n)
@@ -628,6 +820,10 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                     when R0 == Error {
                         e := h.fn(a0)
                         if e.message != "" { return nil, e }
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0)
                         if io_n == 0 { return nil, {} }
                         res := result_list(call, io_n)
@@ -636,6 +832,11 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         return res, {}
                     } else {
                         v0 := h.fn(a0)
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            push_result_io(call, v0)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0)
                         res := result_list(call, io_n + 1)
                         ri := 0
@@ -650,6 +851,11 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                     when R1 == Error {
                         v0, e := h.fn(a0)
                         if e.message != "" { return nil, e }
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            push_result_io(call, v0)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0)
                         res := result_list(call, io_n + 1)
                         ri := 0
@@ -658,6 +864,12 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         return res, {}
                     } else {
                         v0, v1 := h.fn(a0)
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            push_result_io(call, v0)
+                            push_result_io(call, v1)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0)
                         res := result_list(call, io_n + 2)
                         ri := 0
@@ -674,6 +886,12 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                     when R2 == Error {
                         v0, v1, e := h.fn(a0)
                         if e.message != "" { return nil, e }
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            push_result_io(call, v0)
+                            push_result_io(call, v1)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0)
                         res := result_list(call, io_n + 2)
                         ri := 0
@@ -683,6 +901,13 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         return res, {}
                     } else {
                         v0, v1, v2 := h.fn(a0)
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            push_result_io(call, v0)
+                            push_result_io(call, v1)
+                            push_result_io(call, v2)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0)
                         res := result_list(call, io_n + 3)
                         ri := 0
@@ -701,6 +926,13 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                     when R3 == Error {
                         v0, v1, v2, e := h.fn(a0)
                         if e.message != "" { return nil, e }
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            push_result_io(call, v0)
+                            push_result_io(call, v1)
+                            push_result_io(call, v2)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0)
                         res := result_list(call, io_n + 3)
                         ri := 0
@@ -711,6 +943,14 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         return res, {}
                     } else {
                         v0, v1, v2, v3 := h.fn(a0)
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            push_result_io(call, v0)
+                            push_result_io(call, v1)
+                            push_result_io(call, v2)
+                            push_result_io(call, v3)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0)
                         res := result_list(call, io_n + 4)
                         ri := 0
@@ -746,6 +986,10 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return nil, {}
                         } else {
                             v0 := h.fn(call, call.loc)
+                            if call != nil && call.io != nil {
+                                push_result_io(call, v0)
+                                return nil, {}
+                            }
                             res := result_list(call, 1)
                             res[0] = to_value(v0, call.allocator, call.ctx)
                             return res, {}
@@ -757,11 +1001,20 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R1 == Error {
                             v0, e := h.fn(call, call.loc)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                push_result_io(call, v0)
+                                return nil, {}
+                            }
                             res := result_list(call, 1)
                             res[0] = to_value(v0, call.allocator, call.ctx)
                             return res, {}
                         } else {
                             v0, v1 := h.fn(call, call.loc)
+                            if call != nil && call.io != nil {
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                return nil, {}
+                            }
                             res := result_list(call, 2)
                             res[0] = to_value(v0, call.allocator, call.ctx)
                             res[1] = to_value(v1, call.allocator, call.ctx)
@@ -775,12 +1028,23 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R2 == Error {
                             v0, v1, e := h.fn(call, call.loc)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                return nil, {}
+                            }
                             res := result_list(call, 2)
                             res[0] = to_value(v0, call.allocator, call.ctx)
                             res[1] = to_value(v1, call.allocator, call.ctx)
                             return res, {}
                         } else {
                             v0, v1, v2 := h.fn(call, call.loc)
+                            if call != nil && call.io != nil {
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                push_result_io(call, v2)
+                                return nil, {}
+                            }
                             res := result_list(call, 3)
                             res[0] = to_value(v0, call.allocator, call.ctx)
                             res[1] = to_value(v1, call.allocator, call.ctx)
@@ -796,6 +1060,12 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R3 == Error {
                             v0, v1, v2, e := h.fn(call, call.loc)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                push_result_io(call, v2)
+                                return nil, {}
+                            }
                             res := result_list(call, 3)
                             res[0] = to_value(v0, call.allocator, call.ctx)
                             res[1] = to_value(v1, call.allocator, call.ctx)
@@ -803,6 +1073,13 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0, v1, v2, v3 := h.fn(call, call.loc)
+                            if call != nil && call.io != nil {
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                push_result_io(call, v2)
+                                push_result_io(call, v3)
+                                return nil, {}
+                            }
                             res := result_list(call, 4)
                             res[0] = to_value(v0, call.allocator, call.ctx)
                             res[1] = to_value(v1, call.allocator, call.ctx)
@@ -827,6 +1104,10 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return nil, {}
                         } else {
                             v0 := h.fn(call, call.user)
+                            if call != nil && call.io != nil {
+                                push_result_io(call, v0)
+                                return nil, {}
+                            }
                             res := result_list(call, 1)
                             res[0] = to_value(v0, call.allocator, call.ctx)
                             return res, {}
@@ -838,11 +1119,20 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R1 == Error {
                             v0, e := h.fn(call, call.user)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                push_result_io(call, v0)
+                                return nil, {}
+                            }
                             res := result_list(call, 1)
                             res[0] = to_value(v0, call.allocator, call.ctx)
                             return res, {}
                         } else {
                             v0, v1 := h.fn(call, call.user)
+                            if call != nil && call.io != nil {
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                return nil, {}
+                            }
                             res := result_list(call, 2)
                             res[0] = to_value(v0, call.allocator, call.ctx)
                             res[1] = to_value(v1, call.allocator, call.ctx)
@@ -856,12 +1146,23 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R2 == Error {
                             v0, v1, e := h.fn(call, call.user)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                return nil, {}
+                            }
                             res := result_list(call, 2)
                             res[0] = to_value(v0, call.allocator, call.ctx)
                             res[1] = to_value(v1, call.allocator, call.ctx)
                             return res, {}
                         } else {
                             v0, v1, v2 := h.fn(call, call.user)
+                            if call != nil && call.io != nil {
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                push_result_io(call, v2)
+                                return nil, {}
+                            }
                             res := result_list(call, 3)
                             res[0] = to_value(v0, call.allocator, call.ctx)
                             res[1] = to_value(v1, call.allocator, call.ctx)
@@ -877,6 +1178,12 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R3 == Error {
                             v0, v1, v2, e := h.fn(call, call.user)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                push_result_io(call, v2)
+                                return nil, {}
+                            }
                             res := result_list(call, 3)
                             res[0] = to_value(v0, call.allocator, call.ctx)
                             res[1] = to_value(v1, call.allocator, call.ctx)
@@ -884,6 +1191,13 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0, v1, v2, v3 := h.fn(call, call.user)
+                            if call != nil && call.io != nil {
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                push_result_io(call, v2)
+                                push_result_io(call, v3)
+                                return nil, {}
+                            }
                             res := result_list(call, 4)
                             res[0] = to_value(v0, call.allocator, call.ctx)
                             res[1] = to_value(v1, call.allocator, call.ctx)
@@ -901,6 +1215,10 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                     if !ok1 { return nil, arg_error(0) }
                     when NRETS == 0 {
                         h.fn(call, a1)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1)
                             if io_n == 0 { return nil, {} }
                             res := result_list(call, io_n)
@@ -913,6 +1231,10 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R0 == Error {
                             e := h.fn(call, a1)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1)
                             if io_n == 0 { return nil, {} }
                             res := result_list(call, io_n)
@@ -921,6 +1243,11 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0 := h.fn(call, a1)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                push_result_io(call, v0)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1)
                             res := result_list(call, io_n + 1)
                             ri := 0
@@ -935,6 +1262,11 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R1 == Error {
                             v0, e := h.fn(call, a1)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                push_result_io(call, v0)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1)
                             res := result_list(call, io_n + 1)
                             ri := 0
@@ -943,6 +1275,12 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0, v1 := h.fn(call, a1)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1)
                             res := result_list(call, io_n + 2)
                             ri := 0
@@ -959,6 +1297,12 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R2 == Error {
                             v0, v1, e := h.fn(call, a1)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1)
                             res := result_list(call, io_n + 2)
                             ri := 0
@@ -968,6 +1312,13 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0, v1, v2 := h.fn(call, a1)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                push_result_io(call, v2)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1)
                             res := result_list(call, io_n + 3)
                             ri := 0
@@ -986,6 +1337,13 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R3 == Error {
                             v0, v1, v2, e := h.fn(call, a1)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                push_result_io(call, v2)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1)
                             res := result_list(call, io_n + 3)
                             ri := 0
@@ -996,6 +1354,14 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0, v1, v2, v3 := h.fn(call, a1)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                push_result_io(call, v2)
+                                push_result_io(call, v3)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1)
                             res := result_list(call, io_n + 4)
                             ri := 0
@@ -1026,6 +1392,10 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return nil, {}
                         } else {
                             v0 := h.fn(call.ctx, call.loc)
+                            if call != nil && call.io != nil {
+                                push_result_io(call, v0)
+                                return nil, {}
+                            }
                             res := result_list(call, 1)
                             res[0] = to_value(v0, call.allocator, call.ctx)
                             return res, {}
@@ -1037,11 +1407,20 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R1 == Error {
                             v0, e := h.fn(call.ctx, call.loc)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                push_result_io(call, v0)
+                                return nil, {}
+                            }
                             res := result_list(call, 1)
                             res[0] = to_value(v0, call.allocator, call.ctx)
                             return res, {}
                         } else {
                             v0, v1 := h.fn(call.ctx, call.loc)
+                            if call != nil && call.io != nil {
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                return nil, {}
+                            }
                             res := result_list(call, 2)
                             res[0] = to_value(v0, call.allocator, call.ctx)
                             res[1] = to_value(v1, call.allocator, call.ctx)
@@ -1055,12 +1434,23 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R2 == Error {
                             v0, v1, e := h.fn(call.ctx, call.loc)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                return nil, {}
+                            }
                             res := result_list(call, 2)
                             res[0] = to_value(v0, call.allocator, call.ctx)
                             res[1] = to_value(v1, call.allocator, call.ctx)
                             return res, {}
                         } else {
                             v0, v1, v2 := h.fn(call.ctx, call.loc)
+                            if call != nil && call.io != nil {
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                push_result_io(call, v2)
+                                return nil, {}
+                            }
                             res := result_list(call, 3)
                             res[0] = to_value(v0, call.allocator, call.ctx)
                             res[1] = to_value(v1, call.allocator, call.ctx)
@@ -1076,6 +1466,12 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R3 == Error {
                             v0, v1, v2, e := h.fn(call.ctx, call.loc)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                push_result_io(call, v2)
+                                return nil, {}
+                            }
                             res := result_list(call, 3)
                             res[0] = to_value(v0, call.allocator, call.ctx)
                             res[1] = to_value(v1, call.allocator, call.ctx)
@@ -1083,6 +1479,13 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0, v1, v2, v3 := h.fn(call.ctx, call.loc)
+                            if call != nil && call.io != nil {
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                push_result_io(call, v2)
+                                push_result_io(call, v3)
+                                return nil, {}
+                            }
                             res := result_list(call, 4)
                             res[0] = to_value(v0, call.allocator, call.ctx)
                             res[1] = to_value(v1, call.allocator, call.ctx)
@@ -1107,6 +1510,10 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return nil, {}
                         } else {
                             v0 := h.fn(call.ctx, call.user)
+                            if call != nil && call.io != nil {
+                                push_result_io(call, v0)
+                                return nil, {}
+                            }
                             res := result_list(call, 1)
                             res[0] = to_value(v0, call.allocator, call.ctx)
                             return res, {}
@@ -1118,11 +1525,20 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R1 == Error {
                             v0, e := h.fn(call.ctx, call.user)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                push_result_io(call, v0)
+                                return nil, {}
+                            }
                             res := result_list(call, 1)
                             res[0] = to_value(v0, call.allocator, call.ctx)
                             return res, {}
                         } else {
                             v0, v1 := h.fn(call.ctx, call.user)
+                            if call != nil && call.io != nil {
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                return nil, {}
+                            }
                             res := result_list(call, 2)
                             res[0] = to_value(v0, call.allocator, call.ctx)
                             res[1] = to_value(v1, call.allocator, call.ctx)
@@ -1136,12 +1552,23 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R2 == Error {
                             v0, v1, e := h.fn(call.ctx, call.user)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                return nil, {}
+                            }
                             res := result_list(call, 2)
                             res[0] = to_value(v0, call.allocator, call.ctx)
                             res[1] = to_value(v1, call.allocator, call.ctx)
                             return res, {}
                         } else {
                             v0, v1, v2 := h.fn(call.ctx, call.user)
+                            if call != nil && call.io != nil {
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                push_result_io(call, v2)
+                                return nil, {}
+                            }
                             res := result_list(call, 3)
                             res[0] = to_value(v0, call.allocator, call.ctx)
                             res[1] = to_value(v1, call.allocator, call.ctx)
@@ -1157,6 +1584,12 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R3 == Error {
                             v0, v1, v2, e := h.fn(call.ctx, call.user)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                push_result_io(call, v2)
+                                return nil, {}
+                            }
                             res := result_list(call, 3)
                             res[0] = to_value(v0, call.allocator, call.ctx)
                             res[1] = to_value(v1, call.allocator, call.ctx)
@@ -1164,6 +1597,13 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0, v1, v2, v3 := h.fn(call.ctx, call.user)
+                            if call != nil && call.io != nil {
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                push_result_io(call, v2)
+                                push_result_io(call, v3)
+                                return nil, {}
+                            }
                             res := result_list(call, 4)
                             res[0] = to_value(v0, call.allocator, call.ctx)
                             res[1] = to_value(v1, call.allocator, call.ctx)
@@ -1181,6 +1621,10 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                     if !ok1 { return nil, arg_error(0) }
                     when NRETS == 0 {
                         h.fn(call.ctx, a1)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1)
                             if io_n == 0 { return nil, {} }
                             res := result_list(call, io_n)
@@ -1193,6 +1637,10 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R0 == Error {
                             e := h.fn(call.ctx, a1)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1)
                             if io_n == 0 { return nil, {} }
                             res := result_list(call, io_n)
@@ -1201,6 +1649,11 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0 := h.fn(call.ctx, a1)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                push_result_io(call, v0)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1)
                             res := result_list(call, io_n + 1)
                             ri := 0
@@ -1215,6 +1668,11 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R1 == Error {
                             v0, e := h.fn(call.ctx, a1)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                push_result_io(call, v0)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1)
                             res := result_list(call, io_n + 1)
                             ri := 0
@@ -1223,6 +1681,12 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0, v1 := h.fn(call.ctx, a1)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1)
                             res := result_list(call, io_n + 2)
                             ri := 0
@@ -1239,6 +1703,12 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R2 == Error {
                             v0, v1, e := h.fn(call.ctx, a1)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1)
                             res := result_list(call, io_n + 2)
                             ri := 0
@@ -1248,6 +1718,13 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0, v1, v2 := h.fn(call.ctx, a1)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                push_result_io(call, v2)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1)
                             res := result_list(call, io_n + 3)
                             ri := 0
@@ -1266,6 +1743,13 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R3 == Error {
                             v0, v1, v2, e := h.fn(call.ctx, a1)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                push_result_io(call, v2)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1)
                             res := result_list(call, io_n + 3)
                             ri := 0
@@ -1276,6 +1760,14 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0, v1, v2, v3 := h.fn(call.ctx, a1)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                push_result_io(call, v2)
+                                push_result_io(call, v3)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1)
                             res := result_list(call, io_n + 4)
                             ri := 0
@@ -1300,6 +1792,10 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                 if !ok0 { return nil, arg_error(0) }
                 when NRETS == 0 {
                     h.fn(a0, call.loc)
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0)
                         if io_n == 0 { return nil, {} }
                         res := result_list(call, io_n)
@@ -1312,6 +1808,10 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                     when R0 == Error {
                         e := h.fn(a0, call.loc)
                         if e.message != "" { return nil, e }
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0)
                         if io_n == 0 { return nil, {} }
                         res := result_list(call, io_n)
@@ -1320,6 +1820,11 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         return res, {}
                     } else {
                         v0 := h.fn(a0, call.loc)
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            push_result_io(call, v0)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0)
                         res := result_list(call, io_n + 1)
                         ri := 0
@@ -1334,6 +1839,11 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                     when R1 == Error {
                         v0, e := h.fn(a0, call.loc)
                         if e.message != "" { return nil, e }
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            push_result_io(call, v0)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0)
                         res := result_list(call, io_n + 1)
                         ri := 0
@@ -1342,6 +1852,12 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         return res, {}
                     } else {
                         v0, v1 := h.fn(a0, call.loc)
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            push_result_io(call, v0)
+                            push_result_io(call, v1)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0)
                         res := result_list(call, io_n + 2)
                         ri := 0
@@ -1358,6 +1874,12 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                     when R2 == Error {
                         v0, v1, e := h.fn(a0, call.loc)
                         if e.message != "" { return nil, e }
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            push_result_io(call, v0)
+                            push_result_io(call, v1)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0)
                         res := result_list(call, io_n + 2)
                         ri := 0
@@ -1367,6 +1889,13 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         return res, {}
                     } else {
                         v0, v1, v2 := h.fn(a0, call.loc)
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            push_result_io(call, v0)
+                            push_result_io(call, v1)
+                            push_result_io(call, v2)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0)
                         res := result_list(call, io_n + 3)
                         ri := 0
@@ -1385,6 +1914,13 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                     when R3 == Error {
                         v0, v1, v2, e := h.fn(a0, call.loc)
                         if e.message != "" { return nil, e }
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            push_result_io(call, v0)
+                            push_result_io(call, v1)
+                            push_result_io(call, v2)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0)
                         res := result_list(call, io_n + 3)
                         ri := 0
@@ -1395,6 +1931,14 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         return res, {}
                     } else {
                         v0, v1, v2, v3 := h.fn(a0, call.loc)
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            push_result_io(call, v0)
+                            push_result_io(call, v1)
+                            push_result_io(call, v2)
+                            push_result_io(call, v3)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0)
                         res := result_list(call, io_n + 4)
                         ri := 0
@@ -1415,6 +1959,10 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                 if !ok0 { return nil, arg_error(0) }
                 when NRETS == 0 {
                     h.fn(a0, call.user)
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0)
                         if io_n == 0 { return nil, {} }
                         res := result_list(call, io_n)
@@ -1427,6 +1975,10 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                     when R0 == Error {
                         e := h.fn(a0, call.user)
                         if e.message != "" { return nil, e }
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0)
                         if io_n == 0 { return nil, {} }
                         res := result_list(call, io_n)
@@ -1435,6 +1987,11 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         return res, {}
                     } else {
                         v0 := h.fn(a0, call.user)
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            push_result_io(call, v0)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0)
                         res := result_list(call, io_n + 1)
                         ri := 0
@@ -1449,6 +2006,11 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                     when R1 == Error {
                         v0, e := h.fn(a0, call.user)
                         if e.message != "" { return nil, e }
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            push_result_io(call, v0)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0)
                         res := result_list(call, io_n + 1)
                         ri := 0
@@ -1457,6 +2019,12 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         return res, {}
                     } else {
                         v0, v1 := h.fn(a0, call.user)
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            push_result_io(call, v0)
+                            push_result_io(call, v1)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0)
                         res := result_list(call, io_n + 2)
                         ri := 0
@@ -1473,6 +2041,12 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                     when R2 == Error {
                         v0, v1, e := h.fn(a0, call.user)
                         if e.message != "" { return nil, e }
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            push_result_io(call, v0)
+                            push_result_io(call, v1)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0)
                         res := result_list(call, io_n + 2)
                         ri := 0
@@ -1482,6 +2056,13 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         return res, {}
                     } else {
                         v0, v1, v2 := h.fn(a0, call.user)
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            push_result_io(call, v0)
+                            push_result_io(call, v1)
+                            push_result_io(call, v2)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0)
                         res := result_list(call, io_n + 3)
                         ri := 0
@@ -1500,6 +2081,13 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                     when R3 == Error {
                         v0, v1, v2, e := h.fn(a0, call.user)
                         if e.message != "" { return nil, e }
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            push_result_io(call, v0)
+                            push_result_io(call, v1)
+                            push_result_io(call, v2)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0)
                         res := result_list(call, io_n + 3)
                         ri := 0
@@ -1510,6 +2098,14 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         return res, {}
                     } else {
                         v0, v1, v2, v3 := h.fn(a0, call.user)
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            push_result_io(call, v0)
+                            push_result_io(call, v1)
+                            push_result_io(call, v2)
+                            push_result_io(call, v3)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0)
                         res := result_list(call, io_n + 4)
                         ri := 0
@@ -1533,6 +2129,11 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                 if !ok1 { return nil, arg_error(1) }
                 when NRETS == 0 {
                     h.fn(a0, a1)
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1)
                         if io_n == 0 { return nil, {} }
                         res := result_list(call, io_n)
@@ -1546,6 +2147,11 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                     when R0 == Error {
                         e := h.fn(a0, a1)
                         if e.message != "" { return nil, e }
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1)
                         if io_n == 0 { return nil, {} }
                         res := result_list(call, io_n)
@@ -1555,6 +2161,12 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         return res, {}
                     } else {
                         v0 := h.fn(a0, a1)
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            push_result_io(call, v0)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1)
                         res := result_list(call, io_n + 1)
                         ri := 0
@@ -1570,6 +2182,12 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                     when R1 == Error {
                         v0, e := h.fn(a0, a1)
                         if e.message != "" { return nil, e }
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            push_result_io(call, v0)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1)
                         res := result_list(call, io_n + 1)
                         ri := 0
@@ -1579,6 +2197,13 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         return res, {}
                     } else {
                         v0, v1 := h.fn(a0, a1)
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            push_result_io(call, v0)
+                            push_result_io(call, v1)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1)
                         res := result_list(call, io_n + 2)
                         ri := 0
@@ -1596,6 +2221,13 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                     when R2 == Error {
                         v0, v1, e := h.fn(a0, a1)
                         if e.message != "" { return nil, e }
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            push_result_io(call, v0)
+                            push_result_io(call, v1)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1)
                         res := result_list(call, io_n + 2)
                         ri := 0
@@ -1606,6 +2238,14 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         return res, {}
                     } else {
                         v0, v1, v2 := h.fn(a0, a1)
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            push_result_io(call, v0)
+                            push_result_io(call, v1)
+                            push_result_io(call, v2)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1)
                         res := result_list(call, io_n + 3)
                         ri := 0
@@ -1625,6 +2265,14 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                     when R3 == Error {
                         v0, v1, v2, e := h.fn(a0, a1)
                         if e.message != "" { return nil, e }
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            push_result_io(call, v0)
+                            push_result_io(call, v1)
+                            push_result_io(call, v2)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1)
                         res := result_list(call, io_n + 3)
                         ri := 0
@@ -1636,6 +2284,15 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         return res, {}
                     } else {
                         v0, v1, v2, v3 := h.fn(a0, a1)
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            push_result_io(call, v0)
+                            push_result_io(call, v1)
+                            push_result_io(call, v2)
+                            push_result_io(call, v3)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1)
                         res := result_list(call, io_n + 4)
                         ri := 0
@@ -1665,6 +2322,10 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                     if !ok1 { return nil, arg_error(0) }
                     when NRETS == 0 {
                         h.fn(call, a1, call.loc)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1)
                             if io_n == 0 { return nil, {} }
                             res := result_list(call, io_n)
@@ -1677,6 +2338,10 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R0 == Error {
                             e := h.fn(call, a1, call.loc)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1)
                             if io_n == 0 { return nil, {} }
                             res := result_list(call, io_n)
@@ -1685,6 +2350,11 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0 := h.fn(call, a1, call.loc)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                push_result_io(call, v0)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1)
                             res := result_list(call, io_n + 1)
                             ri := 0
@@ -1699,6 +2369,11 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R1 == Error {
                             v0, e := h.fn(call, a1, call.loc)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                push_result_io(call, v0)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1)
                             res := result_list(call, io_n + 1)
                             ri := 0
@@ -1707,6 +2382,12 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0, v1 := h.fn(call, a1, call.loc)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1)
                             res := result_list(call, io_n + 2)
                             ri := 0
@@ -1723,6 +2404,12 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R2 == Error {
                             v0, v1, e := h.fn(call, a1, call.loc)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1)
                             res := result_list(call, io_n + 2)
                             ri := 0
@@ -1732,6 +2419,13 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0, v1, v2 := h.fn(call, a1, call.loc)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                push_result_io(call, v2)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1)
                             res := result_list(call, io_n + 3)
                             ri := 0
@@ -1750,6 +2444,13 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R3 == Error {
                             v0, v1, v2, e := h.fn(call, a1, call.loc)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                push_result_io(call, v2)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1)
                             res := result_list(call, io_n + 3)
                             ri := 0
@@ -1760,6 +2461,14 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0, v1, v2, v3 := h.fn(call, a1, call.loc)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                push_result_io(call, v2)
+                                push_result_io(call, v3)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1)
                             res := result_list(call, io_n + 4)
                             ri := 0
@@ -1780,6 +2489,10 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                     if !ok1 { return nil, arg_error(0) }
                     when NRETS == 0 {
                         h.fn(call, a1, call.user)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1)
                             if io_n == 0 { return nil, {} }
                             res := result_list(call, io_n)
@@ -1792,6 +2505,10 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R0 == Error {
                             e := h.fn(call, a1, call.user)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1)
                             if io_n == 0 { return nil, {} }
                             res := result_list(call, io_n)
@@ -1800,6 +2517,11 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0 := h.fn(call, a1, call.user)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                push_result_io(call, v0)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1)
                             res := result_list(call, io_n + 1)
                             ri := 0
@@ -1814,6 +2536,11 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R1 == Error {
                             v0, e := h.fn(call, a1, call.user)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                push_result_io(call, v0)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1)
                             res := result_list(call, io_n + 1)
                             ri := 0
@@ -1822,6 +2549,12 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0, v1 := h.fn(call, a1, call.user)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1)
                             res := result_list(call, io_n + 2)
                             ri := 0
@@ -1838,6 +2571,12 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R2 == Error {
                             v0, v1, e := h.fn(call, a1, call.user)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1)
                             res := result_list(call, io_n + 2)
                             ri := 0
@@ -1847,6 +2586,13 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0, v1, v2 := h.fn(call, a1, call.user)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                push_result_io(call, v2)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1)
                             res := result_list(call, io_n + 3)
                             ri := 0
@@ -1865,6 +2611,13 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R3 == Error {
                             v0, v1, v2, e := h.fn(call, a1, call.user)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                push_result_io(call, v2)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1)
                             res := result_list(call, io_n + 3)
                             ri := 0
@@ -1875,6 +2628,14 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0, v1, v2, v3 := h.fn(call, a1, call.user)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                push_result_io(call, v2)
+                                push_result_io(call, v3)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1)
                             res := result_list(call, io_n + 4)
                             ri := 0
@@ -1898,6 +2659,11 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                     if !ok2 { return nil, arg_error(1) }
                     when NRETS == 0 {
                         h.fn(call, a1, a2)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2)
                             if io_n == 0 { return nil, {} }
                             res := result_list(call, io_n)
@@ -1911,6 +2677,11 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R0 == Error {
                             e := h.fn(call, a1, a2)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2)
                             if io_n == 0 { return nil, {} }
                             res := result_list(call, io_n)
@@ -1920,6 +2691,12 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0 := h.fn(call, a1, a2)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                push_result_io(call, v0)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2)
                             res := result_list(call, io_n + 1)
                             ri := 0
@@ -1935,6 +2712,12 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R1 == Error {
                             v0, e := h.fn(call, a1, a2)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                push_result_io(call, v0)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2)
                             res := result_list(call, io_n + 1)
                             ri := 0
@@ -1944,6 +2727,13 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0, v1 := h.fn(call, a1, a2)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2)
                             res := result_list(call, io_n + 2)
                             ri := 0
@@ -1961,6 +2751,13 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R2 == Error {
                             v0, v1, e := h.fn(call, a1, a2)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2)
                             res := result_list(call, io_n + 2)
                             ri := 0
@@ -1971,6 +2768,14 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0, v1, v2 := h.fn(call, a1, a2)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                push_result_io(call, v2)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2)
                             res := result_list(call, io_n + 3)
                             ri := 0
@@ -1990,6 +2795,14 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R3 == Error {
                             v0, v1, v2, e := h.fn(call, a1, a2)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                push_result_io(call, v2)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2)
                             res := result_list(call, io_n + 3)
                             ri := 0
@@ -2001,6 +2814,15 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0, v1, v2, v3 := h.fn(call, a1, a2)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                push_result_io(call, v2)
+                                push_result_io(call, v3)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2)
                             res := result_list(call, io_n + 4)
                             ri := 0
@@ -2025,6 +2847,10 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                     if !ok1 { return nil, arg_error(0) }
                     when NRETS == 0 {
                         h.fn(call.ctx, a1, call.loc)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1)
                             if io_n == 0 { return nil, {} }
                             res := result_list(call, io_n)
@@ -2037,6 +2863,10 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R0 == Error {
                             e := h.fn(call.ctx, a1, call.loc)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1)
                             if io_n == 0 { return nil, {} }
                             res := result_list(call, io_n)
@@ -2045,6 +2875,11 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0 := h.fn(call.ctx, a1, call.loc)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                push_result_io(call, v0)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1)
                             res := result_list(call, io_n + 1)
                             ri := 0
@@ -2059,6 +2894,11 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R1 == Error {
                             v0, e := h.fn(call.ctx, a1, call.loc)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                push_result_io(call, v0)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1)
                             res := result_list(call, io_n + 1)
                             ri := 0
@@ -2067,6 +2907,12 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0, v1 := h.fn(call.ctx, a1, call.loc)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1)
                             res := result_list(call, io_n + 2)
                             ri := 0
@@ -2083,6 +2929,12 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R2 == Error {
                             v0, v1, e := h.fn(call.ctx, a1, call.loc)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1)
                             res := result_list(call, io_n + 2)
                             ri := 0
@@ -2092,6 +2944,13 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0, v1, v2 := h.fn(call.ctx, a1, call.loc)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                push_result_io(call, v2)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1)
                             res := result_list(call, io_n + 3)
                             ri := 0
@@ -2110,6 +2969,13 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R3 == Error {
                             v0, v1, v2, e := h.fn(call.ctx, a1, call.loc)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                push_result_io(call, v2)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1)
                             res := result_list(call, io_n + 3)
                             ri := 0
@@ -2120,6 +2986,14 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0, v1, v2, v3 := h.fn(call.ctx, a1, call.loc)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                push_result_io(call, v2)
+                                push_result_io(call, v3)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1)
                             res := result_list(call, io_n + 4)
                             ri := 0
@@ -2140,6 +3014,10 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                     if !ok1 { return nil, arg_error(0) }
                     when NRETS == 0 {
                         h.fn(call.ctx, a1, call.user)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1)
                             if io_n == 0 { return nil, {} }
                             res := result_list(call, io_n)
@@ -2152,6 +3030,10 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R0 == Error {
                             e := h.fn(call.ctx, a1, call.user)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1)
                             if io_n == 0 { return nil, {} }
                             res := result_list(call, io_n)
@@ -2160,6 +3042,11 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0 := h.fn(call.ctx, a1, call.user)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                push_result_io(call, v0)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1)
                             res := result_list(call, io_n + 1)
                             ri := 0
@@ -2174,6 +3061,11 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R1 == Error {
                             v0, e := h.fn(call.ctx, a1, call.user)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                push_result_io(call, v0)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1)
                             res := result_list(call, io_n + 1)
                             ri := 0
@@ -2182,6 +3074,12 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0, v1 := h.fn(call.ctx, a1, call.user)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1)
                             res := result_list(call, io_n + 2)
                             ri := 0
@@ -2198,6 +3096,12 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R2 == Error {
                             v0, v1, e := h.fn(call.ctx, a1, call.user)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1)
                             res := result_list(call, io_n + 2)
                             ri := 0
@@ -2207,6 +3111,13 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0, v1, v2 := h.fn(call.ctx, a1, call.user)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                push_result_io(call, v2)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1)
                             res := result_list(call, io_n + 3)
                             ri := 0
@@ -2225,6 +3136,13 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R3 == Error {
                             v0, v1, v2, e := h.fn(call.ctx, a1, call.user)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                push_result_io(call, v2)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1)
                             res := result_list(call, io_n + 3)
                             ri := 0
@@ -2235,6 +3153,14 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0, v1, v2, v3 := h.fn(call.ctx, a1, call.user)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                push_result_io(call, v2)
+                                push_result_io(call, v3)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1)
                             res := result_list(call, io_n + 4)
                             ri := 0
@@ -2258,6 +3184,11 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                     if !ok2 { return nil, arg_error(1) }
                     when NRETS == 0 {
                         h.fn(call.ctx, a1, a2)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2)
                             if io_n == 0 { return nil, {} }
                             res := result_list(call, io_n)
@@ -2271,6 +3202,11 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R0 == Error {
                             e := h.fn(call.ctx, a1, a2)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2)
                             if io_n == 0 { return nil, {} }
                             res := result_list(call, io_n)
@@ -2280,6 +3216,12 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0 := h.fn(call.ctx, a1, a2)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                push_result_io(call, v0)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2)
                             res := result_list(call, io_n + 1)
                             ri := 0
@@ -2295,6 +3237,12 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R1 == Error {
                             v0, e := h.fn(call.ctx, a1, a2)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                push_result_io(call, v0)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2)
                             res := result_list(call, io_n + 1)
                             ri := 0
@@ -2304,6 +3252,13 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0, v1 := h.fn(call.ctx, a1, a2)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2)
                             res := result_list(call, io_n + 2)
                             ri := 0
@@ -2321,6 +3276,13 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R2 == Error {
                             v0, v1, e := h.fn(call.ctx, a1, a2)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2)
                             res := result_list(call, io_n + 2)
                             ri := 0
@@ -2331,6 +3293,14 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0, v1, v2 := h.fn(call.ctx, a1, a2)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                push_result_io(call, v2)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2)
                             res := result_list(call, io_n + 3)
                             ri := 0
@@ -2350,6 +3320,14 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R3 == Error {
                             v0, v1, v2, e := h.fn(call.ctx, a1, a2)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                push_result_io(call, v2)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2)
                             res := result_list(call, io_n + 3)
                             ri := 0
@@ -2361,6 +3339,15 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0, v1, v2, v3 := h.fn(call.ctx, a1, a2)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                push_result_io(call, v2)
+                                push_result_io(call, v3)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2)
                             res := result_list(call, io_n + 4)
                             ri := 0
@@ -2389,6 +3376,11 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                 if !ok1 { return nil, arg_error(1) }
                 when NRETS == 0 {
                     h.fn(a0, a1, call.loc)
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1)
                         if io_n == 0 { return nil, {} }
                         res := result_list(call, io_n)
@@ -2402,6 +3394,11 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                     when R0 == Error {
                         e := h.fn(a0, a1, call.loc)
                         if e.message != "" { return nil, e }
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1)
                         if io_n == 0 { return nil, {} }
                         res := result_list(call, io_n)
@@ -2411,6 +3408,12 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         return res, {}
                     } else {
                         v0 := h.fn(a0, a1, call.loc)
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            push_result_io(call, v0)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1)
                         res := result_list(call, io_n + 1)
                         ri := 0
@@ -2426,6 +3429,12 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                     when R1 == Error {
                         v0, e := h.fn(a0, a1, call.loc)
                         if e.message != "" { return nil, e }
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            push_result_io(call, v0)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1)
                         res := result_list(call, io_n + 1)
                         ri := 0
@@ -2435,6 +3444,13 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         return res, {}
                     } else {
                         v0, v1 := h.fn(a0, a1, call.loc)
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            push_result_io(call, v0)
+                            push_result_io(call, v1)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1)
                         res := result_list(call, io_n + 2)
                         ri := 0
@@ -2452,6 +3468,13 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                     when R2 == Error {
                         v0, v1, e := h.fn(a0, a1, call.loc)
                         if e.message != "" { return nil, e }
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            push_result_io(call, v0)
+                            push_result_io(call, v1)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1)
                         res := result_list(call, io_n + 2)
                         ri := 0
@@ -2462,6 +3485,14 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         return res, {}
                     } else {
                         v0, v1, v2 := h.fn(a0, a1, call.loc)
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            push_result_io(call, v0)
+                            push_result_io(call, v1)
+                            push_result_io(call, v2)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1)
                         res := result_list(call, io_n + 3)
                         ri := 0
@@ -2481,6 +3512,14 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                     when R3 == Error {
                         v0, v1, v2, e := h.fn(a0, a1, call.loc)
                         if e.message != "" { return nil, e }
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            push_result_io(call, v0)
+                            push_result_io(call, v1)
+                            push_result_io(call, v2)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1)
                         res := result_list(call, io_n + 3)
                         ri := 0
@@ -2492,6 +3531,15 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         return res, {}
                     } else {
                         v0, v1, v2, v3 := h.fn(a0, a1, call.loc)
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            push_result_io(call, v0)
+                            push_result_io(call, v1)
+                            push_result_io(call, v2)
+                            push_result_io(call, v3)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1)
                         res := result_list(call, io_n + 4)
                         ri := 0
@@ -2516,6 +3564,11 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                 if !ok1 { return nil, arg_error(1) }
                 when NRETS == 0 {
                     h.fn(a0, a1, call.user)
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1)
                         if io_n == 0 { return nil, {} }
                         res := result_list(call, io_n)
@@ -2529,6 +3582,11 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                     when R0 == Error {
                         e := h.fn(a0, a1, call.user)
                         if e.message != "" { return nil, e }
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1)
                         if io_n == 0 { return nil, {} }
                         res := result_list(call, io_n)
@@ -2538,6 +3596,12 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         return res, {}
                     } else {
                         v0 := h.fn(a0, a1, call.user)
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            push_result_io(call, v0)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1)
                         res := result_list(call, io_n + 1)
                         ri := 0
@@ -2553,6 +3617,12 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                     when R1 == Error {
                         v0, e := h.fn(a0, a1, call.user)
                         if e.message != "" { return nil, e }
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            push_result_io(call, v0)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1)
                         res := result_list(call, io_n + 1)
                         ri := 0
@@ -2562,6 +3632,13 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         return res, {}
                     } else {
                         v0, v1 := h.fn(a0, a1, call.user)
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            push_result_io(call, v0)
+                            push_result_io(call, v1)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1)
                         res := result_list(call, io_n + 2)
                         ri := 0
@@ -2579,6 +3656,13 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                     when R2 == Error {
                         v0, v1, e := h.fn(a0, a1, call.user)
                         if e.message != "" { return nil, e }
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            push_result_io(call, v0)
+                            push_result_io(call, v1)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1)
                         res := result_list(call, io_n + 2)
                         ri := 0
@@ -2589,6 +3673,14 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         return res, {}
                     } else {
                         v0, v1, v2 := h.fn(a0, a1, call.user)
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            push_result_io(call, v0)
+                            push_result_io(call, v1)
+                            push_result_io(call, v2)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1)
                         res := result_list(call, io_n + 3)
                         ri := 0
@@ -2608,6 +3700,14 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                     when R3 == Error {
                         v0, v1, v2, e := h.fn(a0, a1, call.user)
                         if e.message != "" { return nil, e }
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            push_result_io(call, v0)
+                            push_result_io(call, v1)
+                            push_result_io(call, v2)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1)
                         res := result_list(call, io_n + 3)
                         ri := 0
@@ -2619,6 +3719,15 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         return res, {}
                     } else {
                         v0, v1, v2, v3 := h.fn(a0, a1, call.user)
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            push_result_io(call, v0)
+                            push_result_io(call, v1)
+                            push_result_io(call, v2)
+                            push_result_io(call, v3)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1)
                         res := result_list(call, io_n + 4)
                         ri := 0
@@ -2646,6 +3755,12 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                 if !ok2 { return nil, arg_error(2) }
                 when NRETS == 0 {
                     h.fn(a0, a1, a2)
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2)
                         if io_n == 0 { return nil, {} }
                         res := result_list(call, io_n)
@@ -2660,6 +3775,12 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                     when R0 == Error {
                         e := h.fn(a0, a1, a2)
                         if e.message != "" { return nil, e }
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2)
                         if io_n == 0 { return nil, {} }
                         res := result_list(call, io_n)
@@ -2670,6 +3791,13 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         return res, {}
                     } else {
                         v0 := h.fn(a0, a1, a2)
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            push_result_io(call, v0)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2)
                         res := result_list(call, io_n + 1)
                         ri := 0
@@ -2686,6 +3814,13 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                     when R1 == Error {
                         v0, e := h.fn(a0, a1, a2)
                         if e.message != "" { return nil, e }
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            push_result_io(call, v0)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2)
                         res := result_list(call, io_n + 1)
                         ri := 0
@@ -2696,6 +3831,14 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         return res, {}
                     } else {
                         v0, v1 := h.fn(a0, a1, a2)
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            push_result_io(call, v0)
+                            push_result_io(call, v1)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2)
                         res := result_list(call, io_n + 2)
                         ri := 0
@@ -2714,6 +3857,14 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                     when R2 == Error {
                         v0, v1, e := h.fn(a0, a1, a2)
                         if e.message != "" { return nil, e }
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            push_result_io(call, v0)
+                            push_result_io(call, v1)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2)
                         res := result_list(call, io_n + 2)
                         ri := 0
@@ -2725,6 +3876,15 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         return res, {}
                     } else {
                         v0, v1, v2 := h.fn(a0, a1, a2)
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            push_result_io(call, v0)
+                            push_result_io(call, v1)
+                            push_result_io(call, v2)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2)
                         res := result_list(call, io_n + 3)
                         ri := 0
@@ -2745,6 +3905,15 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                     when R3 == Error {
                         v0, v1, v2, e := h.fn(a0, a1, a2)
                         if e.message != "" { return nil, e }
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            push_result_io(call, v0)
+                            push_result_io(call, v1)
+                            push_result_io(call, v2)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2)
                         res := result_list(call, io_n + 3)
                         ri := 0
@@ -2757,6 +3926,16 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         return res, {}
                     } else {
                         v0, v1, v2, v3 := h.fn(a0, a1, a2)
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            push_result_io(call, v0)
+                            push_result_io(call, v1)
+                            push_result_io(call, v2)
+                            push_result_io(call, v3)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2)
                         res := result_list(call, io_n + 4)
                         ri := 0
@@ -2790,6 +3969,11 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                     if !ok2 { return nil, arg_error(1) }
                     when NRETS == 0 {
                         h.fn(call, a1, a2, call.loc)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2)
                             if io_n == 0 { return nil, {} }
                             res := result_list(call, io_n)
@@ -2803,6 +3987,11 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R0 == Error {
                             e := h.fn(call, a1, a2, call.loc)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2)
                             if io_n == 0 { return nil, {} }
                             res := result_list(call, io_n)
@@ -2812,6 +4001,12 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0 := h.fn(call, a1, a2, call.loc)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                push_result_io(call, v0)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2)
                             res := result_list(call, io_n + 1)
                             ri := 0
@@ -2827,6 +4022,12 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R1 == Error {
                             v0, e := h.fn(call, a1, a2, call.loc)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                push_result_io(call, v0)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2)
                             res := result_list(call, io_n + 1)
                             ri := 0
@@ -2836,6 +4037,13 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0, v1 := h.fn(call, a1, a2, call.loc)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2)
                             res := result_list(call, io_n + 2)
                             ri := 0
@@ -2853,6 +4061,13 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R2 == Error {
                             v0, v1, e := h.fn(call, a1, a2, call.loc)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2)
                             res := result_list(call, io_n + 2)
                             ri := 0
@@ -2863,6 +4078,14 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0, v1, v2 := h.fn(call, a1, a2, call.loc)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                push_result_io(call, v2)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2)
                             res := result_list(call, io_n + 3)
                             ri := 0
@@ -2882,6 +4105,14 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R3 == Error {
                             v0, v1, v2, e := h.fn(call, a1, a2, call.loc)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                push_result_io(call, v2)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2)
                             res := result_list(call, io_n + 3)
                             ri := 0
@@ -2893,6 +4124,15 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0, v1, v2, v3 := h.fn(call, a1, a2, call.loc)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                push_result_io(call, v2)
+                                push_result_io(call, v3)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2)
                             res := result_list(call, io_n + 4)
                             ri := 0
@@ -2917,6 +4157,11 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                     if !ok2 { return nil, arg_error(1) }
                     when NRETS == 0 {
                         h.fn(call, a1, a2, call.user)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2)
                             if io_n == 0 { return nil, {} }
                             res := result_list(call, io_n)
@@ -2930,6 +4175,11 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R0 == Error {
                             e := h.fn(call, a1, a2, call.user)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2)
                             if io_n == 0 { return nil, {} }
                             res := result_list(call, io_n)
@@ -2939,6 +4189,12 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0 := h.fn(call, a1, a2, call.user)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                push_result_io(call, v0)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2)
                             res := result_list(call, io_n + 1)
                             ri := 0
@@ -2954,6 +4210,12 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R1 == Error {
                             v0, e := h.fn(call, a1, a2, call.user)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                push_result_io(call, v0)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2)
                             res := result_list(call, io_n + 1)
                             ri := 0
@@ -2963,6 +4225,13 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0, v1 := h.fn(call, a1, a2, call.user)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2)
                             res := result_list(call, io_n + 2)
                             ri := 0
@@ -2980,6 +4249,13 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R2 == Error {
                             v0, v1, e := h.fn(call, a1, a2, call.user)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2)
                             res := result_list(call, io_n + 2)
                             ri := 0
@@ -2990,6 +4266,14 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0, v1, v2 := h.fn(call, a1, a2, call.user)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                push_result_io(call, v2)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2)
                             res := result_list(call, io_n + 3)
                             ri := 0
@@ -3009,6 +4293,14 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R3 == Error {
                             v0, v1, v2, e := h.fn(call, a1, a2, call.user)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                push_result_io(call, v2)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2)
                             res := result_list(call, io_n + 3)
                             ri := 0
@@ -3020,6 +4312,15 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0, v1, v2, v3 := h.fn(call, a1, a2, call.user)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                push_result_io(call, v2)
+                                push_result_io(call, v3)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2)
                             res := result_list(call, io_n + 4)
                             ri := 0
@@ -3047,6 +4348,12 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                     if !ok3 { return nil, arg_error(2) }
                     when NRETS == 0 {
                         h.fn(call, a1, a2, a3)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3)
                             if io_n == 0 { return nil, {} }
                             res := result_list(call, io_n)
@@ -3061,6 +4368,12 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R0 == Error {
                             e := h.fn(call, a1, a2, a3)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3)
                             if io_n == 0 { return nil, {} }
                             res := result_list(call, io_n)
@@ -3071,6 +4384,13 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0 := h.fn(call, a1, a2, a3)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                push_result_io(call, v0)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3)
                             res := result_list(call, io_n + 1)
                             ri := 0
@@ -3087,6 +4407,13 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R1 == Error {
                             v0, e := h.fn(call, a1, a2, a3)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                push_result_io(call, v0)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3)
                             res := result_list(call, io_n + 1)
                             ri := 0
@@ -3097,6 +4424,14 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0, v1 := h.fn(call, a1, a2, a3)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3)
                             res := result_list(call, io_n + 2)
                             ri := 0
@@ -3115,6 +4450,14 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R2 == Error {
                             v0, v1, e := h.fn(call, a1, a2, a3)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3)
                             res := result_list(call, io_n + 2)
                             ri := 0
@@ -3126,6 +4469,15 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0, v1, v2 := h.fn(call, a1, a2, a3)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                push_result_io(call, v2)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3)
                             res := result_list(call, io_n + 3)
                             ri := 0
@@ -3146,6 +4498,15 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R3 == Error {
                             v0, v1, v2, e := h.fn(call, a1, a2, a3)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                push_result_io(call, v2)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3)
                             res := result_list(call, io_n + 3)
                             ri := 0
@@ -3158,6 +4519,16 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0, v1, v2, v3 := h.fn(call, a1, a2, a3)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                push_result_io(call, v2)
+                                push_result_io(call, v3)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3)
                             res := result_list(call, io_n + 4)
                             ri := 0
@@ -3186,6 +4557,11 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                     if !ok2 { return nil, arg_error(1) }
                     when NRETS == 0 {
                         h.fn(call.ctx, a1, a2, call.loc)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2)
                             if io_n == 0 { return nil, {} }
                             res := result_list(call, io_n)
@@ -3199,6 +4575,11 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R0 == Error {
                             e := h.fn(call.ctx, a1, a2, call.loc)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2)
                             if io_n == 0 { return nil, {} }
                             res := result_list(call, io_n)
@@ -3208,6 +4589,12 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0 := h.fn(call.ctx, a1, a2, call.loc)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                push_result_io(call, v0)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2)
                             res := result_list(call, io_n + 1)
                             ri := 0
@@ -3223,6 +4610,12 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R1 == Error {
                             v0, e := h.fn(call.ctx, a1, a2, call.loc)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                push_result_io(call, v0)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2)
                             res := result_list(call, io_n + 1)
                             ri := 0
@@ -3232,6 +4625,13 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0, v1 := h.fn(call.ctx, a1, a2, call.loc)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2)
                             res := result_list(call, io_n + 2)
                             ri := 0
@@ -3249,6 +4649,13 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R2 == Error {
                             v0, v1, e := h.fn(call.ctx, a1, a2, call.loc)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2)
                             res := result_list(call, io_n + 2)
                             ri := 0
@@ -3259,6 +4666,14 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0, v1, v2 := h.fn(call.ctx, a1, a2, call.loc)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                push_result_io(call, v2)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2)
                             res := result_list(call, io_n + 3)
                             ri := 0
@@ -3278,6 +4693,14 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R3 == Error {
                             v0, v1, v2, e := h.fn(call.ctx, a1, a2, call.loc)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                push_result_io(call, v2)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2)
                             res := result_list(call, io_n + 3)
                             ri := 0
@@ -3289,6 +4712,15 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0, v1, v2, v3 := h.fn(call.ctx, a1, a2, call.loc)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                push_result_io(call, v2)
+                                push_result_io(call, v3)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2)
                             res := result_list(call, io_n + 4)
                             ri := 0
@@ -3313,6 +4745,11 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                     if !ok2 { return nil, arg_error(1) }
                     when NRETS == 0 {
                         h.fn(call.ctx, a1, a2, call.user)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2)
                             if io_n == 0 { return nil, {} }
                             res := result_list(call, io_n)
@@ -3326,6 +4763,11 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R0 == Error {
                             e := h.fn(call.ctx, a1, a2, call.user)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2)
                             if io_n == 0 { return nil, {} }
                             res := result_list(call, io_n)
@@ -3335,6 +4777,12 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0 := h.fn(call.ctx, a1, a2, call.user)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                push_result_io(call, v0)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2)
                             res := result_list(call, io_n + 1)
                             ri := 0
@@ -3350,6 +4798,12 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R1 == Error {
                             v0, e := h.fn(call.ctx, a1, a2, call.user)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                push_result_io(call, v0)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2)
                             res := result_list(call, io_n + 1)
                             ri := 0
@@ -3359,6 +4813,13 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0, v1 := h.fn(call.ctx, a1, a2, call.user)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2)
                             res := result_list(call, io_n + 2)
                             ri := 0
@@ -3376,6 +4837,13 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R2 == Error {
                             v0, v1, e := h.fn(call.ctx, a1, a2, call.user)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2)
                             res := result_list(call, io_n + 2)
                             ri := 0
@@ -3386,6 +4854,14 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0, v1, v2 := h.fn(call.ctx, a1, a2, call.user)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                push_result_io(call, v2)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2)
                             res := result_list(call, io_n + 3)
                             ri := 0
@@ -3405,6 +4881,14 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R3 == Error {
                             v0, v1, v2, e := h.fn(call.ctx, a1, a2, call.user)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                push_result_io(call, v2)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2)
                             res := result_list(call, io_n + 3)
                             ri := 0
@@ -3416,6 +4900,15 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0, v1, v2, v3 := h.fn(call.ctx, a1, a2, call.user)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                push_result_io(call, v2)
+                                push_result_io(call, v3)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2)
                             res := result_list(call, io_n + 4)
                             ri := 0
@@ -3443,6 +4936,12 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                     if !ok3 { return nil, arg_error(2) }
                     when NRETS == 0 {
                         h.fn(call.ctx, a1, a2, a3)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3)
                             if io_n == 0 { return nil, {} }
                             res := result_list(call, io_n)
@@ -3457,6 +4956,12 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R0 == Error {
                             e := h.fn(call.ctx, a1, a2, a3)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3)
                             if io_n == 0 { return nil, {} }
                             res := result_list(call, io_n)
@@ -3467,6 +4972,13 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0 := h.fn(call.ctx, a1, a2, a3)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                push_result_io(call, v0)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3)
                             res := result_list(call, io_n + 1)
                             ri := 0
@@ -3483,6 +4995,13 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R1 == Error {
                             v0, e := h.fn(call.ctx, a1, a2, a3)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                push_result_io(call, v0)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3)
                             res := result_list(call, io_n + 1)
                             ri := 0
@@ -3493,6 +5012,14 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0, v1 := h.fn(call.ctx, a1, a2, a3)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3)
                             res := result_list(call, io_n + 2)
                             ri := 0
@@ -3511,6 +5038,14 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R2 == Error {
                             v0, v1, e := h.fn(call.ctx, a1, a2, a3)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3)
                             res := result_list(call, io_n + 2)
                             ri := 0
@@ -3522,6 +5057,15 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0, v1, v2 := h.fn(call.ctx, a1, a2, a3)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                push_result_io(call, v2)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3)
                             res := result_list(call, io_n + 3)
                             ri := 0
@@ -3542,6 +5086,15 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R3 == Error {
                             v0, v1, v2, e := h.fn(call.ctx, a1, a2, a3)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                push_result_io(call, v2)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3)
                             res := result_list(call, io_n + 3)
                             ri := 0
@@ -3554,6 +5107,16 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0, v1, v2, v3 := h.fn(call.ctx, a1, a2, a3)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                push_result_io(call, v2)
+                                push_result_io(call, v3)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3)
                             res := result_list(call, io_n + 4)
                             ri := 0
@@ -3586,6 +5149,12 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                 if !ok2 { return nil, arg_error(2) }
                 when NRETS == 0 {
                     h.fn(a0, a1, a2, call.loc)
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2)
                         if io_n == 0 { return nil, {} }
                         res := result_list(call, io_n)
@@ -3600,6 +5169,12 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                     when R0 == Error {
                         e := h.fn(a0, a1, a2, call.loc)
                         if e.message != "" { return nil, e }
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2)
                         if io_n == 0 { return nil, {} }
                         res := result_list(call, io_n)
@@ -3610,6 +5185,13 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         return res, {}
                     } else {
                         v0 := h.fn(a0, a1, a2, call.loc)
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            push_result_io(call, v0)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2)
                         res := result_list(call, io_n + 1)
                         ri := 0
@@ -3626,6 +5208,13 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                     when R1 == Error {
                         v0, e := h.fn(a0, a1, a2, call.loc)
                         if e.message != "" { return nil, e }
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            push_result_io(call, v0)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2)
                         res := result_list(call, io_n + 1)
                         ri := 0
@@ -3636,6 +5225,14 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         return res, {}
                     } else {
                         v0, v1 := h.fn(a0, a1, a2, call.loc)
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            push_result_io(call, v0)
+                            push_result_io(call, v1)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2)
                         res := result_list(call, io_n + 2)
                         ri := 0
@@ -3654,6 +5251,14 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                     when R2 == Error {
                         v0, v1, e := h.fn(a0, a1, a2, call.loc)
                         if e.message != "" { return nil, e }
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            push_result_io(call, v0)
+                            push_result_io(call, v1)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2)
                         res := result_list(call, io_n + 2)
                         ri := 0
@@ -3665,6 +5270,15 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         return res, {}
                     } else {
                         v0, v1, v2 := h.fn(a0, a1, a2, call.loc)
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            push_result_io(call, v0)
+                            push_result_io(call, v1)
+                            push_result_io(call, v2)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2)
                         res := result_list(call, io_n + 3)
                         ri := 0
@@ -3685,6 +5299,15 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                     when R3 == Error {
                         v0, v1, v2, e := h.fn(a0, a1, a2, call.loc)
                         if e.message != "" { return nil, e }
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            push_result_io(call, v0)
+                            push_result_io(call, v1)
+                            push_result_io(call, v2)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2)
                         res := result_list(call, io_n + 3)
                         ri := 0
@@ -3697,6 +5320,16 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         return res, {}
                     } else {
                         v0, v1, v2, v3 := h.fn(a0, a1, a2, call.loc)
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            push_result_io(call, v0)
+                            push_result_io(call, v1)
+                            push_result_io(call, v2)
+                            push_result_io(call, v3)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2)
                         res := result_list(call, io_n + 4)
                         ri := 0
@@ -3725,6 +5358,12 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                 if !ok2 { return nil, arg_error(2) }
                 when NRETS == 0 {
                     h.fn(a0, a1, a2, call.user)
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2)
                         if io_n == 0 { return nil, {} }
                         res := result_list(call, io_n)
@@ -3739,6 +5378,12 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                     when R0 == Error {
                         e := h.fn(a0, a1, a2, call.user)
                         if e.message != "" { return nil, e }
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2)
                         if io_n == 0 { return nil, {} }
                         res := result_list(call, io_n)
@@ -3749,6 +5394,13 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         return res, {}
                     } else {
                         v0 := h.fn(a0, a1, a2, call.user)
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            push_result_io(call, v0)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2)
                         res := result_list(call, io_n + 1)
                         ri := 0
@@ -3765,6 +5417,13 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                     when R1 == Error {
                         v0, e := h.fn(a0, a1, a2, call.user)
                         if e.message != "" { return nil, e }
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            push_result_io(call, v0)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2)
                         res := result_list(call, io_n + 1)
                         ri := 0
@@ -3775,6 +5434,14 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         return res, {}
                     } else {
                         v0, v1 := h.fn(a0, a1, a2, call.user)
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            push_result_io(call, v0)
+                            push_result_io(call, v1)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2)
                         res := result_list(call, io_n + 2)
                         ri := 0
@@ -3793,6 +5460,14 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                     when R2 == Error {
                         v0, v1, e := h.fn(a0, a1, a2, call.user)
                         if e.message != "" { return nil, e }
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            push_result_io(call, v0)
+                            push_result_io(call, v1)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2)
                         res := result_list(call, io_n + 2)
                         ri := 0
@@ -3804,6 +5479,15 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         return res, {}
                     } else {
                         v0, v1, v2 := h.fn(a0, a1, a2, call.user)
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            push_result_io(call, v0)
+                            push_result_io(call, v1)
+                            push_result_io(call, v2)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2)
                         res := result_list(call, io_n + 3)
                         ri := 0
@@ -3824,6 +5508,15 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                     when R3 == Error {
                         v0, v1, v2, e := h.fn(a0, a1, a2, call.user)
                         if e.message != "" { return nil, e }
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            push_result_io(call, v0)
+                            push_result_io(call, v1)
+                            push_result_io(call, v2)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2)
                         res := result_list(call, io_n + 3)
                         ri := 0
@@ -3836,6 +5529,16 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         return res, {}
                     } else {
                         v0, v1, v2, v3 := h.fn(a0, a1, a2, call.user)
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            push_result_io(call, v0)
+                            push_result_io(call, v1)
+                            push_result_io(call, v2)
+                            push_result_io(call, v3)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2)
                         res := result_list(call, io_n + 4)
                         ri := 0
@@ -3867,6 +5570,13 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                 if !ok3 { return nil, arg_error(3) }
                 when NRETS == 0 {
                     h.fn(a0, a1, a2, a3)
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            inout_push_io(call, a3)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3)
                         if io_n == 0 { return nil, {} }
                         res := result_list(call, io_n)
@@ -3882,6 +5592,13 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                     when R0 == Error {
                         e := h.fn(a0, a1, a2, a3)
                         if e.message != "" { return nil, e }
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            inout_push_io(call, a3)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3)
                         if io_n == 0 { return nil, {} }
                         res := result_list(call, io_n)
@@ -3893,6 +5610,14 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         return res, {}
                     } else {
                         v0 := h.fn(a0, a1, a2, a3)
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            inout_push_io(call, a3)
+                            push_result_io(call, v0)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3)
                         res := result_list(call, io_n + 1)
                         ri := 0
@@ -3910,6 +5635,14 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                     when R1 == Error {
                         v0, e := h.fn(a0, a1, a2, a3)
                         if e.message != "" { return nil, e }
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            inout_push_io(call, a3)
+                            push_result_io(call, v0)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3)
                         res := result_list(call, io_n + 1)
                         ri := 0
@@ -3921,6 +5654,15 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         return res, {}
                     } else {
                         v0, v1 := h.fn(a0, a1, a2, a3)
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            inout_push_io(call, a3)
+                            push_result_io(call, v0)
+                            push_result_io(call, v1)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3)
                         res := result_list(call, io_n + 2)
                         ri := 0
@@ -3940,6 +5682,15 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                     when R2 == Error {
                         v0, v1, e := h.fn(a0, a1, a2, a3)
                         if e.message != "" { return nil, e }
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            inout_push_io(call, a3)
+                            push_result_io(call, v0)
+                            push_result_io(call, v1)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3)
                         res := result_list(call, io_n + 2)
                         ri := 0
@@ -3952,6 +5703,16 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         return res, {}
                     } else {
                         v0, v1, v2 := h.fn(a0, a1, a2, a3)
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            inout_push_io(call, a3)
+                            push_result_io(call, v0)
+                            push_result_io(call, v1)
+                            push_result_io(call, v2)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3)
                         res := result_list(call, io_n + 3)
                         ri := 0
@@ -3973,6 +5734,16 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                     when R3 == Error {
                         v0, v1, v2, e := h.fn(a0, a1, a2, a3)
                         if e.message != "" { return nil, e }
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            inout_push_io(call, a3)
+                            push_result_io(call, v0)
+                            push_result_io(call, v1)
+                            push_result_io(call, v2)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3)
                         res := result_list(call, io_n + 3)
                         ri := 0
@@ -3986,6 +5757,17 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         return res, {}
                     } else {
                         v0, v1, v2, v3 := h.fn(a0, a1, a2, a3)
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            inout_push_io(call, a3)
+                            push_result_io(call, v0)
+                            push_result_io(call, v1)
+                            push_result_io(call, v2)
+                            push_result_io(call, v3)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3)
                         res := result_list(call, io_n + 4)
                         ri := 0
@@ -4023,6 +5805,12 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                     if !ok3 { return nil, arg_error(2) }
                     when NRETS == 0 {
                         h.fn(call, a1, a2, a3, call.loc)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3)
                             if io_n == 0 { return nil, {} }
                             res := result_list(call, io_n)
@@ -4037,6 +5825,12 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R0 == Error {
                             e := h.fn(call, a1, a2, a3, call.loc)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3)
                             if io_n == 0 { return nil, {} }
                             res := result_list(call, io_n)
@@ -4047,6 +5841,13 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0 := h.fn(call, a1, a2, a3, call.loc)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                push_result_io(call, v0)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3)
                             res := result_list(call, io_n + 1)
                             ri := 0
@@ -4063,6 +5864,13 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R1 == Error {
                             v0, e := h.fn(call, a1, a2, a3, call.loc)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                push_result_io(call, v0)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3)
                             res := result_list(call, io_n + 1)
                             ri := 0
@@ -4073,6 +5881,14 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0, v1 := h.fn(call, a1, a2, a3, call.loc)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3)
                             res := result_list(call, io_n + 2)
                             ri := 0
@@ -4091,6 +5907,14 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R2 == Error {
                             v0, v1, e := h.fn(call, a1, a2, a3, call.loc)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3)
                             res := result_list(call, io_n + 2)
                             ri := 0
@@ -4102,6 +5926,15 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0, v1, v2 := h.fn(call, a1, a2, a3, call.loc)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                push_result_io(call, v2)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3)
                             res := result_list(call, io_n + 3)
                             ri := 0
@@ -4122,6 +5955,15 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R3 == Error {
                             v0, v1, v2, e := h.fn(call, a1, a2, a3, call.loc)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                push_result_io(call, v2)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3)
                             res := result_list(call, io_n + 3)
                             ri := 0
@@ -4134,6 +5976,16 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0, v1, v2, v3 := h.fn(call, a1, a2, a3, call.loc)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                push_result_io(call, v2)
+                                push_result_io(call, v3)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3)
                             res := result_list(call, io_n + 4)
                             ri := 0
@@ -4162,6 +6014,12 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                     if !ok3 { return nil, arg_error(2) }
                     when NRETS == 0 {
                         h.fn(call, a1, a2, a3, call.user)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3)
                             if io_n == 0 { return nil, {} }
                             res := result_list(call, io_n)
@@ -4176,6 +6034,12 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R0 == Error {
                             e := h.fn(call, a1, a2, a3, call.user)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3)
                             if io_n == 0 { return nil, {} }
                             res := result_list(call, io_n)
@@ -4186,6 +6050,13 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0 := h.fn(call, a1, a2, a3, call.user)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                push_result_io(call, v0)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3)
                             res := result_list(call, io_n + 1)
                             ri := 0
@@ -4202,6 +6073,13 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R1 == Error {
                             v0, e := h.fn(call, a1, a2, a3, call.user)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                push_result_io(call, v0)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3)
                             res := result_list(call, io_n + 1)
                             ri := 0
@@ -4212,6 +6090,14 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0, v1 := h.fn(call, a1, a2, a3, call.user)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3)
                             res := result_list(call, io_n + 2)
                             ri := 0
@@ -4230,6 +6116,14 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R2 == Error {
                             v0, v1, e := h.fn(call, a1, a2, a3, call.user)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3)
                             res := result_list(call, io_n + 2)
                             ri := 0
@@ -4241,6 +6135,15 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0, v1, v2 := h.fn(call, a1, a2, a3, call.user)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                push_result_io(call, v2)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3)
                             res := result_list(call, io_n + 3)
                             ri := 0
@@ -4261,6 +6164,15 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R3 == Error {
                             v0, v1, v2, e := h.fn(call, a1, a2, a3, call.user)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                push_result_io(call, v2)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3)
                             res := result_list(call, io_n + 3)
                             ri := 0
@@ -4273,6 +6185,16 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0, v1, v2, v3 := h.fn(call, a1, a2, a3, call.user)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                push_result_io(call, v2)
+                                push_result_io(call, v3)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3)
                             res := result_list(call, io_n + 4)
                             ri := 0
@@ -4304,6 +6226,13 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                     if !ok4 { return nil, arg_error(3) }
                     when NRETS == 0 {
                         h.fn(call, a1, a2, a3, a4)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
                             if io_n == 0 { return nil, {} }
                             res := result_list(call, io_n)
@@ -4319,6 +6248,13 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R0 == Error {
                             e := h.fn(call, a1, a2, a3, a4)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
                             if io_n == 0 { return nil, {} }
                             res := result_list(call, io_n)
@@ -4330,6 +6266,14 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0 := h.fn(call, a1, a2, a3, a4)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                push_result_io(call, v0)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
                             res := result_list(call, io_n + 1)
                             ri := 0
@@ -4347,6 +6291,14 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R1 == Error {
                             v0, e := h.fn(call, a1, a2, a3, a4)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                push_result_io(call, v0)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
                             res := result_list(call, io_n + 1)
                             ri := 0
@@ -4358,6 +6310,15 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0, v1 := h.fn(call, a1, a2, a3, a4)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
                             res := result_list(call, io_n + 2)
                             ri := 0
@@ -4377,6 +6338,15 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R2 == Error {
                             v0, v1, e := h.fn(call, a1, a2, a3, a4)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
                             res := result_list(call, io_n + 2)
                             ri := 0
@@ -4389,6 +6359,16 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0, v1, v2 := h.fn(call, a1, a2, a3, a4)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                push_result_io(call, v2)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
                             res := result_list(call, io_n + 3)
                             ri := 0
@@ -4410,6 +6390,16 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R3 == Error {
                             v0, v1, v2, e := h.fn(call, a1, a2, a3, a4)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                push_result_io(call, v2)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
                             res := result_list(call, io_n + 3)
                             ri := 0
@@ -4423,6 +6413,17 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0, v1, v2, v3 := h.fn(call, a1, a2, a3, a4)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                push_result_io(call, v2)
+                                push_result_io(call, v3)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
                             res := result_list(call, io_n + 4)
                             ri := 0
@@ -4455,6 +6456,12 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                     if !ok3 { return nil, arg_error(2) }
                     when NRETS == 0 {
                         h.fn(call.ctx, a1, a2, a3, call.loc)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3)
                             if io_n == 0 { return nil, {} }
                             res := result_list(call, io_n)
@@ -4469,6 +6476,12 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R0 == Error {
                             e := h.fn(call.ctx, a1, a2, a3, call.loc)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3)
                             if io_n == 0 { return nil, {} }
                             res := result_list(call, io_n)
@@ -4479,6 +6492,13 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0 := h.fn(call.ctx, a1, a2, a3, call.loc)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                push_result_io(call, v0)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3)
                             res := result_list(call, io_n + 1)
                             ri := 0
@@ -4495,6 +6515,13 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R1 == Error {
                             v0, e := h.fn(call.ctx, a1, a2, a3, call.loc)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                push_result_io(call, v0)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3)
                             res := result_list(call, io_n + 1)
                             ri := 0
@@ -4505,6 +6532,14 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0, v1 := h.fn(call.ctx, a1, a2, a3, call.loc)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3)
                             res := result_list(call, io_n + 2)
                             ri := 0
@@ -4523,6 +6558,14 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R2 == Error {
                             v0, v1, e := h.fn(call.ctx, a1, a2, a3, call.loc)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3)
                             res := result_list(call, io_n + 2)
                             ri := 0
@@ -4534,6 +6577,15 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0, v1, v2 := h.fn(call.ctx, a1, a2, a3, call.loc)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                push_result_io(call, v2)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3)
                             res := result_list(call, io_n + 3)
                             ri := 0
@@ -4554,6 +6606,15 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R3 == Error {
                             v0, v1, v2, e := h.fn(call.ctx, a1, a2, a3, call.loc)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                push_result_io(call, v2)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3)
                             res := result_list(call, io_n + 3)
                             ri := 0
@@ -4566,6 +6627,16 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0, v1, v2, v3 := h.fn(call.ctx, a1, a2, a3, call.loc)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                push_result_io(call, v2)
+                                push_result_io(call, v3)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3)
                             res := result_list(call, io_n + 4)
                             ri := 0
@@ -4594,6 +6665,12 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                     if !ok3 { return nil, arg_error(2) }
                     when NRETS == 0 {
                         h.fn(call.ctx, a1, a2, a3, call.user)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3)
                             if io_n == 0 { return nil, {} }
                             res := result_list(call, io_n)
@@ -4608,6 +6685,12 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R0 == Error {
                             e := h.fn(call.ctx, a1, a2, a3, call.user)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3)
                             if io_n == 0 { return nil, {} }
                             res := result_list(call, io_n)
@@ -4618,6 +6701,13 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0 := h.fn(call.ctx, a1, a2, a3, call.user)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                push_result_io(call, v0)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3)
                             res := result_list(call, io_n + 1)
                             ri := 0
@@ -4634,6 +6724,13 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R1 == Error {
                             v0, e := h.fn(call.ctx, a1, a2, a3, call.user)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                push_result_io(call, v0)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3)
                             res := result_list(call, io_n + 1)
                             ri := 0
@@ -4644,6 +6741,14 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0, v1 := h.fn(call.ctx, a1, a2, a3, call.user)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3)
                             res := result_list(call, io_n + 2)
                             ri := 0
@@ -4662,6 +6767,14 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R2 == Error {
                             v0, v1, e := h.fn(call.ctx, a1, a2, a3, call.user)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3)
                             res := result_list(call, io_n + 2)
                             ri := 0
@@ -4673,6 +6786,15 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0, v1, v2 := h.fn(call.ctx, a1, a2, a3, call.user)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                push_result_io(call, v2)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3)
                             res := result_list(call, io_n + 3)
                             ri := 0
@@ -4693,6 +6815,15 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R3 == Error {
                             v0, v1, v2, e := h.fn(call.ctx, a1, a2, a3, call.user)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                push_result_io(call, v2)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3)
                             res := result_list(call, io_n + 3)
                             ri := 0
@@ -4705,6 +6836,16 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0, v1, v2, v3 := h.fn(call.ctx, a1, a2, a3, call.user)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                push_result_io(call, v2)
+                                push_result_io(call, v3)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3)
                             res := result_list(call, io_n + 4)
                             ri := 0
@@ -4736,6 +6877,13 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                     if !ok4 { return nil, arg_error(3) }
                     when NRETS == 0 {
                         h.fn(call.ctx, a1, a2, a3, a4)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
                             if io_n == 0 { return nil, {} }
                             res := result_list(call, io_n)
@@ -4751,6 +6899,13 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R0 == Error {
                             e := h.fn(call.ctx, a1, a2, a3, a4)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
                             if io_n == 0 { return nil, {} }
                             res := result_list(call, io_n)
@@ -4762,6 +6917,14 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0 := h.fn(call.ctx, a1, a2, a3, a4)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                push_result_io(call, v0)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
                             res := result_list(call, io_n + 1)
                             ri := 0
@@ -4779,6 +6942,14 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R1 == Error {
                             v0, e := h.fn(call.ctx, a1, a2, a3, a4)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                push_result_io(call, v0)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
                             res := result_list(call, io_n + 1)
                             ri := 0
@@ -4790,6 +6961,15 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0, v1 := h.fn(call.ctx, a1, a2, a3, a4)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
                             res := result_list(call, io_n + 2)
                             ri := 0
@@ -4809,6 +6989,15 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R2 == Error {
                             v0, v1, e := h.fn(call.ctx, a1, a2, a3, a4)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
                             res := result_list(call, io_n + 2)
                             ri := 0
@@ -4821,6 +7010,16 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0, v1, v2 := h.fn(call.ctx, a1, a2, a3, a4)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                push_result_io(call, v2)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
                             res := result_list(call, io_n + 3)
                             ri := 0
@@ -4842,6 +7041,16 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R3 == Error {
                             v0, v1, v2, e := h.fn(call.ctx, a1, a2, a3, a4)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                push_result_io(call, v2)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
                             res := result_list(call, io_n + 3)
                             ri := 0
@@ -4855,6 +7064,17 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0, v1, v2, v3 := h.fn(call.ctx, a1, a2, a3, a4)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                push_result_io(call, v2)
+                                push_result_io(call, v3)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
                             res := result_list(call, io_n + 4)
                             ri := 0
@@ -4891,6 +7111,13 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                 if !ok3 { return nil, arg_error(3) }
                 when NRETS == 0 {
                     h.fn(a0, a1, a2, a3, call.loc)
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            inout_push_io(call, a3)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3)
                         if io_n == 0 { return nil, {} }
                         res := result_list(call, io_n)
@@ -4906,6 +7133,13 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                     when R0 == Error {
                         e := h.fn(a0, a1, a2, a3, call.loc)
                         if e.message != "" { return nil, e }
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            inout_push_io(call, a3)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3)
                         if io_n == 0 { return nil, {} }
                         res := result_list(call, io_n)
@@ -4917,6 +7151,14 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         return res, {}
                     } else {
                         v0 := h.fn(a0, a1, a2, a3, call.loc)
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            inout_push_io(call, a3)
+                            push_result_io(call, v0)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3)
                         res := result_list(call, io_n + 1)
                         ri := 0
@@ -4934,6 +7176,14 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                     when R1 == Error {
                         v0, e := h.fn(a0, a1, a2, a3, call.loc)
                         if e.message != "" { return nil, e }
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            inout_push_io(call, a3)
+                            push_result_io(call, v0)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3)
                         res := result_list(call, io_n + 1)
                         ri := 0
@@ -4945,6 +7195,15 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         return res, {}
                     } else {
                         v0, v1 := h.fn(a0, a1, a2, a3, call.loc)
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            inout_push_io(call, a3)
+                            push_result_io(call, v0)
+                            push_result_io(call, v1)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3)
                         res := result_list(call, io_n + 2)
                         ri := 0
@@ -4964,6 +7223,15 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                     when R2 == Error {
                         v0, v1, e := h.fn(a0, a1, a2, a3, call.loc)
                         if e.message != "" { return nil, e }
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            inout_push_io(call, a3)
+                            push_result_io(call, v0)
+                            push_result_io(call, v1)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3)
                         res := result_list(call, io_n + 2)
                         ri := 0
@@ -4976,6 +7244,16 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         return res, {}
                     } else {
                         v0, v1, v2 := h.fn(a0, a1, a2, a3, call.loc)
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            inout_push_io(call, a3)
+                            push_result_io(call, v0)
+                            push_result_io(call, v1)
+                            push_result_io(call, v2)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3)
                         res := result_list(call, io_n + 3)
                         ri := 0
@@ -4997,6 +7275,16 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                     when R3 == Error {
                         v0, v1, v2, e := h.fn(a0, a1, a2, a3, call.loc)
                         if e.message != "" { return nil, e }
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            inout_push_io(call, a3)
+                            push_result_io(call, v0)
+                            push_result_io(call, v1)
+                            push_result_io(call, v2)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3)
                         res := result_list(call, io_n + 3)
                         ri := 0
@@ -5010,6 +7298,17 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         return res, {}
                     } else {
                         v0, v1, v2, v3 := h.fn(a0, a1, a2, a3, call.loc)
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            inout_push_io(call, a3)
+                            push_result_io(call, v0)
+                            push_result_io(call, v1)
+                            push_result_io(call, v2)
+                            push_result_io(call, v3)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3)
                         res := result_list(call, io_n + 4)
                         ri := 0
@@ -5042,6 +7341,13 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                 if !ok3 { return nil, arg_error(3) }
                 when NRETS == 0 {
                     h.fn(a0, a1, a2, a3, call.user)
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            inout_push_io(call, a3)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3)
                         if io_n == 0 { return nil, {} }
                         res := result_list(call, io_n)
@@ -5057,6 +7363,13 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                     when R0 == Error {
                         e := h.fn(a0, a1, a2, a3, call.user)
                         if e.message != "" { return nil, e }
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            inout_push_io(call, a3)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3)
                         if io_n == 0 { return nil, {} }
                         res := result_list(call, io_n)
@@ -5068,6 +7381,14 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         return res, {}
                     } else {
                         v0 := h.fn(a0, a1, a2, a3, call.user)
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            inout_push_io(call, a3)
+                            push_result_io(call, v0)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3)
                         res := result_list(call, io_n + 1)
                         ri := 0
@@ -5085,6 +7406,14 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                     when R1 == Error {
                         v0, e := h.fn(a0, a1, a2, a3, call.user)
                         if e.message != "" { return nil, e }
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            inout_push_io(call, a3)
+                            push_result_io(call, v0)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3)
                         res := result_list(call, io_n + 1)
                         ri := 0
@@ -5096,6 +7425,15 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         return res, {}
                     } else {
                         v0, v1 := h.fn(a0, a1, a2, a3, call.user)
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            inout_push_io(call, a3)
+                            push_result_io(call, v0)
+                            push_result_io(call, v1)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3)
                         res := result_list(call, io_n + 2)
                         ri := 0
@@ -5115,6 +7453,15 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                     when R2 == Error {
                         v0, v1, e := h.fn(a0, a1, a2, a3, call.user)
                         if e.message != "" { return nil, e }
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            inout_push_io(call, a3)
+                            push_result_io(call, v0)
+                            push_result_io(call, v1)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3)
                         res := result_list(call, io_n + 2)
                         ri := 0
@@ -5127,6 +7474,16 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         return res, {}
                     } else {
                         v0, v1, v2 := h.fn(a0, a1, a2, a3, call.user)
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            inout_push_io(call, a3)
+                            push_result_io(call, v0)
+                            push_result_io(call, v1)
+                            push_result_io(call, v2)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3)
                         res := result_list(call, io_n + 3)
                         ri := 0
@@ -5148,6 +7505,16 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                     when R3 == Error {
                         v0, v1, v2, e := h.fn(a0, a1, a2, a3, call.user)
                         if e.message != "" { return nil, e }
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            inout_push_io(call, a3)
+                            push_result_io(call, v0)
+                            push_result_io(call, v1)
+                            push_result_io(call, v2)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3)
                         res := result_list(call, io_n + 3)
                         ri := 0
@@ -5161,6 +7528,17 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         return res, {}
                     } else {
                         v0, v1, v2, v3 := h.fn(a0, a1, a2, a3, call.user)
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            inout_push_io(call, a3)
+                            push_result_io(call, v0)
+                            push_result_io(call, v1)
+                            push_result_io(call, v2)
+                            push_result_io(call, v3)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3)
                         res := result_list(call, io_n + 4)
                         ri := 0
@@ -5196,6 +7574,14 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                 if !ok4 { return nil, arg_error(4) }
                 when NRETS == 0 {
                     h.fn(a0, a1, a2, a3, a4)
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            inout_push_io(call, a3)
+                            inout_push_io(call, a4)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
                         if io_n == 0 { return nil, {} }
                         res := result_list(call, io_n)
@@ -5212,6 +7598,14 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                     when R0 == Error {
                         e := h.fn(a0, a1, a2, a3, a4)
                         if e.message != "" { return nil, e }
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            inout_push_io(call, a3)
+                            inout_push_io(call, a4)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
                         if io_n == 0 { return nil, {} }
                         res := result_list(call, io_n)
@@ -5224,6 +7618,15 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         return res, {}
                     } else {
                         v0 := h.fn(a0, a1, a2, a3, a4)
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            inout_push_io(call, a3)
+                            inout_push_io(call, a4)
+                            push_result_io(call, v0)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
                         res := result_list(call, io_n + 1)
                         ri := 0
@@ -5242,6 +7645,15 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                     when R1 == Error {
                         v0, e := h.fn(a0, a1, a2, a3, a4)
                         if e.message != "" { return nil, e }
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            inout_push_io(call, a3)
+                            inout_push_io(call, a4)
+                            push_result_io(call, v0)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
                         res := result_list(call, io_n + 1)
                         ri := 0
@@ -5254,6 +7666,16 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         return res, {}
                     } else {
                         v0, v1 := h.fn(a0, a1, a2, a3, a4)
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            inout_push_io(call, a3)
+                            inout_push_io(call, a4)
+                            push_result_io(call, v0)
+                            push_result_io(call, v1)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
                         res := result_list(call, io_n + 2)
                         ri := 0
@@ -5274,6 +7696,16 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                     when R2 == Error {
                         v0, v1, e := h.fn(a0, a1, a2, a3, a4)
                         if e.message != "" { return nil, e }
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            inout_push_io(call, a3)
+                            inout_push_io(call, a4)
+                            push_result_io(call, v0)
+                            push_result_io(call, v1)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
                         res := result_list(call, io_n + 2)
                         ri := 0
@@ -5287,6 +7719,17 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         return res, {}
                     } else {
                         v0, v1, v2 := h.fn(a0, a1, a2, a3, a4)
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            inout_push_io(call, a3)
+                            inout_push_io(call, a4)
+                            push_result_io(call, v0)
+                            push_result_io(call, v1)
+                            push_result_io(call, v2)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
                         res := result_list(call, io_n + 3)
                         ri := 0
@@ -5309,6 +7752,17 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                     when R3 == Error {
                         v0, v1, v2, e := h.fn(a0, a1, a2, a3, a4)
                         if e.message != "" { return nil, e }
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            inout_push_io(call, a3)
+                            inout_push_io(call, a4)
+                            push_result_io(call, v0)
+                            push_result_io(call, v1)
+                            push_result_io(call, v2)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
                         res := result_list(call, io_n + 3)
                         ri := 0
@@ -5323,6 +7777,18 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         return res, {}
                     } else {
                         v0, v1, v2, v3 := h.fn(a0, a1, a2, a3, a4)
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            inout_push_io(call, a3)
+                            inout_push_io(call, a4)
+                            push_result_io(call, v0)
+                            push_result_io(call, v1)
+                            push_result_io(call, v2)
+                            push_result_io(call, v3)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
                         res := result_list(call, io_n + 4)
                         ri := 0
@@ -5364,6 +7830,13 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                     if !ok4 { return nil, arg_error(3) }
                     when NRETS == 0 {
                         h.fn(call, a1, a2, a3, a4, call.loc)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
                             if io_n == 0 { return nil, {} }
                             res := result_list(call, io_n)
@@ -5379,6 +7852,13 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R0 == Error {
                             e := h.fn(call, a1, a2, a3, a4, call.loc)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
                             if io_n == 0 { return nil, {} }
                             res := result_list(call, io_n)
@@ -5390,6 +7870,14 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0 := h.fn(call, a1, a2, a3, a4, call.loc)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                push_result_io(call, v0)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
                             res := result_list(call, io_n + 1)
                             ri := 0
@@ -5407,6 +7895,14 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R1 == Error {
                             v0, e := h.fn(call, a1, a2, a3, a4, call.loc)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                push_result_io(call, v0)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
                             res := result_list(call, io_n + 1)
                             ri := 0
@@ -5418,6 +7914,15 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0, v1 := h.fn(call, a1, a2, a3, a4, call.loc)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
                             res := result_list(call, io_n + 2)
                             ri := 0
@@ -5437,6 +7942,15 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R2 == Error {
                             v0, v1, e := h.fn(call, a1, a2, a3, a4, call.loc)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
                             res := result_list(call, io_n + 2)
                             ri := 0
@@ -5449,6 +7963,16 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0, v1, v2 := h.fn(call, a1, a2, a3, a4, call.loc)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                push_result_io(call, v2)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
                             res := result_list(call, io_n + 3)
                             ri := 0
@@ -5470,6 +7994,16 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R3 == Error {
                             v0, v1, v2, e := h.fn(call, a1, a2, a3, a4, call.loc)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                push_result_io(call, v2)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
                             res := result_list(call, io_n + 3)
                             ri := 0
@@ -5483,6 +8017,17 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0, v1, v2, v3 := h.fn(call, a1, a2, a3, a4, call.loc)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                push_result_io(call, v2)
+                                push_result_io(call, v3)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
                             res := result_list(call, io_n + 4)
                             ri := 0
@@ -5515,6 +8060,13 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                     if !ok4 { return nil, arg_error(3) }
                     when NRETS == 0 {
                         h.fn(call, a1, a2, a3, a4, call.user)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
                             if io_n == 0 { return nil, {} }
                             res := result_list(call, io_n)
@@ -5530,6 +8082,13 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R0 == Error {
                             e := h.fn(call, a1, a2, a3, a4, call.user)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
                             if io_n == 0 { return nil, {} }
                             res := result_list(call, io_n)
@@ -5541,6 +8100,14 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0 := h.fn(call, a1, a2, a3, a4, call.user)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                push_result_io(call, v0)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
                             res := result_list(call, io_n + 1)
                             ri := 0
@@ -5558,6 +8125,14 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R1 == Error {
                             v0, e := h.fn(call, a1, a2, a3, a4, call.user)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                push_result_io(call, v0)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
                             res := result_list(call, io_n + 1)
                             ri := 0
@@ -5569,6 +8144,15 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0, v1 := h.fn(call, a1, a2, a3, a4, call.user)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
                             res := result_list(call, io_n + 2)
                             ri := 0
@@ -5588,6 +8172,15 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R2 == Error {
                             v0, v1, e := h.fn(call, a1, a2, a3, a4, call.user)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
                             res := result_list(call, io_n + 2)
                             ri := 0
@@ -5600,6 +8193,16 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0, v1, v2 := h.fn(call, a1, a2, a3, a4, call.user)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                push_result_io(call, v2)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
                             res := result_list(call, io_n + 3)
                             ri := 0
@@ -5621,6 +8224,16 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R3 == Error {
                             v0, v1, v2, e := h.fn(call, a1, a2, a3, a4, call.user)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                push_result_io(call, v2)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
                             res := result_list(call, io_n + 3)
                             ri := 0
@@ -5634,6 +8247,17 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0, v1, v2, v3 := h.fn(call, a1, a2, a3, a4, call.user)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                push_result_io(call, v2)
+                                push_result_io(call, v3)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
                             res := result_list(call, io_n + 4)
                             ri := 0
@@ -5669,6 +8293,14 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                     if !ok5 { return nil, arg_error(4) }
                     when NRETS == 0 {
                         h.fn(call, a1, a2, a3, a4, a5)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                inout_push_io(call, a5)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
                             if io_n == 0 { return nil, {} }
                             res := result_list(call, io_n)
@@ -5685,6 +8317,14 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R0 == Error {
                             e := h.fn(call, a1, a2, a3, a4, a5)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                inout_push_io(call, a5)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
                             if io_n == 0 { return nil, {} }
                             res := result_list(call, io_n)
@@ -5697,6 +8337,15 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0 := h.fn(call, a1, a2, a3, a4, a5)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                inout_push_io(call, a5)
+                                push_result_io(call, v0)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
                             res := result_list(call, io_n + 1)
                             ri := 0
@@ -5715,6 +8364,15 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R1 == Error {
                             v0, e := h.fn(call, a1, a2, a3, a4, a5)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                inout_push_io(call, a5)
+                                push_result_io(call, v0)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
                             res := result_list(call, io_n + 1)
                             ri := 0
@@ -5727,6 +8385,16 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0, v1 := h.fn(call, a1, a2, a3, a4, a5)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                inout_push_io(call, a5)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
                             res := result_list(call, io_n + 2)
                             ri := 0
@@ -5747,6 +8415,16 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R2 == Error {
                             v0, v1, e := h.fn(call, a1, a2, a3, a4, a5)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                inout_push_io(call, a5)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
                             res := result_list(call, io_n + 2)
                             ri := 0
@@ -5760,6 +8438,17 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0, v1, v2 := h.fn(call, a1, a2, a3, a4, a5)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                inout_push_io(call, a5)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                push_result_io(call, v2)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
                             res := result_list(call, io_n + 3)
                             ri := 0
@@ -5782,6 +8471,17 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R3 == Error {
                             v0, v1, v2, e := h.fn(call, a1, a2, a3, a4, a5)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                inout_push_io(call, a5)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                push_result_io(call, v2)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
                             res := result_list(call, io_n + 3)
                             ri := 0
@@ -5796,6 +8496,18 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0, v1, v2, v3 := h.fn(call, a1, a2, a3, a4, a5)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                inout_push_io(call, a5)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                push_result_io(call, v2)
+                                push_result_io(call, v3)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
                             res := result_list(call, io_n + 4)
                             ri := 0
@@ -5832,6 +8544,13 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                     if !ok4 { return nil, arg_error(3) }
                     when NRETS == 0 {
                         h.fn(call.ctx, a1, a2, a3, a4, call.loc)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
                             if io_n == 0 { return nil, {} }
                             res := result_list(call, io_n)
@@ -5847,6 +8566,13 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R0 == Error {
                             e := h.fn(call.ctx, a1, a2, a3, a4, call.loc)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
                             if io_n == 0 { return nil, {} }
                             res := result_list(call, io_n)
@@ -5858,6 +8584,14 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0 := h.fn(call.ctx, a1, a2, a3, a4, call.loc)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                push_result_io(call, v0)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
                             res := result_list(call, io_n + 1)
                             ri := 0
@@ -5875,6 +8609,14 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R1 == Error {
                             v0, e := h.fn(call.ctx, a1, a2, a3, a4, call.loc)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                push_result_io(call, v0)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
                             res := result_list(call, io_n + 1)
                             ri := 0
@@ -5886,6 +8628,15 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0, v1 := h.fn(call.ctx, a1, a2, a3, a4, call.loc)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
                             res := result_list(call, io_n + 2)
                             ri := 0
@@ -5905,6 +8656,15 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R2 == Error {
                             v0, v1, e := h.fn(call.ctx, a1, a2, a3, a4, call.loc)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
                             res := result_list(call, io_n + 2)
                             ri := 0
@@ -5917,6 +8677,16 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0, v1, v2 := h.fn(call.ctx, a1, a2, a3, a4, call.loc)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                push_result_io(call, v2)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
                             res := result_list(call, io_n + 3)
                             ri := 0
@@ -5938,6 +8708,16 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R3 == Error {
                             v0, v1, v2, e := h.fn(call.ctx, a1, a2, a3, a4, call.loc)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                push_result_io(call, v2)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
                             res := result_list(call, io_n + 3)
                             ri := 0
@@ -5951,6 +8731,17 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0, v1, v2, v3 := h.fn(call.ctx, a1, a2, a3, a4, call.loc)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                push_result_io(call, v2)
+                                push_result_io(call, v3)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
                             res := result_list(call, io_n + 4)
                             ri := 0
@@ -5983,6 +8774,13 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                     if !ok4 { return nil, arg_error(3) }
                     when NRETS == 0 {
                         h.fn(call.ctx, a1, a2, a3, a4, call.user)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
                             if io_n == 0 { return nil, {} }
                             res := result_list(call, io_n)
@@ -5998,6 +8796,13 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R0 == Error {
                             e := h.fn(call.ctx, a1, a2, a3, a4, call.user)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
                             if io_n == 0 { return nil, {} }
                             res := result_list(call, io_n)
@@ -6009,6 +8814,14 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0 := h.fn(call.ctx, a1, a2, a3, a4, call.user)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                push_result_io(call, v0)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
                             res := result_list(call, io_n + 1)
                             ri := 0
@@ -6026,6 +8839,14 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R1 == Error {
                             v0, e := h.fn(call.ctx, a1, a2, a3, a4, call.user)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                push_result_io(call, v0)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
                             res := result_list(call, io_n + 1)
                             ri := 0
@@ -6037,6 +8858,15 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0, v1 := h.fn(call.ctx, a1, a2, a3, a4, call.user)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
                             res := result_list(call, io_n + 2)
                             ri := 0
@@ -6056,6 +8886,15 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R2 == Error {
                             v0, v1, e := h.fn(call.ctx, a1, a2, a3, a4, call.user)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
                             res := result_list(call, io_n + 2)
                             ri := 0
@@ -6068,6 +8907,16 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0, v1, v2 := h.fn(call.ctx, a1, a2, a3, a4, call.user)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                push_result_io(call, v2)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
                             res := result_list(call, io_n + 3)
                             ri := 0
@@ -6089,6 +8938,16 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R3 == Error {
                             v0, v1, v2, e := h.fn(call.ctx, a1, a2, a3, a4, call.user)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                push_result_io(call, v2)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
                             res := result_list(call, io_n + 3)
                             ri := 0
@@ -6102,6 +8961,17 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0, v1, v2, v3 := h.fn(call.ctx, a1, a2, a3, a4, call.user)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                push_result_io(call, v2)
+                                push_result_io(call, v3)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
                             res := result_list(call, io_n + 4)
                             ri := 0
@@ -6137,6 +9007,14 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                     if !ok5 { return nil, arg_error(4) }
                     when NRETS == 0 {
                         h.fn(call.ctx, a1, a2, a3, a4, a5)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                inout_push_io(call, a5)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
                             if io_n == 0 { return nil, {} }
                             res := result_list(call, io_n)
@@ -6153,6 +9031,14 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R0 == Error {
                             e := h.fn(call.ctx, a1, a2, a3, a4, a5)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                inout_push_io(call, a5)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
                             if io_n == 0 { return nil, {} }
                             res := result_list(call, io_n)
@@ -6165,6 +9051,15 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0 := h.fn(call.ctx, a1, a2, a3, a4, a5)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                inout_push_io(call, a5)
+                                push_result_io(call, v0)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
                             res := result_list(call, io_n + 1)
                             ri := 0
@@ -6183,6 +9078,15 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R1 == Error {
                             v0, e := h.fn(call.ctx, a1, a2, a3, a4, a5)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                inout_push_io(call, a5)
+                                push_result_io(call, v0)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
                             res := result_list(call, io_n + 1)
                             ri := 0
@@ -6195,6 +9099,16 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0, v1 := h.fn(call.ctx, a1, a2, a3, a4, a5)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                inout_push_io(call, a5)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
                             res := result_list(call, io_n + 2)
                             ri := 0
@@ -6215,6 +9129,16 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R2 == Error {
                             v0, v1, e := h.fn(call.ctx, a1, a2, a3, a4, a5)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                inout_push_io(call, a5)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
                             res := result_list(call, io_n + 2)
                             ri := 0
@@ -6228,6 +9152,17 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0, v1, v2 := h.fn(call.ctx, a1, a2, a3, a4, a5)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                inout_push_io(call, a5)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                push_result_io(call, v2)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
                             res := result_list(call, io_n + 3)
                             ri := 0
@@ -6250,6 +9185,17 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R3 == Error {
                             v0, v1, v2, e := h.fn(call.ctx, a1, a2, a3, a4, a5)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                inout_push_io(call, a5)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                push_result_io(call, v2)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
                             res := result_list(call, io_n + 3)
                             ri := 0
@@ -6264,6 +9210,18 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0, v1, v2, v3 := h.fn(call.ctx, a1, a2, a3, a4, a5)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                inout_push_io(call, a5)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                push_result_io(call, v2)
+                                push_result_io(call, v3)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
                             res := result_list(call, io_n + 4)
                             ri := 0
@@ -6304,6 +9262,14 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                 if !ok4 { return nil, arg_error(4) }
                 when NRETS == 0 {
                     h.fn(a0, a1, a2, a3, a4, call.loc)
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            inout_push_io(call, a3)
+                            inout_push_io(call, a4)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
                         if io_n == 0 { return nil, {} }
                         res := result_list(call, io_n)
@@ -6320,6 +9286,14 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                     when R0 == Error {
                         e := h.fn(a0, a1, a2, a3, a4, call.loc)
                         if e.message != "" { return nil, e }
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            inout_push_io(call, a3)
+                            inout_push_io(call, a4)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
                         if io_n == 0 { return nil, {} }
                         res := result_list(call, io_n)
@@ -6332,6 +9306,15 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         return res, {}
                     } else {
                         v0 := h.fn(a0, a1, a2, a3, a4, call.loc)
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            inout_push_io(call, a3)
+                            inout_push_io(call, a4)
+                            push_result_io(call, v0)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
                         res := result_list(call, io_n + 1)
                         ri := 0
@@ -6350,6 +9333,15 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                     when R1 == Error {
                         v0, e := h.fn(a0, a1, a2, a3, a4, call.loc)
                         if e.message != "" { return nil, e }
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            inout_push_io(call, a3)
+                            inout_push_io(call, a4)
+                            push_result_io(call, v0)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
                         res := result_list(call, io_n + 1)
                         ri := 0
@@ -6362,6 +9354,16 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         return res, {}
                     } else {
                         v0, v1 := h.fn(a0, a1, a2, a3, a4, call.loc)
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            inout_push_io(call, a3)
+                            inout_push_io(call, a4)
+                            push_result_io(call, v0)
+                            push_result_io(call, v1)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
                         res := result_list(call, io_n + 2)
                         ri := 0
@@ -6382,6 +9384,16 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                     when R2 == Error {
                         v0, v1, e := h.fn(a0, a1, a2, a3, a4, call.loc)
                         if e.message != "" { return nil, e }
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            inout_push_io(call, a3)
+                            inout_push_io(call, a4)
+                            push_result_io(call, v0)
+                            push_result_io(call, v1)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
                         res := result_list(call, io_n + 2)
                         ri := 0
@@ -6395,6 +9407,17 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         return res, {}
                     } else {
                         v0, v1, v2 := h.fn(a0, a1, a2, a3, a4, call.loc)
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            inout_push_io(call, a3)
+                            inout_push_io(call, a4)
+                            push_result_io(call, v0)
+                            push_result_io(call, v1)
+                            push_result_io(call, v2)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
                         res := result_list(call, io_n + 3)
                         ri := 0
@@ -6417,6 +9440,17 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                     when R3 == Error {
                         v0, v1, v2, e := h.fn(a0, a1, a2, a3, a4, call.loc)
                         if e.message != "" { return nil, e }
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            inout_push_io(call, a3)
+                            inout_push_io(call, a4)
+                            push_result_io(call, v0)
+                            push_result_io(call, v1)
+                            push_result_io(call, v2)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
                         res := result_list(call, io_n + 3)
                         ri := 0
@@ -6431,6 +9465,18 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         return res, {}
                     } else {
                         v0, v1, v2, v3 := h.fn(a0, a1, a2, a3, a4, call.loc)
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            inout_push_io(call, a3)
+                            inout_push_io(call, a4)
+                            push_result_io(call, v0)
+                            push_result_io(call, v1)
+                            push_result_io(call, v2)
+                            push_result_io(call, v3)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
                         res := result_list(call, io_n + 4)
                         ri := 0
@@ -6467,6 +9513,14 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                 if !ok4 { return nil, arg_error(4) }
                 when NRETS == 0 {
                     h.fn(a0, a1, a2, a3, a4, call.user)
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            inout_push_io(call, a3)
+                            inout_push_io(call, a4)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
                         if io_n == 0 { return nil, {} }
                         res := result_list(call, io_n)
@@ -6483,6 +9537,14 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                     when R0 == Error {
                         e := h.fn(a0, a1, a2, a3, a4, call.user)
                         if e.message != "" { return nil, e }
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            inout_push_io(call, a3)
+                            inout_push_io(call, a4)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
                         if io_n == 0 { return nil, {} }
                         res := result_list(call, io_n)
@@ -6495,6 +9557,15 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         return res, {}
                     } else {
                         v0 := h.fn(a0, a1, a2, a3, a4, call.user)
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            inout_push_io(call, a3)
+                            inout_push_io(call, a4)
+                            push_result_io(call, v0)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
                         res := result_list(call, io_n + 1)
                         ri := 0
@@ -6513,6 +9584,15 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                     when R1 == Error {
                         v0, e := h.fn(a0, a1, a2, a3, a4, call.user)
                         if e.message != "" { return nil, e }
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            inout_push_io(call, a3)
+                            inout_push_io(call, a4)
+                            push_result_io(call, v0)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
                         res := result_list(call, io_n + 1)
                         ri := 0
@@ -6525,6 +9605,16 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         return res, {}
                     } else {
                         v0, v1 := h.fn(a0, a1, a2, a3, a4, call.user)
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            inout_push_io(call, a3)
+                            inout_push_io(call, a4)
+                            push_result_io(call, v0)
+                            push_result_io(call, v1)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
                         res := result_list(call, io_n + 2)
                         ri := 0
@@ -6545,6 +9635,16 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                     when R2 == Error {
                         v0, v1, e := h.fn(a0, a1, a2, a3, a4, call.user)
                         if e.message != "" { return nil, e }
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            inout_push_io(call, a3)
+                            inout_push_io(call, a4)
+                            push_result_io(call, v0)
+                            push_result_io(call, v1)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
                         res := result_list(call, io_n + 2)
                         ri := 0
@@ -6558,6 +9658,17 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         return res, {}
                     } else {
                         v0, v1, v2 := h.fn(a0, a1, a2, a3, a4, call.user)
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            inout_push_io(call, a3)
+                            inout_push_io(call, a4)
+                            push_result_io(call, v0)
+                            push_result_io(call, v1)
+                            push_result_io(call, v2)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
                         res := result_list(call, io_n + 3)
                         ri := 0
@@ -6580,6 +9691,17 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                     when R3 == Error {
                         v0, v1, v2, e := h.fn(a0, a1, a2, a3, a4, call.user)
                         if e.message != "" { return nil, e }
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            inout_push_io(call, a3)
+                            inout_push_io(call, a4)
+                            push_result_io(call, v0)
+                            push_result_io(call, v1)
+                            push_result_io(call, v2)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
                         res := result_list(call, io_n + 3)
                         ri := 0
@@ -6594,6 +9716,18 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         return res, {}
                     } else {
                         v0, v1, v2, v3 := h.fn(a0, a1, a2, a3, a4, call.user)
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            inout_push_io(call, a3)
+                            inout_push_io(call, a4)
+                            push_result_io(call, v0)
+                            push_result_io(call, v1)
+                            push_result_io(call, v2)
+                            push_result_io(call, v3)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
                         res := result_list(call, io_n + 4)
                         ri := 0
@@ -6633,6 +9767,15 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                 if !ok5 { return nil, arg_error(5) }
                 when NRETS == 0 {
                     h.fn(a0, a1, a2, a3, a4, a5)
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            inout_push_io(call, a3)
+                            inout_push_io(call, a4)
+                            inout_push_io(call, a5)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
                         if io_n == 0 { return nil, {} }
                         res := result_list(call, io_n)
@@ -6650,6 +9793,15 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                     when R0 == Error {
                         e := h.fn(a0, a1, a2, a3, a4, a5)
                         if e.message != "" { return nil, e }
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            inout_push_io(call, a3)
+                            inout_push_io(call, a4)
+                            inout_push_io(call, a5)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
                         if io_n == 0 { return nil, {} }
                         res := result_list(call, io_n)
@@ -6663,6 +9815,16 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         return res, {}
                     } else {
                         v0 := h.fn(a0, a1, a2, a3, a4, a5)
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            inout_push_io(call, a3)
+                            inout_push_io(call, a4)
+                            inout_push_io(call, a5)
+                            push_result_io(call, v0)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
                         res := result_list(call, io_n + 1)
                         ri := 0
@@ -6682,6 +9844,16 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                     when R1 == Error {
                         v0, e := h.fn(a0, a1, a2, a3, a4, a5)
                         if e.message != "" { return nil, e }
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            inout_push_io(call, a3)
+                            inout_push_io(call, a4)
+                            inout_push_io(call, a5)
+                            push_result_io(call, v0)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
                         res := result_list(call, io_n + 1)
                         ri := 0
@@ -6695,6 +9867,17 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         return res, {}
                     } else {
                         v0, v1 := h.fn(a0, a1, a2, a3, a4, a5)
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            inout_push_io(call, a3)
+                            inout_push_io(call, a4)
+                            inout_push_io(call, a5)
+                            push_result_io(call, v0)
+                            push_result_io(call, v1)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
                         res := result_list(call, io_n + 2)
                         ri := 0
@@ -6716,6 +9899,17 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                     when R2 == Error {
                         v0, v1, e := h.fn(a0, a1, a2, a3, a4, a5)
                         if e.message != "" { return nil, e }
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            inout_push_io(call, a3)
+                            inout_push_io(call, a4)
+                            inout_push_io(call, a5)
+                            push_result_io(call, v0)
+                            push_result_io(call, v1)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
                         res := result_list(call, io_n + 2)
                         ri := 0
@@ -6730,6 +9924,18 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         return res, {}
                     } else {
                         v0, v1, v2 := h.fn(a0, a1, a2, a3, a4, a5)
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            inout_push_io(call, a3)
+                            inout_push_io(call, a4)
+                            inout_push_io(call, a5)
+                            push_result_io(call, v0)
+                            push_result_io(call, v1)
+                            push_result_io(call, v2)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
                         res := result_list(call, io_n + 3)
                         ri := 0
@@ -6753,6 +9959,18 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                     when R3 == Error {
                         v0, v1, v2, e := h.fn(a0, a1, a2, a3, a4, a5)
                         if e.message != "" { return nil, e }
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            inout_push_io(call, a3)
+                            inout_push_io(call, a4)
+                            inout_push_io(call, a5)
+                            push_result_io(call, v0)
+                            push_result_io(call, v1)
+                            push_result_io(call, v2)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
                         res := result_list(call, io_n + 3)
                         ri := 0
@@ -6768,6 +9986,19 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         return res, {}
                     } else {
                         v0, v1, v2, v3 := h.fn(a0, a1, a2, a3, a4, a5)
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            inout_push_io(call, a3)
+                            inout_push_io(call, a4)
+                            inout_push_io(call, a5)
+                            push_result_io(call, v0)
+                            push_result_io(call, v1)
+                            push_result_io(call, v2)
+                            push_result_io(call, v3)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
                         res := result_list(call, io_n + 4)
                         ri := 0
@@ -6813,6 +10044,14 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                     if !ok5 { return nil, arg_error(4) }
                     when NRETS == 0 {
                         h.fn(call, a1, a2, a3, a4, a5, call.loc)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                inout_push_io(call, a5)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
                             if io_n == 0 { return nil, {} }
                             res := result_list(call, io_n)
@@ -6829,6 +10068,14 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R0 == Error {
                             e := h.fn(call, a1, a2, a3, a4, a5, call.loc)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                inout_push_io(call, a5)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
                             if io_n == 0 { return nil, {} }
                             res := result_list(call, io_n)
@@ -6841,6 +10088,15 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0 := h.fn(call, a1, a2, a3, a4, a5, call.loc)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                inout_push_io(call, a5)
+                                push_result_io(call, v0)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
                             res := result_list(call, io_n + 1)
                             ri := 0
@@ -6859,6 +10115,15 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R1 == Error {
                             v0, e := h.fn(call, a1, a2, a3, a4, a5, call.loc)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                inout_push_io(call, a5)
+                                push_result_io(call, v0)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
                             res := result_list(call, io_n + 1)
                             ri := 0
@@ -6871,6 +10136,16 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0, v1 := h.fn(call, a1, a2, a3, a4, a5, call.loc)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                inout_push_io(call, a5)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
                             res := result_list(call, io_n + 2)
                             ri := 0
@@ -6891,6 +10166,16 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R2 == Error {
                             v0, v1, e := h.fn(call, a1, a2, a3, a4, a5, call.loc)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                inout_push_io(call, a5)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
                             res := result_list(call, io_n + 2)
                             ri := 0
@@ -6904,6 +10189,17 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0, v1, v2 := h.fn(call, a1, a2, a3, a4, a5, call.loc)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                inout_push_io(call, a5)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                push_result_io(call, v2)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
                             res := result_list(call, io_n + 3)
                             ri := 0
@@ -6926,6 +10222,17 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R3 == Error {
                             v0, v1, v2, e := h.fn(call, a1, a2, a3, a4, a5, call.loc)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                inout_push_io(call, a5)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                push_result_io(call, v2)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
                             res := result_list(call, io_n + 3)
                             ri := 0
@@ -6940,6 +10247,18 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0, v1, v2, v3 := h.fn(call, a1, a2, a3, a4, a5, call.loc)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                inout_push_io(call, a5)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                push_result_io(call, v2)
+                                push_result_io(call, v3)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
                             res := result_list(call, io_n + 4)
                             ri := 0
@@ -6976,6 +10295,14 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                     if !ok5 { return nil, arg_error(4) }
                     when NRETS == 0 {
                         h.fn(call, a1, a2, a3, a4, a5, call.user)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                inout_push_io(call, a5)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
                             if io_n == 0 { return nil, {} }
                             res := result_list(call, io_n)
@@ -6992,6 +10319,14 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R0 == Error {
                             e := h.fn(call, a1, a2, a3, a4, a5, call.user)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                inout_push_io(call, a5)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
                             if io_n == 0 { return nil, {} }
                             res := result_list(call, io_n)
@@ -7004,6 +10339,15 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0 := h.fn(call, a1, a2, a3, a4, a5, call.user)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                inout_push_io(call, a5)
+                                push_result_io(call, v0)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
                             res := result_list(call, io_n + 1)
                             ri := 0
@@ -7022,6 +10366,15 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R1 == Error {
                             v0, e := h.fn(call, a1, a2, a3, a4, a5, call.user)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                inout_push_io(call, a5)
+                                push_result_io(call, v0)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
                             res := result_list(call, io_n + 1)
                             ri := 0
@@ -7034,6 +10387,16 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0, v1 := h.fn(call, a1, a2, a3, a4, a5, call.user)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                inout_push_io(call, a5)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
                             res := result_list(call, io_n + 2)
                             ri := 0
@@ -7054,6 +10417,16 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R2 == Error {
                             v0, v1, e := h.fn(call, a1, a2, a3, a4, a5, call.user)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                inout_push_io(call, a5)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
                             res := result_list(call, io_n + 2)
                             ri := 0
@@ -7067,6 +10440,17 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0, v1, v2 := h.fn(call, a1, a2, a3, a4, a5, call.user)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                inout_push_io(call, a5)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                push_result_io(call, v2)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
                             res := result_list(call, io_n + 3)
                             ri := 0
@@ -7089,6 +10473,17 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R3 == Error {
                             v0, v1, v2, e := h.fn(call, a1, a2, a3, a4, a5, call.user)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                inout_push_io(call, a5)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                push_result_io(call, v2)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
                             res := result_list(call, io_n + 3)
                             ri := 0
@@ -7103,6 +10498,18 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0, v1, v2, v3 := h.fn(call, a1, a2, a3, a4, a5, call.user)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                inout_push_io(call, a5)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                push_result_io(call, v2)
+                                push_result_io(call, v3)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
                             res := result_list(call, io_n + 4)
                             ri := 0
@@ -7142,6 +10549,15 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                     if !ok6 { return nil, arg_error(5) }
                     when NRETS == 0 {
                         h.fn(call, a1, a2, a3, a4, a5, a6)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                inout_push_io(call, a5)
+                                inout_push_io(call, a6)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
                             if io_n == 0 { return nil, {} }
                             res := result_list(call, io_n)
@@ -7159,6 +10575,15 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R0 == Error {
                             e := h.fn(call, a1, a2, a3, a4, a5, a6)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                inout_push_io(call, a5)
+                                inout_push_io(call, a6)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
                             if io_n == 0 { return nil, {} }
                             res := result_list(call, io_n)
@@ -7172,6 +10597,16 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0 := h.fn(call, a1, a2, a3, a4, a5, a6)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                inout_push_io(call, a5)
+                                inout_push_io(call, a6)
+                                push_result_io(call, v0)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
                             res := result_list(call, io_n + 1)
                             ri := 0
@@ -7191,6 +10626,16 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R1 == Error {
                             v0, e := h.fn(call, a1, a2, a3, a4, a5, a6)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                inout_push_io(call, a5)
+                                inout_push_io(call, a6)
+                                push_result_io(call, v0)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
                             res := result_list(call, io_n + 1)
                             ri := 0
@@ -7204,6 +10649,17 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0, v1 := h.fn(call, a1, a2, a3, a4, a5, a6)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                inout_push_io(call, a5)
+                                inout_push_io(call, a6)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
                             res := result_list(call, io_n + 2)
                             ri := 0
@@ -7225,6 +10681,17 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R2 == Error {
                             v0, v1, e := h.fn(call, a1, a2, a3, a4, a5, a6)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                inout_push_io(call, a5)
+                                inout_push_io(call, a6)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
                             res := result_list(call, io_n + 2)
                             ri := 0
@@ -7239,6 +10706,18 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0, v1, v2 := h.fn(call, a1, a2, a3, a4, a5, a6)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                inout_push_io(call, a5)
+                                inout_push_io(call, a6)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                push_result_io(call, v2)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
                             res := result_list(call, io_n + 3)
                             ri := 0
@@ -7262,6 +10741,18 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R3 == Error {
                             v0, v1, v2, e := h.fn(call, a1, a2, a3, a4, a5, a6)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                inout_push_io(call, a5)
+                                inout_push_io(call, a6)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                push_result_io(call, v2)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
                             res := result_list(call, io_n + 3)
                             ri := 0
@@ -7277,6 +10768,19 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0, v1, v2, v3 := h.fn(call, a1, a2, a3, a4, a5, a6)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                inout_push_io(call, a5)
+                                inout_push_io(call, a6)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                push_result_io(call, v2)
+                                push_result_io(call, v3)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
                             res := result_list(call, io_n + 4)
                             ri := 0
@@ -7317,6 +10821,14 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                     if !ok5 { return nil, arg_error(4) }
                     when NRETS == 0 {
                         h.fn(call.ctx, a1, a2, a3, a4, a5, call.loc)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                inout_push_io(call, a5)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
                             if io_n == 0 { return nil, {} }
                             res := result_list(call, io_n)
@@ -7333,6 +10845,14 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R0 == Error {
                             e := h.fn(call.ctx, a1, a2, a3, a4, a5, call.loc)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                inout_push_io(call, a5)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
                             if io_n == 0 { return nil, {} }
                             res := result_list(call, io_n)
@@ -7345,6 +10865,15 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0 := h.fn(call.ctx, a1, a2, a3, a4, a5, call.loc)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                inout_push_io(call, a5)
+                                push_result_io(call, v0)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
                             res := result_list(call, io_n + 1)
                             ri := 0
@@ -7363,6 +10892,15 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R1 == Error {
                             v0, e := h.fn(call.ctx, a1, a2, a3, a4, a5, call.loc)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                inout_push_io(call, a5)
+                                push_result_io(call, v0)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
                             res := result_list(call, io_n + 1)
                             ri := 0
@@ -7375,6 +10913,16 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0, v1 := h.fn(call.ctx, a1, a2, a3, a4, a5, call.loc)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                inout_push_io(call, a5)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
                             res := result_list(call, io_n + 2)
                             ri := 0
@@ -7395,6 +10943,16 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R2 == Error {
                             v0, v1, e := h.fn(call.ctx, a1, a2, a3, a4, a5, call.loc)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                inout_push_io(call, a5)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
                             res := result_list(call, io_n + 2)
                             ri := 0
@@ -7408,6 +10966,17 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0, v1, v2 := h.fn(call.ctx, a1, a2, a3, a4, a5, call.loc)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                inout_push_io(call, a5)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                push_result_io(call, v2)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
                             res := result_list(call, io_n + 3)
                             ri := 0
@@ -7430,6 +10999,17 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R3 == Error {
                             v0, v1, v2, e := h.fn(call.ctx, a1, a2, a3, a4, a5, call.loc)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                inout_push_io(call, a5)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                push_result_io(call, v2)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
                             res := result_list(call, io_n + 3)
                             ri := 0
@@ -7444,6 +11024,18 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0, v1, v2, v3 := h.fn(call.ctx, a1, a2, a3, a4, a5, call.loc)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                inout_push_io(call, a5)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                push_result_io(call, v2)
+                                push_result_io(call, v3)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
                             res := result_list(call, io_n + 4)
                             ri := 0
@@ -7480,6 +11072,14 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                     if !ok5 { return nil, arg_error(4) }
                     when NRETS == 0 {
                         h.fn(call.ctx, a1, a2, a3, a4, a5, call.user)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                inout_push_io(call, a5)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
                             if io_n == 0 { return nil, {} }
                             res := result_list(call, io_n)
@@ -7496,6 +11096,14 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R0 == Error {
                             e := h.fn(call.ctx, a1, a2, a3, a4, a5, call.user)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                inout_push_io(call, a5)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
                             if io_n == 0 { return nil, {} }
                             res := result_list(call, io_n)
@@ -7508,6 +11116,15 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0 := h.fn(call.ctx, a1, a2, a3, a4, a5, call.user)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                inout_push_io(call, a5)
+                                push_result_io(call, v0)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
                             res := result_list(call, io_n + 1)
                             ri := 0
@@ -7526,6 +11143,15 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R1 == Error {
                             v0, e := h.fn(call.ctx, a1, a2, a3, a4, a5, call.user)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                inout_push_io(call, a5)
+                                push_result_io(call, v0)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
                             res := result_list(call, io_n + 1)
                             ri := 0
@@ -7538,6 +11164,16 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0, v1 := h.fn(call.ctx, a1, a2, a3, a4, a5, call.user)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                inout_push_io(call, a5)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
                             res := result_list(call, io_n + 2)
                             ri := 0
@@ -7558,6 +11194,16 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R2 == Error {
                             v0, v1, e := h.fn(call.ctx, a1, a2, a3, a4, a5, call.user)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                inout_push_io(call, a5)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
                             res := result_list(call, io_n + 2)
                             ri := 0
@@ -7571,6 +11217,17 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0, v1, v2 := h.fn(call.ctx, a1, a2, a3, a4, a5, call.user)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                inout_push_io(call, a5)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                push_result_io(call, v2)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
                             res := result_list(call, io_n + 3)
                             ri := 0
@@ -7593,6 +11250,17 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R3 == Error {
                             v0, v1, v2, e := h.fn(call.ctx, a1, a2, a3, a4, a5, call.user)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                inout_push_io(call, a5)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                push_result_io(call, v2)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
                             res := result_list(call, io_n + 3)
                             ri := 0
@@ -7607,6 +11275,18 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0, v1, v2, v3 := h.fn(call.ctx, a1, a2, a3, a4, a5, call.user)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                inout_push_io(call, a5)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                push_result_io(call, v2)
+                                push_result_io(call, v3)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
                             res := result_list(call, io_n + 4)
                             ri := 0
@@ -7646,6 +11326,15 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                     if !ok6 { return nil, arg_error(5) }
                     when NRETS == 0 {
                         h.fn(call.ctx, a1, a2, a3, a4, a5, a6)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                inout_push_io(call, a5)
+                                inout_push_io(call, a6)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
                             if io_n == 0 { return nil, {} }
                             res := result_list(call, io_n)
@@ -7663,6 +11352,15 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R0 == Error {
                             e := h.fn(call.ctx, a1, a2, a3, a4, a5, a6)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                inout_push_io(call, a5)
+                                inout_push_io(call, a6)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
                             if io_n == 0 { return nil, {} }
                             res := result_list(call, io_n)
@@ -7676,6 +11374,16 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0 := h.fn(call.ctx, a1, a2, a3, a4, a5, a6)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                inout_push_io(call, a5)
+                                inout_push_io(call, a6)
+                                push_result_io(call, v0)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
                             res := result_list(call, io_n + 1)
                             ri := 0
@@ -7695,6 +11403,16 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R1 == Error {
                             v0, e := h.fn(call.ctx, a1, a2, a3, a4, a5, a6)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                inout_push_io(call, a5)
+                                inout_push_io(call, a6)
+                                push_result_io(call, v0)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
                             res := result_list(call, io_n + 1)
                             ri := 0
@@ -7708,6 +11426,17 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0, v1 := h.fn(call.ctx, a1, a2, a3, a4, a5, a6)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                inout_push_io(call, a5)
+                                inout_push_io(call, a6)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
                             res := result_list(call, io_n + 2)
                             ri := 0
@@ -7729,6 +11458,17 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R2 == Error {
                             v0, v1, e := h.fn(call.ctx, a1, a2, a3, a4, a5, a6)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                inout_push_io(call, a5)
+                                inout_push_io(call, a6)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
                             res := result_list(call, io_n + 2)
                             ri := 0
@@ -7743,6 +11483,18 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0, v1, v2 := h.fn(call.ctx, a1, a2, a3, a4, a5, a6)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                inout_push_io(call, a5)
+                                inout_push_io(call, a6)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                push_result_io(call, v2)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
                             res := result_list(call, io_n + 3)
                             ri := 0
@@ -7766,6 +11518,18 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R3 == Error {
                             v0, v1, v2, e := h.fn(call.ctx, a1, a2, a3, a4, a5, a6)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                inout_push_io(call, a5)
+                                inout_push_io(call, a6)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                push_result_io(call, v2)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
                             res := result_list(call, io_n + 3)
                             ri := 0
@@ -7781,6 +11545,19 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0, v1, v2, v3 := h.fn(call.ctx, a1, a2, a3, a4, a5, a6)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                inout_push_io(call, a5)
+                                inout_push_io(call, a6)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                push_result_io(call, v2)
+                                push_result_io(call, v3)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
                             res := result_list(call, io_n + 4)
                             ri := 0
@@ -7825,6 +11602,15 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                 if !ok5 { return nil, arg_error(5) }
                 when NRETS == 0 {
                     h.fn(a0, a1, a2, a3, a4, a5, call.loc)
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            inout_push_io(call, a3)
+                            inout_push_io(call, a4)
+                            inout_push_io(call, a5)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
                         if io_n == 0 { return nil, {} }
                         res := result_list(call, io_n)
@@ -7842,6 +11628,15 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                     when R0 == Error {
                         e := h.fn(a0, a1, a2, a3, a4, a5, call.loc)
                         if e.message != "" { return nil, e }
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            inout_push_io(call, a3)
+                            inout_push_io(call, a4)
+                            inout_push_io(call, a5)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
                         if io_n == 0 { return nil, {} }
                         res := result_list(call, io_n)
@@ -7855,6 +11650,16 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         return res, {}
                     } else {
                         v0 := h.fn(a0, a1, a2, a3, a4, a5, call.loc)
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            inout_push_io(call, a3)
+                            inout_push_io(call, a4)
+                            inout_push_io(call, a5)
+                            push_result_io(call, v0)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
                         res := result_list(call, io_n + 1)
                         ri := 0
@@ -7874,6 +11679,16 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                     when R1 == Error {
                         v0, e := h.fn(a0, a1, a2, a3, a4, a5, call.loc)
                         if e.message != "" { return nil, e }
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            inout_push_io(call, a3)
+                            inout_push_io(call, a4)
+                            inout_push_io(call, a5)
+                            push_result_io(call, v0)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
                         res := result_list(call, io_n + 1)
                         ri := 0
@@ -7887,6 +11702,17 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         return res, {}
                     } else {
                         v0, v1 := h.fn(a0, a1, a2, a3, a4, a5, call.loc)
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            inout_push_io(call, a3)
+                            inout_push_io(call, a4)
+                            inout_push_io(call, a5)
+                            push_result_io(call, v0)
+                            push_result_io(call, v1)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
                         res := result_list(call, io_n + 2)
                         ri := 0
@@ -7908,6 +11734,17 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                     when R2 == Error {
                         v0, v1, e := h.fn(a0, a1, a2, a3, a4, a5, call.loc)
                         if e.message != "" { return nil, e }
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            inout_push_io(call, a3)
+                            inout_push_io(call, a4)
+                            inout_push_io(call, a5)
+                            push_result_io(call, v0)
+                            push_result_io(call, v1)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
                         res := result_list(call, io_n + 2)
                         ri := 0
@@ -7922,6 +11759,18 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         return res, {}
                     } else {
                         v0, v1, v2 := h.fn(a0, a1, a2, a3, a4, a5, call.loc)
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            inout_push_io(call, a3)
+                            inout_push_io(call, a4)
+                            inout_push_io(call, a5)
+                            push_result_io(call, v0)
+                            push_result_io(call, v1)
+                            push_result_io(call, v2)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
                         res := result_list(call, io_n + 3)
                         ri := 0
@@ -7945,6 +11794,18 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                     when R3 == Error {
                         v0, v1, v2, e := h.fn(a0, a1, a2, a3, a4, a5, call.loc)
                         if e.message != "" { return nil, e }
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            inout_push_io(call, a3)
+                            inout_push_io(call, a4)
+                            inout_push_io(call, a5)
+                            push_result_io(call, v0)
+                            push_result_io(call, v1)
+                            push_result_io(call, v2)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
                         res := result_list(call, io_n + 3)
                         ri := 0
@@ -7960,6 +11821,19 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         return res, {}
                     } else {
                         v0, v1, v2, v3 := h.fn(a0, a1, a2, a3, a4, a5, call.loc)
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            inout_push_io(call, a3)
+                            inout_push_io(call, a4)
+                            inout_push_io(call, a5)
+                            push_result_io(call, v0)
+                            push_result_io(call, v1)
+                            push_result_io(call, v2)
+                            push_result_io(call, v3)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
                         res := result_list(call, io_n + 4)
                         ri := 0
@@ -8000,6 +11874,15 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                 if !ok5 { return nil, arg_error(5) }
                 when NRETS == 0 {
                     h.fn(a0, a1, a2, a3, a4, a5, call.user)
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            inout_push_io(call, a3)
+                            inout_push_io(call, a4)
+                            inout_push_io(call, a5)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
                         if io_n == 0 { return nil, {} }
                         res := result_list(call, io_n)
@@ -8017,6 +11900,15 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                     when R0 == Error {
                         e := h.fn(a0, a1, a2, a3, a4, a5, call.user)
                         if e.message != "" { return nil, e }
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            inout_push_io(call, a3)
+                            inout_push_io(call, a4)
+                            inout_push_io(call, a5)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
                         if io_n == 0 { return nil, {} }
                         res := result_list(call, io_n)
@@ -8030,6 +11922,16 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         return res, {}
                     } else {
                         v0 := h.fn(a0, a1, a2, a3, a4, a5, call.user)
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            inout_push_io(call, a3)
+                            inout_push_io(call, a4)
+                            inout_push_io(call, a5)
+                            push_result_io(call, v0)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
                         res := result_list(call, io_n + 1)
                         ri := 0
@@ -8049,6 +11951,16 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                     when R1 == Error {
                         v0, e := h.fn(a0, a1, a2, a3, a4, a5, call.user)
                         if e.message != "" { return nil, e }
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            inout_push_io(call, a3)
+                            inout_push_io(call, a4)
+                            inout_push_io(call, a5)
+                            push_result_io(call, v0)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
                         res := result_list(call, io_n + 1)
                         ri := 0
@@ -8062,6 +11974,17 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         return res, {}
                     } else {
                         v0, v1 := h.fn(a0, a1, a2, a3, a4, a5, call.user)
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            inout_push_io(call, a3)
+                            inout_push_io(call, a4)
+                            inout_push_io(call, a5)
+                            push_result_io(call, v0)
+                            push_result_io(call, v1)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
                         res := result_list(call, io_n + 2)
                         ri := 0
@@ -8083,6 +12006,17 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                     when R2 == Error {
                         v0, v1, e := h.fn(a0, a1, a2, a3, a4, a5, call.user)
                         if e.message != "" { return nil, e }
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            inout_push_io(call, a3)
+                            inout_push_io(call, a4)
+                            inout_push_io(call, a5)
+                            push_result_io(call, v0)
+                            push_result_io(call, v1)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
                         res := result_list(call, io_n + 2)
                         ri := 0
@@ -8097,6 +12031,18 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         return res, {}
                     } else {
                         v0, v1, v2 := h.fn(a0, a1, a2, a3, a4, a5, call.user)
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            inout_push_io(call, a3)
+                            inout_push_io(call, a4)
+                            inout_push_io(call, a5)
+                            push_result_io(call, v0)
+                            push_result_io(call, v1)
+                            push_result_io(call, v2)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
                         res := result_list(call, io_n + 3)
                         ri := 0
@@ -8120,6 +12066,18 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                     when R3 == Error {
                         v0, v1, v2, e := h.fn(a0, a1, a2, a3, a4, a5, call.user)
                         if e.message != "" { return nil, e }
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            inout_push_io(call, a3)
+                            inout_push_io(call, a4)
+                            inout_push_io(call, a5)
+                            push_result_io(call, v0)
+                            push_result_io(call, v1)
+                            push_result_io(call, v2)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
                         res := result_list(call, io_n + 3)
                         ri := 0
@@ -8135,6 +12093,19 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         return res, {}
                     } else {
                         v0, v1, v2, v3 := h.fn(a0, a1, a2, a3, a4, a5, call.user)
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            inout_push_io(call, a3)
+                            inout_push_io(call, a4)
+                            inout_push_io(call, a5)
+                            push_result_io(call, v0)
+                            push_result_io(call, v1)
+                            push_result_io(call, v2)
+                            push_result_io(call, v3)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
                         res := result_list(call, io_n + 4)
                         ri := 0
@@ -8178,6 +12149,16 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                 if !ok6 { return nil, arg_error(6) }
                 when NRETS == 0 {
                     h.fn(a0, a1, a2, a3, a4, a5, a6)
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            inout_push_io(call, a3)
+                            inout_push_io(call, a4)
+                            inout_push_io(call, a5)
+                            inout_push_io(call, a6)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
                         if io_n == 0 { return nil, {} }
                         res := result_list(call, io_n)
@@ -8196,6 +12177,16 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                     when R0 == Error {
                         e := h.fn(a0, a1, a2, a3, a4, a5, a6)
                         if e.message != "" { return nil, e }
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            inout_push_io(call, a3)
+                            inout_push_io(call, a4)
+                            inout_push_io(call, a5)
+                            inout_push_io(call, a6)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
                         if io_n == 0 { return nil, {} }
                         res := result_list(call, io_n)
@@ -8210,6 +12201,17 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         return res, {}
                     } else {
                         v0 := h.fn(a0, a1, a2, a3, a4, a5, a6)
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            inout_push_io(call, a3)
+                            inout_push_io(call, a4)
+                            inout_push_io(call, a5)
+                            inout_push_io(call, a6)
+                            push_result_io(call, v0)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
                         res := result_list(call, io_n + 1)
                         ri := 0
@@ -8230,6 +12232,17 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                     when R1 == Error {
                         v0, e := h.fn(a0, a1, a2, a3, a4, a5, a6)
                         if e.message != "" { return nil, e }
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            inout_push_io(call, a3)
+                            inout_push_io(call, a4)
+                            inout_push_io(call, a5)
+                            inout_push_io(call, a6)
+                            push_result_io(call, v0)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
                         res := result_list(call, io_n + 1)
                         ri := 0
@@ -8244,6 +12257,18 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         return res, {}
                     } else {
                         v0, v1 := h.fn(a0, a1, a2, a3, a4, a5, a6)
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            inout_push_io(call, a3)
+                            inout_push_io(call, a4)
+                            inout_push_io(call, a5)
+                            inout_push_io(call, a6)
+                            push_result_io(call, v0)
+                            push_result_io(call, v1)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
                         res := result_list(call, io_n + 2)
                         ri := 0
@@ -8266,6 +12291,18 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                     when R2 == Error {
                         v0, v1, e := h.fn(a0, a1, a2, a3, a4, a5, a6)
                         if e.message != "" { return nil, e }
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            inout_push_io(call, a3)
+                            inout_push_io(call, a4)
+                            inout_push_io(call, a5)
+                            inout_push_io(call, a6)
+                            push_result_io(call, v0)
+                            push_result_io(call, v1)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
                         res := result_list(call, io_n + 2)
                         ri := 0
@@ -8281,6 +12318,19 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         return res, {}
                     } else {
                         v0, v1, v2 := h.fn(a0, a1, a2, a3, a4, a5, a6)
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            inout_push_io(call, a3)
+                            inout_push_io(call, a4)
+                            inout_push_io(call, a5)
+                            inout_push_io(call, a6)
+                            push_result_io(call, v0)
+                            push_result_io(call, v1)
+                            push_result_io(call, v2)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
                         res := result_list(call, io_n + 3)
                         ri := 0
@@ -8305,6 +12355,19 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                     when R3 == Error {
                         v0, v1, v2, e := h.fn(a0, a1, a2, a3, a4, a5, a6)
                         if e.message != "" { return nil, e }
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            inout_push_io(call, a3)
+                            inout_push_io(call, a4)
+                            inout_push_io(call, a5)
+                            inout_push_io(call, a6)
+                            push_result_io(call, v0)
+                            push_result_io(call, v1)
+                            push_result_io(call, v2)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
                         res := result_list(call, io_n + 3)
                         ri := 0
@@ -8321,6 +12384,20 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         return res, {}
                     } else {
                         v0, v1, v2, v3 := h.fn(a0, a1, a2, a3, a4, a5, a6)
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            inout_push_io(call, a3)
+                            inout_push_io(call, a4)
+                            inout_push_io(call, a5)
+                            inout_push_io(call, a6)
+                            push_result_io(call, v0)
+                            push_result_io(call, v1)
+                            push_result_io(call, v2)
+                            push_result_io(call, v3)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
                         res := result_list(call, io_n + 4)
                         ri := 0
@@ -8370,6 +12447,15 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                     if !ok6 { return nil, arg_error(5) }
                     when NRETS == 0 {
                         h.fn(call, a1, a2, a3, a4, a5, a6, call.loc)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                inout_push_io(call, a5)
+                                inout_push_io(call, a6)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
                             if io_n == 0 { return nil, {} }
                             res := result_list(call, io_n)
@@ -8387,6 +12473,15 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R0 == Error {
                             e := h.fn(call, a1, a2, a3, a4, a5, a6, call.loc)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                inout_push_io(call, a5)
+                                inout_push_io(call, a6)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
                             if io_n == 0 { return nil, {} }
                             res := result_list(call, io_n)
@@ -8400,6 +12495,16 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0 := h.fn(call, a1, a2, a3, a4, a5, a6, call.loc)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                inout_push_io(call, a5)
+                                inout_push_io(call, a6)
+                                push_result_io(call, v0)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
                             res := result_list(call, io_n + 1)
                             ri := 0
@@ -8419,6 +12524,16 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R1 == Error {
                             v0, e := h.fn(call, a1, a2, a3, a4, a5, a6, call.loc)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                inout_push_io(call, a5)
+                                inout_push_io(call, a6)
+                                push_result_io(call, v0)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
                             res := result_list(call, io_n + 1)
                             ri := 0
@@ -8432,6 +12547,17 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0, v1 := h.fn(call, a1, a2, a3, a4, a5, a6, call.loc)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                inout_push_io(call, a5)
+                                inout_push_io(call, a6)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
                             res := result_list(call, io_n + 2)
                             ri := 0
@@ -8453,6 +12579,17 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R2 == Error {
                             v0, v1, e := h.fn(call, a1, a2, a3, a4, a5, a6, call.loc)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                inout_push_io(call, a5)
+                                inout_push_io(call, a6)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
                             res := result_list(call, io_n + 2)
                             ri := 0
@@ -8467,6 +12604,18 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0, v1, v2 := h.fn(call, a1, a2, a3, a4, a5, a6, call.loc)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                inout_push_io(call, a5)
+                                inout_push_io(call, a6)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                push_result_io(call, v2)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
                             res := result_list(call, io_n + 3)
                             ri := 0
@@ -8490,6 +12639,18 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R3 == Error {
                             v0, v1, v2, e := h.fn(call, a1, a2, a3, a4, a5, a6, call.loc)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                inout_push_io(call, a5)
+                                inout_push_io(call, a6)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                push_result_io(call, v2)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
                             res := result_list(call, io_n + 3)
                             ri := 0
@@ -8505,6 +12666,19 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0, v1, v2, v3 := h.fn(call, a1, a2, a3, a4, a5, a6, call.loc)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                inout_push_io(call, a5)
+                                inout_push_io(call, a6)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                push_result_io(call, v2)
+                                push_result_io(call, v3)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
                             res := result_list(call, io_n + 4)
                             ri := 0
@@ -8545,6 +12719,15 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                     if !ok6 { return nil, arg_error(5) }
                     when NRETS == 0 {
                         h.fn(call, a1, a2, a3, a4, a5, a6, call.user)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                inout_push_io(call, a5)
+                                inout_push_io(call, a6)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
                             if io_n == 0 { return nil, {} }
                             res := result_list(call, io_n)
@@ -8562,6 +12745,15 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R0 == Error {
                             e := h.fn(call, a1, a2, a3, a4, a5, a6, call.user)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                inout_push_io(call, a5)
+                                inout_push_io(call, a6)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
                             if io_n == 0 { return nil, {} }
                             res := result_list(call, io_n)
@@ -8575,6 +12767,16 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0 := h.fn(call, a1, a2, a3, a4, a5, a6, call.user)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                inout_push_io(call, a5)
+                                inout_push_io(call, a6)
+                                push_result_io(call, v0)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
                             res := result_list(call, io_n + 1)
                             ri := 0
@@ -8594,6 +12796,16 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R1 == Error {
                             v0, e := h.fn(call, a1, a2, a3, a4, a5, a6, call.user)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                inout_push_io(call, a5)
+                                inout_push_io(call, a6)
+                                push_result_io(call, v0)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
                             res := result_list(call, io_n + 1)
                             ri := 0
@@ -8607,6 +12819,17 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0, v1 := h.fn(call, a1, a2, a3, a4, a5, a6, call.user)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                inout_push_io(call, a5)
+                                inout_push_io(call, a6)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
                             res := result_list(call, io_n + 2)
                             ri := 0
@@ -8628,6 +12851,17 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R2 == Error {
                             v0, v1, e := h.fn(call, a1, a2, a3, a4, a5, a6, call.user)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                inout_push_io(call, a5)
+                                inout_push_io(call, a6)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
                             res := result_list(call, io_n + 2)
                             ri := 0
@@ -8642,6 +12876,18 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0, v1, v2 := h.fn(call, a1, a2, a3, a4, a5, a6, call.user)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                inout_push_io(call, a5)
+                                inout_push_io(call, a6)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                push_result_io(call, v2)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
                             res := result_list(call, io_n + 3)
                             ri := 0
@@ -8665,6 +12911,18 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R3 == Error {
                             v0, v1, v2, e := h.fn(call, a1, a2, a3, a4, a5, a6, call.user)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                inout_push_io(call, a5)
+                                inout_push_io(call, a6)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                push_result_io(call, v2)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
                             res := result_list(call, io_n + 3)
                             ri := 0
@@ -8680,6 +12938,19 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0, v1, v2, v3 := h.fn(call, a1, a2, a3, a4, a5, a6, call.user)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                inout_push_io(call, a5)
+                                inout_push_io(call, a6)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                push_result_io(call, v2)
+                                push_result_io(call, v3)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
                             res := result_list(call, io_n + 4)
                             ri := 0
@@ -8723,6 +12994,16 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                     if !ok7 { return nil, arg_error(6) }
                     when NRETS == 0 {
                         h.fn(call, a1, a2, a3, a4, a5, a6, a7)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                inout_push_io(call, a5)
+                                inout_push_io(call, a6)
+                                inout_push_io(call, a7)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6) + inout_count(a7)
                             if io_n == 0 { return nil, {} }
                             res := result_list(call, io_n)
@@ -8741,6 +13022,16 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R0 == Error {
                             e := h.fn(call, a1, a2, a3, a4, a5, a6, a7)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                inout_push_io(call, a5)
+                                inout_push_io(call, a6)
+                                inout_push_io(call, a7)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6) + inout_count(a7)
                             if io_n == 0 { return nil, {} }
                             res := result_list(call, io_n)
@@ -8755,6 +13046,17 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0 := h.fn(call, a1, a2, a3, a4, a5, a6, a7)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                inout_push_io(call, a5)
+                                inout_push_io(call, a6)
+                                inout_push_io(call, a7)
+                                push_result_io(call, v0)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6) + inout_count(a7)
                             res := result_list(call, io_n + 1)
                             ri := 0
@@ -8775,6 +13077,17 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R1 == Error {
                             v0, e := h.fn(call, a1, a2, a3, a4, a5, a6, a7)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                inout_push_io(call, a5)
+                                inout_push_io(call, a6)
+                                inout_push_io(call, a7)
+                                push_result_io(call, v0)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6) + inout_count(a7)
                             res := result_list(call, io_n + 1)
                             ri := 0
@@ -8789,6 +13102,18 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0, v1 := h.fn(call, a1, a2, a3, a4, a5, a6, a7)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                inout_push_io(call, a5)
+                                inout_push_io(call, a6)
+                                inout_push_io(call, a7)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6) + inout_count(a7)
                             res := result_list(call, io_n + 2)
                             ri := 0
@@ -8811,6 +13136,18 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R2 == Error {
                             v0, v1, e := h.fn(call, a1, a2, a3, a4, a5, a6, a7)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                inout_push_io(call, a5)
+                                inout_push_io(call, a6)
+                                inout_push_io(call, a7)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6) + inout_count(a7)
                             res := result_list(call, io_n + 2)
                             ri := 0
@@ -8826,6 +13163,19 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0, v1, v2 := h.fn(call, a1, a2, a3, a4, a5, a6, a7)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                inout_push_io(call, a5)
+                                inout_push_io(call, a6)
+                                inout_push_io(call, a7)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                push_result_io(call, v2)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6) + inout_count(a7)
                             res := result_list(call, io_n + 3)
                             ri := 0
@@ -8850,6 +13200,19 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R3 == Error {
                             v0, v1, v2, e := h.fn(call, a1, a2, a3, a4, a5, a6, a7)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                inout_push_io(call, a5)
+                                inout_push_io(call, a6)
+                                inout_push_io(call, a7)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                push_result_io(call, v2)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6) + inout_count(a7)
                             res := result_list(call, io_n + 3)
                             ri := 0
@@ -8866,6 +13229,20 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0, v1, v2, v3 := h.fn(call, a1, a2, a3, a4, a5, a6, a7)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                inout_push_io(call, a5)
+                                inout_push_io(call, a6)
+                                inout_push_io(call, a7)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                push_result_io(call, v2)
+                                push_result_io(call, v3)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6) + inout_count(a7)
                             res := result_list(call, io_n + 4)
                             ri := 0
@@ -8910,6 +13287,15 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                     if !ok6 { return nil, arg_error(5) }
                     when NRETS == 0 {
                         h.fn(call.ctx, a1, a2, a3, a4, a5, a6, call.loc)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                inout_push_io(call, a5)
+                                inout_push_io(call, a6)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
                             if io_n == 0 { return nil, {} }
                             res := result_list(call, io_n)
@@ -8927,6 +13313,15 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R0 == Error {
                             e := h.fn(call.ctx, a1, a2, a3, a4, a5, a6, call.loc)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                inout_push_io(call, a5)
+                                inout_push_io(call, a6)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
                             if io_n == 0 { return nil, {} }
                             res := result_list(call, io_n)
@@ -8940,6 +13335,16 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0 := h.fn(call.ctx, a1, a2, a3, a4, a5, a6, call.loc)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                inout_push_io(call, a5)
+                                inout_push_io(call, a6)
+                                push_result_io(call, v0)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
                             res := result_list(call, io_n + 1)
                             ri := 0
@@ -8959,6 +13364,16 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R1 == Error {
                             v0, e := h.fn(call.ctx, a1, a2, a3, a4, a5, a6, call.loc)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                inout_push_io(call, a5)
+                                inout_push_io(call, a6)
+                                push_result_io(call, v0)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
                             res := result_list(call, io_n + 1)
                             ri := 0
@@ -8972,6 +13387,17 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0, v1 := h.fn(call.ctx, a1, a2, a3, a4, a5, a6, call.loc)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                inout_push_io(call, a5)
+                                inout_push_io(call, a6)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
                             res := result_list(call, io_n + 2)
                             ri := 0
@@ -8993,6 +13419,17 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R2 == Error {
                             v0, v1, e := h.fn(call.ctx, a1, a2, a3, a4, a5, a6, call.loc)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                inout_push_io(call, a5)
+                                inout_push_io(call, a6)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
                             res := result_list(call, io_n + 2)
                             ri := 0
@@ -9007,6 +13444,18 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0, v1, v2 := h.fn(call.ctx, a1, a2, a3, a4, a5, a6, call.loc)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                inout_push_io(call, a5)
+                                inout_push_io(call, a6)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                push_result_io(call, v2)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
                             res := result_list(call, io_n + 3)
                             ri := 0
@@ -9030,6 +13479,18 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R3 == Error {
                             v0, v1, v2, e := h.fn(call.ctx, a1, a2, a3, a4, a5, a6, call.loc)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                inout_push_io(call, a5)
+                                inout_push_io(call, a6)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                push_result_io(call, v2)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
                             res := result_list(call, io_n + 3)
                             ri := 0
@@ -9045,6 +13506,19 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0, v1, v2, v3 := h.fn(call.ctx, a1, a2, a3, a4, a5, a6, call.loc)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                inout_push_io(call, a5)
+                                inout_push_io(call, a6)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                push_result_io(call, v2)
+                                push_result_io(call, v3)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
                             res := result_list(call, io_n + 4)
                             ri := 0
@@ -9085,6 +13559,15 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                     if !ok6 { return nil, arg_error(5) }
                     when NRETS == 0 {
                         h.fn(call.ctx, a1, a2, a3, a4, a5, a6, call.user)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                inout_push_io(call, a5)
+                                inout_push_io(call, a6)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
                             if io_n == 0 { return nil, {} }
                             res := result_list(call, io_n)
@@ -9102,6 +13585,15 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R0 == Error {
                             e := h.fn(call.ctx, a1, a2, a3, a4, a5, a6, call.user)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                inout_push_io(call, a5)
+                                inout_push_io(call, a6)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
                             if io_n == 0 { return nil, {} }
                             res := result_list(call, io_n)
@@ -9115,6 +13607,16 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0 := h.fn(call.ctx, a1, a2, a3, a4, a5, a6, call.user)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                inout_push_io(call, a5)
+                                inout_push_io(call, a6)
+                                push_result_io(call, v0)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
                             res := result_list(call, io_n + 1)
                             ri := 0
@@ -9134,6 +13636,16 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R1 == Error {
                             v0, e := h.fn(call.ctx, a1, a2, a3, a4, a5, a6, call.user)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                inout_push_io(call, a5)
+                                inout_push_io(call, a6)
+                                push_result_io(call, v0)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
                             res := result_list(call, io_n + 1)
                             ri := 0
@@ -9147,6 +13659,17 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0, v1 := h.fn(call.ctx, a1, a2, a3, a4, a5, a6, call.user)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                inout_push_io(call, a5)
+                                inout_push_io(call, a6)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
                             res := result_list(call, io_n + 2)
                             ri := 0
@@ -9168,6 +13691,17 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R2 == Error {
                             v0, v1, e := h.fn(call.ctx, a1, a2, a3, a4, a5, a6, call.user)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                inout_push_io(call, a5)
+                                inout_push_io(call, a6)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
                             res := result_list(call, io_n + 2)
                             ri := 0
@@ -9182,6 +13716,18 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0, v1, v2 := h.fn(call.ctx, a1, a2, a3, a4, a5, a6, call.user)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                inout_push_io(call, a5)
+                                inout_push_io(call, a6)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                push_result_io(call, v2)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
                             res := result_list(call, io_n + 3)
                             ri := 0
@@ -9205,6 +13751,18 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R3 == Error {
                             v0, v1, v2, e := h.fn(call.ctx, a1, a2, a3, a4, a5, a6, call.user)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                inout_push_io(call, a5)
+                                inout_push_io(call, a6)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                push_result_io(call, v2)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
                             res := result_list(call, io_n + 3)
                             ri := 0
@@ -9220,6 +13778,19 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0, v1, v2, v3 := h.fn(call.ctx, a1, a2, a3, a4, a5, a6, call.user)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                inout_push_io(call, a5)
+                                inout_push_io(call, a6)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                push_result_io(call, v2)
+                                push_result_io(call, v3)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
                             res := result_list(call, io_n + 4)
                             ri := 0
@@ -9263,6 +13834,16 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                     if !ok7 { return nil, arg_error(6) }
                     when NRETS == 0 {
                         h.fn(call.ctx, a1, a2, a3, a4, a5, a6, a7)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                inout_push_io(call, a5)
+                                inout_push_io(call, a6)
+                                inout_push_io(call, a7)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6) + inout_count(a7)
                             if io_n == 0 { return nil, {} }
                             res := result_list(call, io_n)
@@ -9281,6 +13862,16 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R0 == Error {
                             e := h.fn(call.ctx, a1, a2, a3, a4, a5, a6, a7)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                inout_push_io(call, a5)
+                                inout_push_io(call, a6)
+                                inout_push_io(call, a7)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6) + inout_count(a7)
                             if io_n == 0 { return nil, {} }
                             res := result_list(call, io_n)
@@ -9295,6 +13886,17 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0 := h.fn(call.ctx, a1, a2, a3, a4, a5, a6, a7)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                inout_push_io(call, a5)
+                                inout_push_io(call, a6)
+                                inout_push_io(call, a7)
+                                push_result_io(call, v0)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6) + inout_count(a7)
                             res := result_list(call, io_n + 1)
                             ri := 0
@@ -9315,6 +13917,17 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R1 == Error {
                             v0, e := h.fn(call.ctx, a1, a2, a3, a4, a5, a6, a7)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                inout_push_io(call, a5)
+                                inout_push_io(call, a6)
+                                inout_push_io(call, a7)
+                                push_result_io(call, v0)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6) + inout_count(a7)
                             res := result_list(call, io_n + 1)
                             ri := 0
@@ -9329,6 +13942,18 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0, v1 := h.fn(call.ctx, a1, a2, a3, a4, a5, a6, a7)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                inout_push_io(call, a5)
+                                inout_push_io(call, a6)
+                                inout_push_io(call, a7)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6) + inout_count(a7)
                             res := result_list(call, io_n + 2)
                             ri := 0
@@ -9351,6 +13976,18 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R2 == Error {
                             v0, v1, e := h.fn(call.ctx, a1, a2, a3, a4, a5, a6, a7)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                inout_push_io(call, a5)
+                                inout_push_io(call, a6)
+                                inout_push_io(call, a7)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6) + inout_count(a7)
                             res := result_list(call, io_n + 2)
                             ri := 0
@@ -9366,6 +14003,19 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0, v1, v2 := h.fn(call.ctx, a1, a2, a3, a4, a5, a6, a7)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                inout_push_io(call, a5)
+                                inout_push_io(call, a6)
+                                inout_push_io(call, a7)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                push_result_io(call, v2)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6) + inout_count(a7)
                             res := result_list(call, io_n + 3)
                             ri := 0
@@ -9390,6 +14040,19 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         when R3 == Error {
                             v0, v1, v2, e := h.fn(call.ctx, a1, a2, a3, a4, a5, a6, a7)
                             if e.message != "" { return nil, e }
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                inout_push_io(call, a5)
+                                inout_push_io(call, a6)
+                                inout_push_io(call, a7)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                push_result_io(call, v2)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6) + inout_count(a7)
                             res := result_list(call, io_n + 3)
                             ri := 0
@@ -9406,6 +14069,20 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                             return res, {}
                         } else {
                             v0, v1, v2, v3 := h.fn(call.ctx, a1, a2, a3, a4, a5, a6, a7)
+                            if call != nil && call.io != nil {
+                                inout_push_io(call, a1)
+                                inout_push_io(call, a2)
+                                inout_push_io(call, a3)
+                                inout_push_io(call, a4)
+                                inout_push_io(call, a5)
+                                inout_push_io(call, a6)
+                                inout_push_io(call, a7)
+                                push_result_io(call, v0)
+                                push_result_io(call, v1)
+                                push_result_io(call, v2)
+                                push_result_io(call, v3)
+                                return nil, {}
+                            }
                             io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6) + inout_count(a7)
                             res := result_list(call, io_n + 4)
                             ri := 0
@@ -9454,6 +14131,16 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                 if !ok6 { return nil, arg_error(6) }
                 when NRETS == 0 {
                     h.fn(a0, a1, a2, a3, a4, a5, a6, call.loc)
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            inout_push_io(call, a3)
+                            inout_push_io(call, a4)
+                            inout_push_io(call, a5)
+                            inout_push_io(call, a6)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
                         if io_n == 0 { return nil, {} }
                         res := result_list(call, io_n)
@@ -9472,6 +14159,16 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                     when R0 == Error {
                         e := h.fn(a0, a1, a2, a3, a4, a5, a6, call.loc)
                         if e.message != "" { return nil, e }
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            inout_push_io(call, a3)
+                            inout_push_io(call, a4)
+                            inout_push_io(call, a5)
+                            inout_push_io(call, a6)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
                         if io_n == 0 { return nil, {} }
                         res := result_list(call, io_n)
@@ -9486,6 +14183,17 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         return res, {}
                     } else {
                         v0 := h.fn(a0, a1, a2, a3, a4, a5, a6, call.loc)
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            inout_push_io(call, a3)
+                            inout_push_io(call, a4)
+                            inout_push_io(call, a5)
+                            inout_push_io(call, a6)
+                            push_result_io(call, v0)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
                         res := result_list(call, io_n + 1)
                         ri := 0
@@ -9506,6 +14214,17 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                     when R1 == Error {
                         v0, e := h.fn(a0, a1, a2, a3, a4, a5, a6, call.loc)
                         if e.message != "" { return nil, e }
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            inout_push_io(call, a3)
+                            inout_push_io(call, a4)
+                            inout_push_io(call, a5)
+                            inout_push_io(call, a6)
+                            push_result_io(call, v0)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
                         res := result_list(call, io_n + 1)
                         ri := 0
@@ -9520,6 +14239,18 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         return res, {}
                     } else {
                         v0, v1 := h.fn(a0, a1, a2, a3, a4, a5, a6, call.loc)
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            inout_push_io(call, a3)
+                            inout_push_io(call, a4)
+                            inout_push_io(call, a5)
+                            inout_push_io(call, a6)
+                            push_result_io(call, v0)
+                            push_result_io(call, v1)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
                         res := result_list(call, io_n + 2)
                         ri := 0
@@ -9542,6 +14273,18 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                     when R2 == Error {
                         v0, v1, e := h.fn(a0, a1, a2, a3, a4, a5, a6, call.loc)
                         if e.message != "" { return nil, e }
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            inout_push_io(call, a3)
+                            inout_push_io(call, a4)
+                            inout_push_io(call, a5)
+                            inout_push_io(call, a6)
+                            push_result_io(call, v0)
+                            push_result_io(call, v1)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
                         res := result_list(call, io_n + 2)
                         ri := 0
@@ -9557,6 +14300,19 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         return res, {}
                     } else {
                         v0, v1, v2 := h.fn(a0, a1, a2, a3, a4, a5, a6, call.loc)
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            inout_push_io(call, a3)
+                            inout_push_io(call, a4)
+                            inout_push_io(call, a5)
+                            inout_push_io(call, a6)
+                            push_result_io(call, v0)
+                            push_result_io(call, v1)
+                            push_result_io(call, v2)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
                         res := result_list(call, io_n + 3)
                         ri := 0
@@ -9581,6 +14337,19 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                     when R3 == Error {
                         v0, v1, v2, e := h.fn(a0, a1, a2, a3, a4, a5, a6, call.loc)
                         if e.message != "" { return nil, e }
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            inout_push_io(call, a3)
+                            inout_push_io(call, a4)
+                            inout_push_io(call, a5)
+                            inout_push_io(call, a6)
+                            push_result_io(call, v0)
+                            push_result_io(call, v1)
+                            push_result_io(call, v2)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
                         res := result_list(call, io_n + 3)
                         ri := 0
@@ -9597,6 +14366,20 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         return res, {}
                     } else {
                         v0, v1, v2, v3 := h.fn(a0, a1, a2, a3, a4, a5, a6, call.loc)
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            inout_push_io(call, a3)
+                            inout_push_io(call, a4)
+                            inout_push_io(call, a5)
+                            inout_push_io(call, a6)
+                            push_result_io(call, v0)
+                            push_result_io(call, v1)
+                            push_result_io(call, v2)
+                            push_result_io(call, v3)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
                         res := result_list(call, io_n + 4)
                         ri := 0
@@ -9641,6 +14424,16 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                 if !ok6 { return nil, arg_error(6) }
                 when NRETS == 0 {
                     h.fn(a0, a1, a2, a3, a4, a5, a6, call.user)
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            inout_push_io(call, a3)
+                            inout_push_io(call, a4)
+                            inout_push_io(call, a5)
+                            inout_push_io(call, a6)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
                         if io_n == 0 { return nil, {} }
                         res := result_list(call, io_n)
@@ -9659,6 +14452,16 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                     when R0 == Error {
                         e := h.fn(a0, a1, a2, a3, a4, a5, a6, call.user)
                         if e.message != "" { return nil, e }
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            inout_push_io(call, a3)
+                            inout_push_io(call, a4)
+                            inout_push_io(call, a5)
+                            inout_push_io(call, a6)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
                         if io_n == 0 { return nil, {} }
                         res := result_list(call, io_n)
@@ -9673,6 +14476,17 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         return res, {}
                     } else {
                         v0 := h.fn(a0, a1, a2, a3, a4, a5, a6, call.user)
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            inout_push_io(call, a3)
+                            inout_push_io(call, a4)
+                            inout_push_io(call, a5)
+                            inout_push_io(call, a6)
+                            push_result_io(call, v0)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
                         res := result_list(call, io_n + 1)
                         ri := 0
@@ -9693,6 +14507,17 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                     when R1 == Error {
                         v0, e := h.fn(a0, a1, a2, a3, a4, a5, a6, call.user)
                         if e.message != "" { return nil, e }
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            inout_push_io(call, a3)
+                            inout_push_io(call, a4)
+                            inout_push_io(call, a5)
+                            inout_push_io(call, a6)
+                            push_result_io(call, v0)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
                         res := result_list(call, io_n + 1)
                         ri := 0
@@ -9707,6 +14532,18 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         return res, {}
                     } else {
                         v0, v1 := h.fn(a0, a1, a2, a3, a4, a5, a6, call.user)
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            inout_push_io(call, a3)
+                            inout_push_io(call, a4)
+                            inout_push_io(call, a5)
+                            inout_push_io(call, a6)
+                            push_result_io(call, v0)
+                            push_result_io(call, v1)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
                         res := result_list(call, io_n + 2)
                         ri := 0
@@ -9729,6 +14566,18 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                     when R2 == Error {
                         v0, v1, e := h.fn(a0, a1, a2, a3, a4, a5, a6, call.user)
                         if e.message != "" { return nil, e }
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            inout_push_io(call, a3)
+                            inout_push_io(call, a4)
+                            inout_push_io(call, a5)
+                            inout_push_io(call, a6)
+                            push_result_io(call, v0)
+                            push_result_io(call, v1)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
                         res := result_list(call, io_n + 2)
                         ri := 0
@@ -9744,6 +14593,19 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         return res, {}
                     } else {
                         v0, v1, v2 := h.fn(a0, a1, a2, a3, a4, a5, a6, call.user)
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            inout_push_io(call, a3)
+                            inout_push_io(call, a4)
+                            inout_push_io(call, a5)
+                            inout_push_io(call, a6)
+                            push_result_io(call, v0)
+                            push_result_io(call, v1)
+                            push_result_io(call, v2)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
                         res := result_list(call, io_n + 3)
                         ri := 0
@@ -9768,6 +14630,19 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                     when R3 == Error {
                         v0, v1, v2, e := h.fn(a0, a1, a2, a3, a4, a5, a6, call.user)
                         if e.message != "" { return nil, e }
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            inout_push_io(call, a3)
+                            inout_push_io(call, a4)
+                            inout_push_io(call, a5)
+                            inout_push_io(call, a6)
+                            push_result_io(call, v0)
+                            push_result_io(call, v1)
+                            push_result_io(call, v2)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
                         res := result_list(call, io_n + 3)
                         ri := 0
@@ -9784,6 +14659,20 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         return res, {}
                     } else {
                         v0, v1, v2, v3 := h.fn(a0, a1, a2, a3, a4, a5, a6, call.user)
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            inout_push_io(call, a3)
+                            inout_push_io(call, a4)
+                            inout_push_io(call, a5)
+                            inout_push_io(call, a6)
+                            push_result_io(call, v0)
+                            push_result_io(call, v1)
+                            push_result_io(call, v2)
+                            push_result_io(call, v3)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
                         res := result_list(call, io_n + 4)
                         ri := 0
@@ -9831,6 +14720,17 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                 if !ok7 { return nil, arg_error(7) }
                 when NRETS == 0 {
                     h.fn(a0, a1, a2, a3, a4, a5, a6, a7)
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            inout_push_io(call, a3)
+                            inout_push_io(call, a4)
+                            inout_push_io(call, a5)
+                            inout_push_io(call, a6)
+                            inout_push_io(call, a7)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6) + inout_count(a7)
                         if io_n == 0 { return nil, {} }
                         res := result_list(call, io_n)
@@ -9850,6 +14750,17 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                     when R0 == Error {
                         e := h.fn(a0, a1, a2, a3, a4, a5, a6, a7)
                         if e.message != "" { return nil, e }
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            inout_push_io(call, a3)
+                            inout_push_io(call, a4)
+                            inout_push_io(call, a5)
+                            inout_push_io(call, a6)
+                            inout_push_io(call, a7)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6) + inout_count(a7)
                         if io_n == 0 { return nil, {} }
                         res := result_list(call, io_n)
@@ -9865,6 +14776,18 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         return res, {}
                     } else {
                         v0 := h.fn(a0, a1, a2, a3, a4, a5, a6, a7)
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            inout_push_io(call, a3)
+                            inout_push_io(call, a4)
+                            inout_push_io(call, a5)
+                            inout_push_io(call, a6)
+                            inout_push_io(call, a7)
+                            push_result_io(call, v0)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6) + inout_count(a7)
                         res := result_list(call, io_n + 1)
                         ri := 0
@@ -9886,6 +14809,18 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                     when R1 == Error {
                         v0, e := h.fn(a0, a1, a2, a3, a4, a5, a6, a7)
                         if e.message != "" { return nil, e }
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            inout_push_io(call, a3)
+                            inout_push_io(call, a4)
+                            inout_push_io(call, a5)
+                            inout_push_io(call, a6)
+                            inout_push_io(call, a7)
+                            push_result_io(call, v0)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6) + inout_count(a7)
                         res := result_list(call, io_n + 1)
                         ri := 0
@@ -9901,6 +14836,19 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         return res, {}
                     } else {
                         v0, v1 := h.fn(a0, a1, a2, a3, a4, a5, a6, a7)
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            inout_push_io(call, a3)
+                            inout_push_io(call, a4)
+                            inout_push_io(call, a5)
+                            inout_push_io(call, a6)
+                            inout_push_io(call, a7)
+                            push_result_io(call, v0)
+                            push_result_io(call, v1)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6) + inout_count(a7)
                         res := result_list(call, io_n + 2)
                         ri := 0
@@ -9924,6 +14872,19 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                     when R2 == Error {
                         v0, v1, e := h.fn(a0, a1, a2, a3, a4, a5, a6, a7)
                         if e.message != "" { return nil, e }
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            inout_push_io(call, a3)
+                            inout_push_io(call, a4)
+                            inout_push_io(call, a5)
+                            inout_push_io(call, a6)
+                            inout_push_io(call, a7)
+                            push_result_io(call, v0)
+                            push_result_io(call, v1)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6) + inout_count(a7)
                         res := result_list(call, io_n + 2)
                         ri := 0
@@ -9940,6 +14901,20 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         return res, {}
                     } else {
                         v0, v1, v2 := h.fn(a0, a1, a2, a3, a4, a5, a6, a7)
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            inout_push_io(call, a3)
+                            inout_push_io(call, a4)
+                            inout_push_io(call, a5)
+                            inout_push_io(call, a6)
+                            inout_push_io(call, a7)
+                            push_result_io(call, v0)
+                            push_result_io(call, v1)
+                            push_result_io(call, v2)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6) + inout_count(a7)
                         res := result_list(call, io_n + 3)
                         ri := 0
@@ -9965,6 +14940,20 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                     when R3 == Error {
                         v0, v1, v2, e := h.fn(a0, a1, a2, a3, a4, a5, a6, a7)
                         if e.message != "" { return nil, e }
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            inout_push_io(call, a3)
+                            inout_push_io(call, a4)
+                            inout_push_io(call, a5)
+                            inout_push_io(call, a6)
+                            inout_push_io(call, a7)
+                            push_result_io(call, v0)
+                            push_result_io(call, v1)
+                            push_result_io(call, v2)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6) + inout_count(a7)
                         res := result_list(call, io_n + 3)
                         ri := 0
@@ -9982,6 +14971,21 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
                         return res, {}
                     } else {
                         v0, v1, v2, v3 := h.fn(a0, a1, a2, a3, a4, a5, a6, a7)
+                        if call != nil && call.io != nil {
+                            inout_push_io(call, a0)
+                            inout_push_io(call, a1)
+                            inout_push_io(call, a2)
+                            inout_push_io(call, a3)
+                            inout_push_io(call, a4)
+                            inout_push_io(call, a5)
+                            inout_push_io(call, a6)
+                            inout_push_io(call, a7)
+                            push_result_io(call, v0)
+                            push_result_io(call, v1)
+                            push_result_io(call, v2)
+                            push_result_io(call, v3)
+                            return nil, {}
+                        }
                         io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6) + inout_count(a7)
                         res := result_list(call, io_n + 4)
                         ri := 0

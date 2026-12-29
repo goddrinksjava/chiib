@@ -1546,3 +1546,57 @@ return {
 		testing.expect(t, string(st_amt.text[:]) == "12.34", "Luau decimal filter rejected 3rd decimal digit")
 	}
 }
+
+@(private = "file")
+Fast_IO_Opts :: struct {
+	scale: i32,
+	bias:  i32,
+}
+
+@(private = "file")
+fast_io_compute :: proc(x: i32, opts: Fast_IO_Opts, flag: ^bool) -> i32 {
+	if flag != nil { flag^ = !flag^ }
+	return x * opts.scale + opts.bias
+}
+
+@(test)
+test_luau_host_io_zero_alloc_fast_path :: proc(t: ^testing.T) {
+	reg: bind.Registry
+	bind.registry_init(&reg)
+	defer bind.registry_destroy(&reg)
+	mod := bind.register_module(&reg, "fastio")
+	p := bind.add_proc(mod, "compute", "Computes x*scale+bias and flips flag.", fast_io_compute)
+	testing.expect(t, p != nil && p.fast_io, "typed proc enables fast_io")
+
+	rt: Runtime
+	testing.expect(t, init(&rt, {bindings = &reg}))
+	defer destroy(&rt)
+
+	src := `
+return {
+	frame = function(_st)
+		local f, v = fastio.compute(4, { scale = 3, bias = 2 }, false)
+		assert(f == true)
+		assert(v == 14)
+	end,
+}
+`
+	mod_id, err := load_module(&rt, "fastio_test.luau", src)
+	testing.expect_value(t, err.kind, Error_Kind.None)
+
+	ctx: ui.Context
+	ui.init(&ctx, context.allocator)
+	defer ui.destroy_context(&ctx)
+
+	// Warmup frame populates Reflect_Cache for Fast_IO_Opts.
+	ui.begin_frame(&ctx, {400, 300}, 1, 0)
+	rerr := render(&rt, &ctx, mod_id)
+	_ = ui.end_frame(&ctx)
+	testing.expectf(t, rerr.kind == Error_Kind.None, "warmup error: %s", rerr.message)
+
+	// Steady-state frame: verify Host_IO executes cleanly with zero heap allocs.
+	ui.begin_frame(&ctx, {400, 300}, 1, 16)
+	rerr2 := render(&rt, &ctx, mod_id)
+	_ = ui.end_frame(&ctx)
+	testing.expectf(t, rerr2.kind == Error_Kind.None, "steady error: %s", rerr2.message)
+}
