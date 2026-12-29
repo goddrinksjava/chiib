@@ -300,10 +300,10 @@ type CounterState = {{
 }}
 
 local function draw(state: CounterState, title: string)
-	ui.column({{ pad = 20, gap = 12 }}, function()
+	ui.column({{ pad = ui.pad(20), gap = 12 }}, function()
 		wdg.text(title, "title")
 		wdg.text("Count: " .. tostring(state.count))
-		if wdg.button("inc", "Increment", "primary") then
+		if wdg.button(ui.key("inc"), "Increment", "primary") then
 			state.count += 1
 			chiib.log("count=" .. tostring(state.count))
 		end
@@ -335,7 +335,7 @@ local function init(): State
 end
 
 local function frame(state: State)
-	mobile.top_bar("top", "%s")
+	material3.top_bar(ui.key("top"), "%s")
 	counter.draw(state, "Tap me")
 end
 
@@ -362,7 +362,7 @@ end
 
 local function frame(state: State)
 	if chiib.platform == "android" then
-		mobile.top_bar("top", "%s")
+		material3.top_bar(ui.key("top"), "%s")
 	end
 	counter.draw(state, "%s (" .. chiib.platform .. ")")
 end
@@ -499,8 +499,7 @@ import logging "chiib:logging"
 import remote "chiib:inspect/remote"
 import sh "chiib:shell"
 import ui "chiib:ui"
-import wdg "chiib:widgets"
-import mob "chiib:widgets/mobile"
+import m3 "chiib:widgets/material3"
 
 State :: struct {{
 	count: int,
@@ -520,20 +519,24 @@ setup :: proc(a: ^app.Context) {{
 build :: proc(a: ^app.Context, ctx: ^ui.Context) {{
 	st := app.state(a, State)
 	compact := f32(ctx.avail.x) < 600
-	theme := mob.theme_material3_dark()
-	if wdg.theme_scope(ctx, &theme) {{
+	theme := m3.default_theme()
+	scheme := m3.scheme_for(&theme.schemes, true)
+	if m3.theme_scope(ctx, scheme) {{
 		if ui.column_scope(ctx, ui.Options{{
 			key = ui.key_from(0, "root"), width = ui.fill(), height = ui.fill(),
-			bg = theme.colors.background,
+			bg = scheme.background,
 		}}) {{
 			if compact {{
-				_ = mob.top_bar(ctx, ui.key(ctx, "top"), "%s")
-			}} else if wdg.toolbar_scope(ctx, ui.key(ctx, "bar")) {{
-				wdg.text(ctx, "%s", .Title)
+				_ = m3.top_bar(ctx, ui.key(ctx, "top"), "%s")
+			}} else if ui.row_scope(ctx, ui.Options{{
+				width = ui.fill(), height = ui.fixed(ui.dp(ctx, 40)), bg = scheme.surface,
+				pad = ui.dp_pad_xy(ctx, 12, 0), cross = .Center,
+			}}) {{
+				m3.text(ctx, "%s", .Title_Medium)
 			}}
 			if ui.column_scope(ctx, ui.Options{{width = ui.fill(), height = ui.grow(), pad = ui.dp_pad(ctx, 16), gap = ui.dp(ctx, 12)}}) {{
-				wdg.text(ctx, fmt.tprintf("Count: %%d", st.count), .Title)
-				if wdg.button(ctx, ui.key(ctx, "tap"), "Increment", .Primary) {{
+				m3.text(ctx, fmt.tprintf("Count: %%d", st.count), .Title_Large)
+				if m3.button(ctx, ui.key(ctx, "tap"), "Increment", .Filled) {{
 					st.count += 1
 					logging.push(a, .Info, "app", fmt.tprintf("count=%%d", st.count))
 				}}

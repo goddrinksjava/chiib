@@ -1,7 +1,6 @@
-package mobile
+package material3
 
 import ui "chiib:ui"
-import wdg "chiib:widgets"
 
 // picker declares a touch-friendly scrollable option picker (48 dp rows) with
 // highlighted selection. Returns true when `selected^` changes.
@@ -14,7 +13,7 @@ picker :: proc(
 	visible_rows: int = 5,
 ) -> (changed: bool) {
 	if len(options) == 0 || selected == nil || scroll_st == nil { return false }
-	th := wdg.current_theme(ctx)
+	th := current_scheme(ctx)
 	rows := max(visible_rows, 3)
 	row_h := ui.dp(ctx, 48)
 	box_h := ui.Px(f32(row_h) * f32(rows))
@@ -23,8 +22,8 @@ picker :: proc(
 		key      = key,
 		width    = ui.fill(),
 		height   = ui.fixed(box_h),
-		bg       = th.colors.surface,
-		border   = th.colors.border,
+		bg       = th.surface,
+		border   = th.outline_variant,
 		border_w = ui.dp(ctx, 1),
 		radius   = ui.dp(ctx, 12),
 		clip     = .Local,
@@ -42,14 +41,14 @@ picker :: proc(
 					key       = ikey,
 					width     = ui.fill(),
 					height    = ui.fixed(row_h),
-					bg        = is_sel ? th.colors.surface_selected : ui.Packed_Color(0),
+					bg        = is_sel ? th.secondary_container : ui.Packed_Color(0),
 					justify   = .Center,
 					cross     = .Center,
 					clickable = true,
 				}) {
 					ui.label(ctx, opt, ui.Options{
 						font_size  = ui.dp(ctx, 15),
-						text_color = is_sel ? th.colors.accent : th.colors.on_surface,
+						text_color = is_sel ? th.primary : th.on_surface,
 					})
 				}
 			}

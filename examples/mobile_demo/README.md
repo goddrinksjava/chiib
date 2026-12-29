@@ -1,7 +1,8 @@
 # mobile_demo
 
 Interactive Material 3 mobile widget showcase running on desktop (390×844) or Android:
-- `chiib:widgets/mobile`: `top_bar`, `bottom_bar`, `Nav_Stack` with predictive back, `list_tile`, `swipe_row`, `bottom_sheet`, `action_sheet`, `alert_dialog`, `picker`, `segmented_buttons`, `fab`, `snackbar`
+- `chiib:widgets/material3`: Material 3 widgets (`top_bar`, `bottom_bar`, `list_tile`, `swipe_row`, `bottom_sheet`, `action_sheet`, `alert_dialog`, `picker`, `segmented_buttons`, `fab`, `snackbar`)
+- `chiib:platform/mobile`: safe-area layout and `Nav_Stack` with predictive back
 - `chiib:storage`: sandboxed atomic KV persistence
 - `chiib:inspect/remote`: live remote inspector server on an ephemeral loopback port in dev builds (`CHIIB_INSPECT=true`)
 

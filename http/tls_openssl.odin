@@ -255,7 +255,7 @@ when ODIN_OS == .Linux && ODIN_PLATFORM_SUBTARGET != .Android && #config(CHIIB_H
 			destroy = tls_destroy,
 		}
 	}
-} else {
+} else when ODIN_PLATFORM_SUBTARGET != .Android {
 	// default_transport falls back to plain TCP when TLS is disabled or unavailable.
 	default_transport :: proc(cfg: Tls_Config = {}) -> Transport {
 		return default_tcp_transport()

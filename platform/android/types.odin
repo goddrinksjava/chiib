@@ -285,6 +285,7 @@ App :: struct {
 	on_pause:  Lifecycle_Proc,
 	on_resume: Lifecycle_Proc,
 	on_surface_destroyed: Lifecycle_Proc,
+	on_configuration_changed: Lifecycle_Proc,
 	state:     rawptr,
 	opaque_surface: bool, // opt out of the default translucent main SurfaceView
 }
@@ -298,11 +299,13 @@ android_register_app :: proc "contextless" (
 	build: Build_Proc, init: Init_Proc = nil, deinit: Deinit_Proc = nil,
 	state: rawptr = nil, on_pause: Lifecycle_Proc = nil, on_resume: Lifecycle_Proc = nil,
 	on_surface_destroyed: Lifecycle_Proc = nil, opaque_surface: bool = false,
+	on_configuration_changed: Lifecycle_Proc = nil,
 ) {
 	g_app = App{
 		build = build, init = init, deinit = deinit,
 		on_pause = on_pause, on_resume = on_resume,
-		on_surface_destroyed = on_surface_destroyed, state = state,
+		on_surface_destroyed = on_surface_destroyed,
+		on_configuration_changed = on_configuration_changed, state = state,
 		opaque_surface = opaque_surface,
 	}
 }
@@ -338,6 +341,7 @@ Android_Host_Hooks :: struct {
 	stop:              proc(user: rawptr),
 	destroy:           proc(user: rawptr),
 	trim:              proc(user: rawptr, level: i32),
+	configuration_changed: proc(user: rawptr),
 	wake:              proc(user: rawptr),
 }
 

@@ -4,4 +4,4 @@
 //
 // Pure Odin — zero `foreign` blocks. Works identically on Android (Vulkan/GLES)
 // and desktop Linux (for rapid iteration and headless testing).
-package mobile
+package material3

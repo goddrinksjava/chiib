@@ -199,7 +199,7 @@ for abi in $ABIS; do
 	needed=$(readelf -d "$so" | sed -n 's/.*Shared library: \[\(.*\)\]/\1/p')
 	for lib in $needed; do
 		case "$lib" in
-			libandroid.so|libnativewindow.so|liblog.so|libdl.so|libm.so|libc.so|libz.so) ;;
+			libandroid.so|libjnigraphics.so|libnativewindow.so|liblog.so|libdl.so|libm.so|libc.so|libz.so) ;;
 			*)
 				echo "unexpected NEEDED library in $abi libchiib_app.so: $lib" >&2
 				exit 1

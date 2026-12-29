@@ -1,16 +1,15 @@
-package mobile
+package material3
 
 import ui "chiib:ui"
-import wdg "chiib:widgets"
 
 // filter_chip declares a Material 3 filter chip pill (36 dp height, >=44 dp
 // touch width) with tonal selection highlight. Returns true when tapped.
 filter_chip :: proc(ctx: ^ui.Context, key: u64, label: string, selected: bool) -> bool {
-	th := wdg.current_theme(ctx)
+	th := current_scheme(ctx)
 	sig := ui.signal(ctx, key)
-	bg := selected ? th.colors.surface_selected : th.colors.surface
-	bdr := selected ? th.colors.accent : th.colors.border
-	ink := selected ? th.colors.accent : th.colors.on_surface
+	bg := selected ? th.secondary_container : th.surface
+	bdr := selected ? th.primary : th.outline_variant
+	ink := selected ? th.primary : th.on_surface
 	if ui.row_scope(ctx, ui.Options{
 		key       = key,
 		width     = ui.fit(),

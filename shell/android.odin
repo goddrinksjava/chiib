@@ -29,6 +29,7 @@ Android_App_Config :: struct {
 	on_pause:  and.Lifecycle_Proc,
 	on_resume: and.Lifecycle_Proc,
 	on_surface_destroyed: and.Lifecycle_Proc,
+	on_configuration_changed: and.Lifecycle_Proc,
 	state:     rawptr,
 	opaque_surface: bool,
 }
@@ -37,7 +38,8 @@ Android_App_Config :: struct {
 // optional on_pause/on_resume lifecycle hooks and surface format policy.
 android_register_app_config :: proc "contextless" (cfg: Android_App_Config) {
 	and.android_register_app(cfg.build, cfg.init, cfg.deinit, cfg.state,
-		cfg.on_pause, cfg.on_resume, cfg.on_surface_destroyed, cfg.opaque_surface)
+		cfg.on_pause, cfg.on_resume, cfg.on_surface_destroyed, cfg.opaque_surface,
+		cfg.on_configuration_changed)
 }
 
 // shell_handle returns a thread-safe wake handle for worker threads.
@@ -73,6 +75,7 @@ Android_Host_State :: struct {
 	app_pause:            and.Lifecycle_Proc,
 	app_resume:           and.Lifecycle_Proc,
 	app_surface_destroyed: and.Lifecycle_Proc,
+	app_configuration_changed: and.Lifecycle_Proc,
 	resumed:              bool,
 	initialized:          bool,
 	insets:               plat.Safe_Insets,
@@ -331,6 +334,7 @@ host_create :: proc(user: rawptr) -> bool {
 	host.app_pause = app.on_pause
 	host.app_resume = app.on_resume
 	host.app_surface_destroyed = app.on_surface_destroyed
+	host.app_configuration_changed = app.on_configuration_changed
 	host.resumed = false
 	if app.init != nil { app.init(app.state) }
 	host.initialized = true
@@ -719,10 +723,27 @@ host_destroy :: proc(user: rawptr) {
 	host.app_pause = nil
 	host.app_resume = nil
 	host.app_surface_destroyed = nil
+	host.app_configuration_changed = nil
 	host.app_deinit = nil
 	host.entry = nil
 	shell_android_deinit(&host.shell)
 	host.initialized = false
+}
+
+
+@(private = "file")
+host_configuration_changed :: proc(user: rawptr) {
+	_ = user
+	host := &g_android_host
+	context.logger = host_logger(host)
+	if !host.initialized { return }
+	if host.app_configuration_changed != nil {
+		host.app_configuration_changed(host.app_state)
+	}
+	if host.entry != nil && host.entry.surface_attached {
+		host.entry.sched.dirty = true
+	}
+	and.android_activity_schedule_frame(0)
 }
 
 @(private = "file")
@@ -759,6 +780,7 @@ shell_android_install_host :: proc "contextless" () {
 		stop = host_stop,
 		destroy = host_destroy,
 		trim = host_trim,
+		configuration_changed = host_configuration_changed,
 		wake = host_wake,
 	})
 }

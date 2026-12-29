@@ -8,14 +8,19 @@ export type Sizing = {
 	max: number?,
 }
 
-export type Inset = number | { l: number?, t: number?, r: number?, b: number? }
+export type Inset = { l: number?, t: number?, r: number?, b: number? }
 export type PackedColor = number
---- Widget keys are u64 hashes (numbers); string hashing remains a legacy convenience.
-export type Key = number | string
+--- Widget keys are u64 hashes created with ui.key(...) / ui.key_from(...).
+export type Key = number
 export type AlignSelf = "inherit" | "start" | "center" | "end" | "stretch"
 export type Justify = "start" | "center" | "end" | "between" | "around" | "evenly"
 export type AlignContent = "start" | "center" | "end" | "between" | "around" | "evenly" | "stretch"
 export type TextAlign = "start" | "center" | "end"
+export type Align2 = { x: TextAlign?, y: TextAlign? }
+export type WheelDir = "up" | "down" | "left" | "right"
+export type SemState = "focused" | "disabled" | "checked" | "expanded" | "selected" | "modal" | "read_only"
+export type InputChannel = "pointer" | "keyboard" | "wheel"
+export type SafeEdge = "left" | "top" | "right" | "bottom"
 export type Layer = "base" | "raised" | "popover" | "modal" | "toast" | "tooltip" | "overlay"
 
 export type TextSpan = {
@@ -34,7 +39,7 @@ export type Options = {
 	width: (Sizing | number)?,
 	height: (Sizing | number)?,
 	bg: PackedColor?,
-	clip: (boolean | "none" | "local" | "bound")?,
+	clip: ("none" | "local" | "bound")?,
 	layer: Layer?,
 	z: number?,
 	--- Optional inset padding inside the box.
@@ -64,7 +69,7 @@ export type Options = {
 	inline_align: ("text_center" | "baseline" | "text_top" | "text_bottom" | "line_top" | "line_center" | "line_bottom")?,
 	letter_spacing: number?,
 	line_height: number?,
-	text_align: (TextAlign | { x: TextAlign?, y: TextAlign? })?,
+	text_align: Align2?,
 	hinting: ("default" | "off" | "on")?,
 	weight: number?,
 	slant: ("upright" | "italic" | "oblique")?,
@@ -74,7 +79,7 @@ export type Options = {
 	text_sep: string?,
 	has_text_sep: boolean?,
 	spans: { TextSpan }?,
-	wheel: (string | { string })?,
+	wheel: { WheelDir }?,
 	clickable: boolean?,
 	focusable: boolean?,
 	drop_target: boolean?,
@@ -91,8 +96,8 @@ export type Options = {
 	rotation: number?,
 	squish: number?,
 	squish_at: ("center" | "topleft" | "topright" | "bottomleft" | "bottomright")?,
-	float: { anchor: (string | number)?, at: string?, dx: number?, dy: number?, keep_inside: boolean?, viewport: boolean? }?,
-	sem: { role: string?, label: string?, value: string?, states: (string | { string })?, description: string? }?,
+	float: { anchor: Key?, at: string?, dx: number?, dy: number?, keep_inside: boolean?, viewport: boolean? }?,
+	sem: { role: string?, label: string?, value: string?, states: { SemState }?, description: string? }?,
 }
 
 export type ScrollOptions = {
@@ -101,26 +106,141 @@ export type ScrollOptions = {
 }
 
 export type TextRole = "title" | "body" | "small" | "caption" | "field"
+export type TextSlant = "upright" | "italic" | "oblique"
 
 export type TextOptions = {
-	size: number?,
-	color: PackedColor?,
-	weight: number?,
-	role: TextRole?,
 	key: Key?,
 	width: (Sizing | number)?,
 	height: (Sizing | number)?,
 	wrap: ("word" | "char" | "none")?,
 	max_lines: number?,
 	ellipsize: boolean?,
-	text_align: (TextAlign | { x: TextAlign?, y: TextAlign? })?,
+	text_align: Align2?,
+	underline: boolean?,
+	spans: { TextSpan }?,
+	no_select: boolean?,
+	hit: ("auto" | "stop" | "pass" | "ignore")?,
+	sem: { role: string?, label: string?, value: string?, states: { SemState }?, description: string? }?,
+	font: number?,
+	font_size: number?,
+	text_color: PackedColor?,
+	weight: number?,
+	slant: TextSlant?,
+	letter_spacing: number?,
+	line_height: number?,
+	hinting: ("default" | "off" | "on")?,
+	selection_color: PackedColor?,
+	selection_text_color: PackedColor?,
+}
+
+export type IconButtonOpts = {
+	active: boolean?,
+	accent: PackedColor?,
+	disabled: boolean?,
+	size: number?,
+	icon_pad: number?,
+}
+
+export type TextInputOpts = {
+	no_esc_unfocus: boolean?,
+	password: boolean?,
+	placeholder: string?,
+	max_len: number?,
+	slot_gap: number?,
+}
+
+export type ListRowOpts = {
+	title: string,
+	subtitle: string?,
+	trailing_text: string?,
+	selected: boolean?,
+	disabled: boolean?,
+}
+
+export type TabItem = {
+	label: string,
+	badge: string?,
+	disabled: boolean?,
+}
+
+export type SegmentedItem = {
+	label: string,
+	dot_color: PackedColor?,
+	count: number?,
+}
+
+export type ComboOption = {
+	label: string,
+	detail: string?,
+	keywords: { string }?,
+}
+
+export type MenuItem = {
+	label: string,
+	enabled: boolean?,
+	selected: boolean?,
+}
+
+export type MultiSelectOption = {
+	label: string,
+	color: PackedColor?,
+}
+
+export type MultiSelectOpts = {
+	all_label: string?,
+	placeholder: string?,
+	searchable: boolean?,
+	max_height: number?,
+	popup_width: number?,
+}
+
+export type SplitPaneOpts = {
+	bar_w: number?,
+	grab: number?,
+	bg: PackedColor?,
+	hot_bg: PackedColor?,
+	half_life_ms: number?,
+	min_a: number?,
+	min_b: number?,
+	open: boolean?,
+	ratio: number?,
+}
+
+export type TableColumn = {
+	title: string,
+	width: number?,
+	weight: number?,
+	min_w: number?,
+	align: TextAlign?,
+	sortable: boolean?,
+	resizable: boolean?,
+}
+
+export type TopBarAction = {
+	icon: string,
+}
+
+export type BottomNavItem = {
+	label: string,
+	icon: string?,
+	badge: number?,
+}
+
+export type MobileActionItem = {
+	label: string,
+	destructive: boolean?,
+}
+
+export type SafeAreaOpts = {
+	edges: { SafeEdge }?,
+	key: Key?,
+	bg: PackedColor?,
 }
 
 export type BadgeTone = "neutral" | "accent" | "ok" | "warn" | "error" | "info"
 export type ButtonVariant = "default" | "primary" | "secondary" | "ghost" | "danger"
 export type ToastTone = "info" | "ok" | "warn" | "error"
 export type TabVariant = "underline" | "segmented"
-export type TextSlant = "upright" | "italic" | "oblique"
 
 export type StyleOverrides = {
 	font: number?,
@@ -140,22 +260,92 @@ export type StyleOverrides = {
 	caret_color: PackedColor?,
 }
 
-export type ThemePreset =
-	"dark" | "light" | "catppuccin_mocha" | "catppuccin_latte" |
-	"one_dark" | "one_light" | "gruvbox_dark" | "gruvbox_light" | "ayu_dark"
+export type ThemeColors = {
+	background: PackedColor,
+	surface: PackedColor,
+	surface_raised: PackedColor,
+	surface_hover: PackedColor,
+	surface_selected: PackedColor,
+	field: PackedColor,
+	on_surface: PackedColor,
+	on_surface_dim: PackedColor,
+	on_surface_faint: PackedColor,
+	accent: PackedColor,
+	on_accent: PackedColor,
+	selection: PackedColor,
+	on_selection: PackedColor,
+	border: PackedColor,
+	border_raised: PackedColor,
+	border_hover: PackedColor,
+	error: PackedColor,
+	ok: PackedColor,
+	warn: PackedColor,
+	info: PackedColor,
+	chart_palette: { PackedColor },
+}
+
+export type ThemeSyntax = {
+	keyword: PackedColor,
+	["string"]: PackedColor,
+	number: PackedColor,
+	constant: PackedColor,
+	comment: PackedColor,
+	["function"]: PackedColor,
+	type_name: PackedColor,
+	operator: PackedColor,
+	punctuation: PackedColor,
+	key: PackedColor,
+}
+
+export type ThemeFonts = {
+	body: number,
+	mono: number,
+}
+
+export type ThemeTextScale = {
+	title: number,
+	field: number,
+	body: number,
+	small: number,
+	caption: number,
+}
+
+export type ThemeShapes = {
+	radius_s: number,
+	radius_m: number,
+	radius_l: number,
+	border_w: number,
+	input_clip_inset: number,
+}
+
+export type ThemeSpacing = {
+	xs: number,
+	s: number,
+	m: number,
+	l: number,
+}
+
+export type ThemeTitlebar = {
+	height: number,
+	button_side: "right" | "left",
+	buttons: { "minimize" | "maximize" | "close" }?,
+}
+
+export type ThemeOverlay = {
+	blur_radius: number,
+	surface_alpha: number,
+}
 
 export type Theme = {
-	colors: { [string]: any }?,
-	syntax: { [string]: any }?,
-	fonts: { body: number?, mono: number? }?,
+	colors: ThemeColors,
+	syntax: ThemeSyntax,
+	fonts: ThemeFonts,
 	--- Text size scale in logical px.
-	text: { [string]: number }?,
-	shapes: { [string]: number }?,
-	spacing: { [string]: number }?,
-	titlebar: { height: number?, button_side: ("right" | "left")?, buttons: { string }? }?,
-	overlay: { blur_radius: number?, surface_alpha: number? }?,
-	preset: (ThemePreset | "material3_dark" | "material3_light" | "m3_dark" | "m3_light")?,
-	accent: PackedColor?,
+	text: ThemeTextScale,
+	shapes: ThemeShapes,
+	spacing: ThemeSpacing,
+	titlebar: ThemeTitlebar,
+	overlay: ThemeOverlay,
 }
 
 declare ui: {
@@ -210,9 +400,9 @@ declare ui: {
 	--- Disables input and dims widgets inside the callback scope.
 	disabled_scope: (disabled: boolean, body: () -> ()) -> (),
 	--- Suppresses input channels (default all) for the callback scope.
-	inert_scope: (on: boolean, channels_or_body: any, body: (() -> ())?) -> (),
+	inert_scope: ((on: boolean, body: () -> ()) -> ()) & ((on: boolean, channels: { InputChannel }, body: () -> ()) -> ()),
 	--- Groups labels into a selection group for callback scope.
-	selection_group_scope: (group: number, body: (() -> ())?) -> (),
+	selection_group_scope: (group: number, body: () -> ()) -> (),
 	--- Declares a browser-style selectable text area scoped to opts.key.
 	selection_area_scope: ((opts: Options, body: () -> ()) -> ()) & ((key: Key, body: () -> ()) -> ()),
 	--- Returns the current selection text and whether a selection exists.
@@ -222,7 +412,7 @@ declare ui: {
 	--- Selects all text in a selection area identified by `area_key`.
 	select_all: (area_key: Key) -> (),
 	--- Sets the selection anchor/focus points inside a selection area.
-	area_select: (area_key: Key, anchor: { key: (string | number), byte: number }, focus: { key: (string | number), byte: number }) -> (),
+	area_select: (area_key: Key, anchor: { key: Key, byte: number }, focus: { key: Key, byte: number }) -> (),
 	--- Sets the selection byte range (`lo..hi`) on a text box.
 	text_set_selection: (key: Key, lo: number, hi: number) -> (),
 	--- Creates a fixed-size sizing constraint in dp.
@@ -256,9 +446,9 @@ declare ui: {
 	--- Derives a widget key from an explicit parent key base and name.
 	key_from: (base: number, name: string) -> number,
 	--- Smoothly animates a scalar toward `target` keyed by `key` (dp/half-life ms).
-	anim: (key: (string | number), target: number, half_life_ms: number?, eps: number?) -> number,
+	anim: (key: Key, target: number, half_life_ms: number?, eps: number?) -> number,
 	--- Animates from an explicit starting value toward `target`; returns the current value.
-	anim_from: (key: (string | number), from: number, target: number, half_life_ms: number?, eps: number?) -> number,
+	anim_from: (key: Key, from: number, target: number, half_life_ms: number?, eps: number?) -> number,
 	--- Schedules a frame wake at an absolute timestamp in milliseconds.
 	wake: (at_ms: number) -> (),
 	--- Schedules a frame wake after a delay in milliseconds.
@@ -279,11 +469,11 @@ declare wdg: {
 	--- Draws a named Lucide icon.
 	icon: (name: string, size_dp: number?, color: PackedColor?) -> (),
 	--- Declares an icon button; returns true when clicked.
-	icon_button: (key: Key, icon_name: string, active_or_opts: (boolean | { [string]: any })?, opts: { [string]: any }?) -> boolean,
+	icon_button: (key: Key, icon_name: string, opts: IconButtonOpts?) -> boolean,
 	--- Declares a checkbox; returns (value, changed).
 	checkbox: (key: Key, label: string, value: boolean, style: { [string]: any }?) -> (boolean, boolean),
 	--- Declares a toggle switch; returns (value, changed).
-	toggle: ((key: Key, value: boolean) -> (boolean, boolean)) & ((key: Key, label: string, value: boolean, style: { [string]: any }?) -> (boolean, boolean)),
+	toggle: (key: Key, label: string, value: boolean, style: { [string]: any }?) -> (boolean, boolean),
 	--- Declares a radio button; returns true when clicked.
 	radio: (key: Key, label: string, selected: boolean, style: { [string]: any }?) -> boolean,
 	--- Declares a toggle chip; returns true when clicked.
@@ -293,21 +483,21 @@ declare wdg: {
 	--- Declares a numeric input; returns (value, changed).
 	number_input: (key: Key, value: number, opts: { [string]: any }?) -> (number, boolean),
 	--- Declares a text input; returns (text, changed, committed).
-	text_input: (key: Key, value: string, placeholder_or_opts: (string | { [string]: any })?) -> (string, boolean, boolean),
-	--- Text size scale in logical px.
-	text: (content: string, opts: (TextRole | { [string]: any })?) -> (),
+	text_input: (key: Key, value: string, opts: TextInputOpts?) -> (string, boolean, boolean),
+	--- Declares a themed text label with an optional role and TextOptions.
+	text: (content: string, role: TextRole?, opts: TextOptions?) -> (),
 	--- Declares a themed title text label.
-	text_title: (content: string, opts: { [string]: any }?) -> (),
+	text_title: (content: string, opts: TextOptions?) -> (),
 	--- Declares a themed body text label.
-	text_body: (content: string, opts: { [string]: any }?) -> (),
+	text_body: (content: string, opts: TextOptions?) -> (),
 	--- Declares a themed small text label.
-	text_small: (content: string, opts: { [string]: any }?) -> (),
+	text_small: (content: string, opts: TextOptions?) -> (),
 	--- Declares a themed caption text label.
-	text_caption: (content: string, opts: { [string]: any }?) -> (),
+	text_caption: (content: string, opts: TextOptions?) -> (),
 	--- Declares a themed field text label.
-	text_field: (content: string, opts: { [string]: any }?) -> (),
+	text_field: (content: string, opts: TextOptions?) -> (),
 	--- Declares a compact status or count badge pill.
-	badge: (content: string, tone_or_style: (BadgeTone | { [string]: any })?, style: { [string]: any }?) -> (),
+	badge: (content: string, tone: BadgeTone?, style: { [string]: any }?) -> (),
 	--- Draws a keyboard shortcut hint.
 	kbd: (shortcut: string, style: { [string]: any }?) -> (),
 	--- Declares a key/value settings row.
@@ -315,35 +505,35 @@ declare wdg: {
 	--- Declares a horizontal or vertical divider.
 	divider: (vertical: boolean?, style: { [string]: any }?) -> (),
 	--- Draws a progress bar at fraction 0..1.
-	progress: ((fraction: number, style: { [string]: any }?) -> ()) & ((key: Key, fraction: number, style: { [string]: any }?) -> ()),
+	progress: (key: Key, fraction: number, style: { [string]: any }?) -> (),
 	--- Draws an animated spinner.
 	spinner: (key: Key, size_dp: number?, style: { [string]: any }?) -> (),
 	--- Declares a selectable list row; returns true when left-clicked.
-	list_row: (key: Key, title_or_opts: (string | { [string]: any }), selected: boolean?, subtitle: string?) -> boolean,
+	list_row: (key: Key, opts: ListRowOpts) -> boolean,
 	--- Declares a segmented button row; returns (selected 1-based, changed).
-	segmented: (key: Key, items: { any }, selected: number, style: { [string]: any }?) -> (number, boolean),
+	segmented: (key: Key, items: { SegmentedItem }, selected: number, style: { [string]: any }?) -> (number, boolean),
 	--- Declares a tab bar; returns (active 1-based, changed).
-	tabs: (key: Key, items: { any }, active: number, variant: (TabVariant | { [string]: any })?, style: { [string]: any }?) -> (number, boolean),
+	tabs: (key: Key, items: { TabItem }, active: number, variant: TabVariant?, style: { [string]: any }?) -> (number, boolean),
 	--- Declares a searchable combobox; returns (selected 1-based, changed).
-	combo: (key: Key, options: { any }, selected: number, opts: { [string]: any }?, style: { [string]: any }?) -> (number, boolean),
+	combo: (key: Key, options: { ComboOption }, selected: number, opts: { [string]: any }?, style: { [string]: any }?) -> (number, boolean),
 	--- Draws a sparkline chart from a numeric array.
 	sparkline: (key: Key, values: { number }, opts: { [string]: any }?) -> (),
 	--- Declares a card container around the callback body.
-	card: ((body: () -> ()) -> ()) & ((key_or_style: any, body_or_style: any?) -> ()),
+	card: ((body: () -> ()) -> ()) & ((key: Key, body: () -> ()) -> ()) & ((key: Key, style: { [string]: any }, body: () -> ()) -> ()),
 	--- Declares a toolbar container around the callback body.
-	toolbar: ((body: () -> ()) -> ()) & ((key_or_style: any, body_or_style: any?) -> ()),
+	toolbar: ((body: () -> ()) -> ()) & ((key: Key, body: () -> ()) -> ()) & ((key: Key, style: { [string]: any }, body: () -> ()) -> ()),
 	--- Declares a status bar container around the callback body.
-	status_bar: ((body: () -> ()) -> ()) & ((key_or_style: any, body_or_style: any?) -> ()),
+	status_bar: ((body: () -> ()) -> ()) & ((key: Key, body: () -> ()) -> ()) & ((key: Key, style: { [string]: any }, body: () -> ()) -> ()),
 	--- Declares a mobile-friendly bottom navigation bar; returns (active 1-based, changed).
-	bottom_nav: (key: Key, items: { any }, active: number, safe_bottom_dp_or_style: any?, style: { [string]: any }?) -> (number, boolean),
+	bottom_nav: (key: Key, items: { TabItem }, active: number, safe_bottom_dp: number?, style: { [string]: any }?) -> (number, boolean),
 	--- Draws a clickable breadcrumb trail; returns the clicked segment (1-based) or 0.
 	breadcrumb: (key: Key, crumbs: { string }, style: { [string]: any }?) -> number,
 	--- Declares a status banner; returns true when dismissed.
-	banner: (key: Key, text: string, tone: ToastTone?, dismissible_or_style: any?, style: { [string]: any }?) -> boolean,
+	banner: (key: Key, text: string, tone: ToastTone?, dismissible: boolean?, style: { [string]: any }?) -> boolean,
 	--- Declares a collapsible section; returns current open state.
 	collapsible: (key: Key, title: string, open: boolean, body: () -> (), style: { [string]: any }?) -> boolean,
 	--- Declares a modal dialog; returns (open, dismissed).
-	modal: (key: Key, open: boolean, body_or_style: any, style_or_body: any?) -> (boolean, boolean),
+	modal: (key: Key, open: boolean, body: () -> (), style: { [string]: any }?) -> (boolean, boolean),
 	--- Queues a toast notification.
 	toast_push: (title: string, body: string?, tone: ToastTone?, ttl_ms: number?) -> (),
 	--- Draws active toast notifications; returns the toast count.
@@ -355,21 +545,21 @@ declare wdg: {
 	--- Shows a tooltip anchored to another widget; returns true when visible.
 	tooltip: (key: Key, anchor_key: Key, text: string, opts: { [string]: any }?) -> boolean,
 	--- Declares an anchored popup menu; returns (status, chosen 1-based index).
-	menu: (key: Key, anchor_key: Key, items: { any }, opts: { [string]: any }?) -> ("open" | "chosen" | "dismissed", number),
+	menu: (key: Key, anchor_key: Key, items: { MenuItem }, opts: { [string]: any }?) -> ("open" | "chosen" | "dismissed", number),
 	--- Declares a multi-selection dropdown; returns (selected labels, changed).
-	multi_select: (key: Key, options: { any }, selected: { string }, opts: { [string]: any }?) -> ({ string }, boolean),
+	multi_select: (key: Key, options: { MultiSelectOption }, selected: { string }, opts: MultiSelectOpts?) -> ({ string }, boolean),
 	--- Declares a resizable split pane with primary and secondary callbacks.
-	split_pane: (key: Key, axis: ("horizontal" | "vertical"), opts_or_primary: any, primary_or_secondary: any, secondary: (() -> ())?) -> (),
+	split_pane: (key: Key, axis: ("horizontal" | "vertical"), opts: SplitPaneOpts, primary: () -> (), secondary: (() -> ())?) -> (),
 	--- Renders a virtualized tree; returns (selected_id, toggled_id, hovered_id).
 	tree: (key: Key, nodes: { any }, style: { [string]: any }?) -> (number, number, number),
 	--- Opens a collapsible tree branch; returns (open, show_children, clicked).
-	tree_branch_begin: (key: Key, label: string, depth: number, open: boolean, selected_or_badge: any?, badge_or_style: any?, style: { [string]: any }?) -> (boolean, boolean, boolean),
+	tree_branch_begin: (key: Key, label: string, depth: number, open: boolean, selected: boolean?, badge: string?, style: { [string]: any }?) -> (boolean, boolean, boolean),
 	--- Closes a tree branch opened with `tree_branch_begin`.
 	tree_branch_end: () -> (),
 	--- Declares a tree leaf row; returns true when clicked.
-	tree_leaf: (key: Key, label: string, depth: number, selected_or_trailing: any?, trailing_or_style: any?, style: { [string]: any }?) -> boolean,
+	tree_leaf: (key: Key, label: string, depth: number, selected: boolean?, trailing: string?, style: { [string]: any }?) -> boolean,
 	--- Declares a virtualized sortable table; returns (sort column 1-based, descending, activated row 1-based).
-	table: (key: Key, columns: { any }, row_count: number, render_cell: ((row: number, col: number) -> ()), style: { [string]: any }?) -> (number, boolean, number),
+	table: (key: Key, columns: { TableColumn }, row_count: number, render_cell: ((row: number, col: number) -> ()), style: { [string]: any }?) -> (number, boolean, number),
 	--- Draws a grouped bar chart.
 	bar_chart: (key: Key, categories: { string }, series: { any }, opts: { [string]: any }?) -> (),
 	--- Draws a multi-series line chart.
@@ -379,13 +569,13 @@ declare wdg: {
 	--- Draws a donut chart.
 	donut_chart: (key: Key, slices: { any }, opts: { [string]: any }?) -> (),
 	--- Draws a multi-arc ring gauge with optional center title and subtitle.
-	ring_gauge: (key: Key, arcs: { any }, center_title_or_style: any?, center_sub: string?, style: { [string]: any }?) -> (),
+	ring_gauge: (key: Key, arcs: { any }, center_title: string?, center_sub: string?, style: { [string]: any }?) -> (),
 	--- Declares a splitter sash; returns (offset, changed, started, ended, hovering).
 	sash: (key: Key, opts: { [string]: any }?) -> (boolean, number, boolean, boolean, boolean),
 	--- Applies style overrides to widgets declared inside the callback scope.
-	style_scope: (overrides_or_body: any, body: (() -> ())?) -> (),
-	--- Applies a text font override (font id or "body"/"mono") to the callback scope.
-	text_font_scope: (font: (number | "body" | "mono"), body: () -> ()) -> (),
+	style_scope: (overrides: StyleOverrides, body: () -> ()) -> (),
+	--- Applies a text font id override to the callback scope.
+	text_font_scope: (font: number, body: () -> ()) -> (),
 	--- Applies a text size override in dp to the callback scope.
 	text_size_scope: (size_dp: number, body: () -> ()) -> (),
 	--- Applies a text color override to the callback scope.
@@ -416,48 +606,206 @@ declare wdg: {
 	caret_color_scope: (color: PackedColor, body: () -> ()) -> (),
 	--- Applies editor style overrides to the callback scope.
 	editor_style_scope: (style: { [string]: any }, body: () -> ()) -> (),
-	--- Applies a named or custom theme for the callback scope.
-	theme_scope: (theme: (ThemePreset | "material3_dark" | "material3_light" | Theme), overrides_or_body: any?, body: (() -> ())?) -> (),
-	--- Returns the active theme token table (colors/syntax/text/shapes/spacing/...).
+	--- Returns the default dark theme (Catppuccin Mocha).
+	theme_default: () -> Theme,
+	--- Returns the Catppuccin Mocha dark theme; optional fonts override body/mono font ids.
+	theme_dark: (fonts: ThemeFonts?) -> Theme,
+	--- Returns the Catppuccin Latte light theme; optional fonts override body/mono font ids.
+	theme_light: (fonts: ThemeFonts?) -> Theme,
+	--- Returns the Catppuccin Mocha dark theme; optional fonts override body/mono font ids.
+	theme_catppuccin_mocha: (fonts: ThemeFonts?) -> Theme,
+	--- Returns the Catppuccin Latte light theme; optional fonts override body/mono font ids.
+	theme_catppuccin_latte: (fonts: ThemeFonts?) -> Theme,
+	--- Returns the One Dark theme; optional fonts override body/mono font ids.
+	theme_one_dark: (fonts: ThemeFonts?) -> Theme,
+	--- Returns the One Light theme; optional fonts override body/mono font ids.
+	theme_one_light: (fonts: ThemeFonts?) -> Theme,
+	--- Returns the Gruvbox Dark theme; optional fonts override body/mono font ids.
+	theme_gruvbox_dark: (fonts: ThemeFonts?) -> Theme,
+	--- Returns the Gruvbox Light theme; optional fonts override body/mono font ids.
+	theme_gruvbox_light: (fonts: ThemeFonts?) -> Theme,
+	--- Returns the Ayu Dark theme; optional fonts override body/mono font ids.
+	theme_ayu_dark: (fonts: ThemeFonts?) -> Theme,
+	--- Pushes a theme for the callback scope; widgets declared inside use it.
+	theme_scope: (theme: Theme, body: () -> ()) -> (),
+	--- Returns a copy of the active theme token table.
 	current_theme: () -> Theme,
 }
 
-declare mobile: {
-	--- Wraps content in the current OS safe-area insets.
-	safe_area: ((body: () -> ()) -> ()) & ((opts: { edges: (string | { string })?, key: Key?, bg: PackedColor? }, body: () -> ()) -> ()),
-	--- Applies Material 3 dark/light with optional accent seed or a named/custom theme for the callback scope.
-	theme_scope: (theme_or_mode: (ThemePreset | "material3_dark" | "material3_light" | Theme), accent_overrides_or_body: any?, body: (() -> ())?) -> (),
-	--- Declares a mobile top app bar; returns (back, action 1-based).
-	top_bar: (key: Key, title: string, opts: { subtitle: string?, show_back: boolean?, back_text: string?, actions: { string }?, bg: PackedColor? }?) -> (boolean, number),
-	--- Declares a mobile bottom navigation bar; returns (active 1-based, changed).
-	bottom_bar: (key: Key, items: { any }, active: number) -> (number, boolean),
-	--- Declares a mobile navigation rail; returns (active 1-based, changed).
-	nav_rail: (key: Key, items: { any }, active: number) -> (number, boolean),
-	--- Steps mobile predictive-back handling; returns (route, depth, can_pop).
-	nav_step: () -> (string, number, boolean),
-	--- Pushes a route onto the mobile navigation stack.
-	nav_push: (route: string) -> boolean,
-	--- Pops the top route from the mobile navigation stack.
-	nav_pop: () -> boolean,
-	--- Declares a mobile floating action button; returns true when clicked.
+export type ColorScheme = {
+	primary: PackedColor,
+	surface_tint: PackedColor,
+	on_primary: PackedColor,
+	primary_container: PackedColor,
+	on_primary_container: PackedColor,
+	secondary: PackedColor,
+	on_secondary: PackedColor,
+	secondary_container: PackedColor,
+	on_secondary_container: PackedColor,
+	tertiary: PackedColor,
+	on_tertiary: PackedColor,
+	tertiary_container: PackedColor,
+	on_tertiary_container: PackedColor,
+	error: PackedColor,
+	on_error: PackedColor,
+	error_container: PackedColor,
+	on_error_container: PackedColor,
+	background: PackedColor,
+	on_background: PackedColor,
+	surface: PackedColor,
+	on_surface: PackedColor,
+	surface_variant: PackedColor,
+	on_surface_variant: PackedColor,
+	outline: PackedColor,
+	outline_variant: PackedColor,
+	shadow: PackedColor,
+	scrim: PackedColor,
+	inverse_surface: PackedColor,
+	inverse_on_surface: PackedColor,
+	inverse_primary: PackedColor,
+	primary_fixed: PackedColor,
+	on_primary_fixed: PackedColor,
+	primary_fixed_dim: PackedColor,
+	on_primary_fixed_variant: PackedColor,
+	secondary_fixed: PackedColor,
+	on_secondary_fixed: PackedColor,
+	secondary_fixed_dim: PackedColor,
+	on_secondary_fixed_variant: PackedColor,
+	tertiary_fixed: PackedColor,
+	on_tertiary_fixed: PackedColor,
+	tertiary_fixed_dim: PackedColor,
+	on_tertiary_fixed_variant: PackedColor,
+	surface_dim: PackedColor,
+	surface_bright: PackedColor,
+	surface_container_lowest: PackedColor,
+	surface_container_low: PackedColor,
+	surface_container: PackedColor,
+	surface_container_high: PackedColor,
+	surface_container_highest: PackedColor,
+}
+
+export type ColorOverrides = {
+	primary: PackedColor?,
+	surface_tint: PackedColor?,
+	on_primary: PackedColor?,
+	primary_container: PackedColor?,
+	on_primary_container: PackedColor?,
+	secondary: PackedColor?,
+	on_secondary: PackedColor?,
+	secondary_container: PackedColor?,
+	on_secondary_container: PackedColor?,
+	tertiary: PackedColor?,
+	on_tertiary: PackedColor?,
+	tertiary_container: PackedColor?,
+	on_tertiary_container: PackedColor?,
+	error: PackedColor?,
+	on_error: PackedColor?,
+	error_container: PackedColor?,
+	on_error_container: PackedColor?,
+	background: PackedColor?,
+	on_background: PackedColor?,
+	surface: PackedColor?,
+	on_surface: PackedColor?,
+	surface_variant: PackedColor?,
+	on_surface_variant: PackedColor?,
+	outline: PackedColor?,
+	outline_variant: PackedColor?,
+	shadow: PackedColor?,
+	scrim: PackedColor?,
+	inverse_surface: PackedColor?,
+	inverse_on_surface: PackedColor?,
+	inverse_primary: PackedColor?,
+	primary_fixed: PackedColor?,
+	on_primary_fixed: PackedColor?,
+	primary_fixed_dim: PackedColor?,
+	on_primary_fixed_variant: PackedColor?,
+	secondary_fixed: PackedColor?,
+	on_secondary_fixed: PackedColor?,
+	secondary_fixed_dim: PackedColor?,
+	on_secondary_fixed_variant: PackedColor?,
+	tertiary_fixed: PackedColor?,
+	on_tertiary_fixed: PackedColor?,
+	tertiary_fixed_dim: PackedColor?,
+	on_tertiary_fixed_variant: PackedColor?,
+	surface_dim: PackedColor?,
+	surface_bright: PackedColor?,
+	surface_container_lowest: PackedColor?,
+	surface_container_low: PackedColor?,
+	surface_container: PackedColor?,
+	surface_container_high: PackedColor?,
+	surface_container_highest: PackedColor?,
+}
+
+export type SchemeVariant = "tonal_spot" | "vibrant" | "expressive" | "content" | "neutral" | "monochrome" | "fidelity" | "rainbow" | "fruit_salad"
+
+export type SchemeOptions = {
+	dark: boolean?,
+	variant: SchemeVariant?,
+	contrast: ("standard" | "medium" | "high")?,
+}
+
+export type SeedSchemeOptions = {
+	seed: PackedColor,
+	dark: boolean?,
+	variant: SchemeVariant?,
+	contrast: ("standard" | "medium" | "high")?,
+}
+
+export type Material3TypeRole =
+	"display_large" | "display_medium" | "display_small" |
+	"headline_large" | "headline_medium" | "headline_small" |
+	"title_large" | "title_medium" | "title_small" |
+	"body_large" | "body_medium" | "body_small" |
+	"label_large" | "label_medium" | "label_small"
+
+export type Material3ButtonVariant = "filled" | "tonal" | "outlined" | "text" | "elevated" | "danger"
+
+declare material3: {
+	--- Returns the baseline Material 3 color scheme for light/dark and contrast.
+	default_scheme: (opts: SchemeOptions?) -> ColorScheme,
+	--- Applies a complete Material 3 color scheme to the callback scope.
+	theme_scope: (scheme: ColorScheme, body: () -> ()) -> (),
+	--- Applies sparse color-role overrides to the active scheme for the callback scope.
+	color_scope: (overrides: ColorOverrides, body: () -> ()) -> (),
+	--- Returns the active Material 3 color scheme.
+	current_scheme: () -> ColorScheme,
+	--- Generates a Material 3 color scheme from a seed color and options.
+	scheme_from_seed: (seed: PackedColor, opts: SchemeOptions?) -> ColorScheme,
+	--- Applies a seed-generated scheme to the callback scope.
+	seed_scope: (opts: SeedSchemeOptions, body: () -> ()) -> (),
+	--- Declares a Material 3 text label.
+	text: (content: string, role: Material3TypeRole?, opts: { [string]: any }?) -> (),
+	--- Declares a Material 3 divider.
+	divider: (vertical: boolean?) -> (),
+	--- Declares a Material 3 badge.
+	badge: (label: string, style: { [string]: any }?) -> (),
+	--- Declares a Material 3 button; returns true when clicked.
+	button: (key: Key, label: string, variant: Material3ButtonVariant?, opts: { height: number?, disabled: boolean? }?) -> boolean,
+	--- Declares a Material 3 top app bar; returns (back, action 1-based).
+	top_bar: (key: Key, title: string, opts: { subtitle: string?, show_back: boolean?, back_text: string?, actions: { TopBarAction }?, bg: PackedColor? }?) -> (boolean, number),
+	--- Declares a Material 3 bottom navigation bar; returns (active 1-based, changed).
+	bottom_bar: (key: Key, items: { BottomNavItem }, active: number) -> (number, boolean),
+	--- Declares a Material 3 navigation rail; returns (active 1-based, changed).
+	nav_rail: (key: Key, items: { BottomNavItem }, active: number) -> (number, boolean),
+	--- Declares a Material 3 floating action button; returns true when clicked.
 	fab: (key: Key, opts: { icon: string?, label: string?, bg: PackedColor?, fg: PackedColor? }?) -> boolean,
-	--- Declares a Material list tile; returns true when clicked.
+	--- Declares a Material 3 list tile; returns true when clicked.
 	list_tile: (key: Key, opts: { title: string, subtitle: string?, leading_badge: string?, trailing_text: string?, selected: boolean?, show_divider: boolean? }) -> boolean,
-	--- Declares a mobile search bar; returns (text, changed, submitted).
+	--- Declares a Material 3 search bar; returns (text, changed, submitted).
 	search_bar: (key: Key, placeholder: string, value: string?) -> (string, boolean, boolean),
-	--- Declares a filter chip; returns true when clicked.
+	--- Declares a Material 3 filter chip; returns true when clicked.
 	filter_chip: (key: Key, label: string, selected: boolean) -> boolean,
-	--- Declares a segmented button row; returns (selected 1-based, changed).
+	--- Declares a Material 3 segmented button row; returns (selected 1-based, changed).
 	segmented: (key: Key, labels: { string }, selected: number) -> (number, boolean),
-	--- Declares a wheel-style picker; returns (selected 1-based, changed).
+	--- Declares a Material 3 wheel-style picker; returns (selected 1-based, changed).
 	picker: (key: Key, options: { string }, selected: number, visible_rows: number?) -> (number, boolean),
-	--- Declares a mobile dialog; returns open state.
+	--- Declares a Material 3 dialog; returns open state.
 	dialog: (key: Key, open: boolean, title: string, body: () -> (), width_dp: number?) -> boolean,
-	--- Declares a modal bottom sheet; returns (open, dismissed).
+	--- Declares a Material 3 modal bottom sheet; returns (open, dismissed).
 	bottom_sheet: (key: Key, open: boolean, body: () -> ()) -> (boolean, boolean),
-	--- Declares a mobile action sheet; returns (open, chosen 1-based, picked).
-	action_sheet: (key: Key, open: boolean, title: string, items: { any }) -> (boolean, number, boolean),
-	--- Declares an alert dialog; returns (open, outcome).
+	--- Declares a Material 3 action sheet; returns (open, chosen 1-based, picked).
+	action_sheet: (key: Key, open: boolean, title: string, items: { MobileActionItem }) -> (boolean, number, boolean),
+	--- Declares a Material 3 alert dialog; returns (open, outcome).
 	alert_dialog: (key: Key, open: boolean, title: string, message: string, confirm: string?, cancel: string?, destructive: boolean?) -> (boolean, "none" | "confirmed" | "cancelled"),
 	--- Declares a swipeable row; returns (row_clicked, action_clicked).
 	swipe_row: (key: Key, title: string, action_label: string, subtitle: string?) -> (boolean, boolean),
@@ -467,6 +815,17 @@ declare mobile: {
 	snackbar_show: (message: string, action_label: string?, ttl_ms: number?) -> (),
 	--- Draws the active snackbar; returns true when its action is clicked.
 	snackbar: (key: Key?, bottom_offset_dp: number?) -> boolean,
+}
+
+declare platform: {
+	--- Wraps content in the current OS safe-area insets.
+	safe_area: (opts: SafeAreaOpts, body: () -> ()) -> (),
+	--- Steps mobile predictive-back handling; returns (route, depth, can_pop).
+	nav_step: () -> (string, number, boolean),
+	--- Pushes a route onto the navigation stack.
+	nav_push: (route: string) -> boolean,
+	--- Pops the top route from the navigation stack.
+	nav_pop: () -> boolean,
 }
 
 export type PluginErrorKind =
@@ -536,13 +895,17 @@ export type HttpRequestOptions = {
 	body: string?,
 }
 
+export type HttpGetOpts = {
+	headers: { [string]: string }?,
+}
+
 declare http: {
 	--- Performs an HTTP request (synchronous inside coroutines or callback-based).
 	request: (opts: HttpRequestOptions, cb: ((res: HttpResponse?, err: string?) -> ())?) -> (HttpResponse?, string?),
 	--- Performs an HTTP GET request.
-	get: (url: string, opts_or_cb: any?, cb: ((res: HttpResponse?, err: string?) -> ())?) -> (HttpResponse?, string?),
+	get: (url: string, opts: HttpGetOpts?, cb: ((res: HttpResponse?, err: string?) -> ())?) -> (HttpResponse?, string?),
 	--- Performs an HTTP POST request.
-	post: (url: string, body: string, opts_or_cb: any?, cb: ((res: HttpResponse?, err: string?) -> ())?) -> (HttpResponse?, string?),
+	post: (url: string, body: string, opts: HttpGetOpts?, cb: ((res: HttpResponse?, err: string?) -> ())?) -> (HttpResponse?, string?),
 }
 
 declare task: {

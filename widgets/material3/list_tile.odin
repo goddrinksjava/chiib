@@ -1,7 +1,6 @@
-package mobile
+package material3
 
 import ui "chiib:ui"
-import wdg "chiib:widgets"
 
 // List_Tile_Opts configures a touch-friendly Material 3 list tile (56–72 dp).
 List_Tile_Opts :: struct {
@@ -16,9 +15,9 @@ List_Tile_Opts :: struct {
 // list_tile declares a 56–72 dp touch-friendly mobile list row. Returns true
 // when tapped.
 list_tile :: proc(ctx: ^ui.Context, key: u64, opts: List_Tile_Opts) -> bool {
-	th := wdg.current_theme(ctx)
+	th := current_scheme(ctx)
 	sig := ui.signal(ctx, key)
-	bg := opts.selected ? th.colors.surface_selected : (ui.hovered(ctx, key) ? th.colors.surface_hover : ui.Packed_Color(0))
+	bg := opts.selected ? th.secondary_container : (ui.hovered(ctx, key) ? th.surface_container_high : ui.Packed_Color(0))
 	h := len(opts.subtitle) > 0 ? ui.dp(ctx, 68) : ui.dp(ctx, 56)
 
 	if ui.column_scope(ctx, ui.Options{width = ui.fill(), height = ui.fit()}) {
@@ -37,26 +36,26 @@ list_tile :: proc(ctx: ^ui.Context, key: u64, opts: List_Tile_Opts) -> bool {
 				if ui.row_scope(ctx, ui.Options{
 					width   = ui.fixed(ui.dp(ctx, 40)),
 					height  = ui.fixed(ui.dp(ctx, 40)),
-					bg      = th.colors.surface_selected,
+					bg      = th.secondary_container,
 					radius  = ui.dp(ctx, 20),
 					justify = .Center,
 					cross   = .Center,
 				}) {
 					ui.label(ctx, opts.leading_badge, ui.Options{
 						font_size  = ui.dp(ctx, 14),
-						text_color = th.colors.accent,
+						text_color = th.primary,
 					})
 				}
 			}
 			if ui.column_scope(ctx, ui.Options{width = ui.grow(), height = ui.fit(), gap = ui.dp(ctx, 2)}) {
-				wdg.text(ctx, opts.title)
-				if len(opts.subtitle) > 0 { wdg.text(ctx, opts.subtitle, .Caption) }
+				text(ctx, opts.title)
+				if len(opts.subtitle) > 0 { text(ctx, opts.subtitle, .Body_Small) }
 			}
 			if len(opts.trailing_text) > 0 {
-				wdg.text(ctx, opts.trailing_text, .Caption)
+				text(ctx, opts.trailing_text, .Body_Small)
 			}
 		}
-		if opts.show_divider { wdg.divider(ctx) }
+		if opts.show_divider { divider(ctx) }
 	}
 	return sig.left_clicked
 }

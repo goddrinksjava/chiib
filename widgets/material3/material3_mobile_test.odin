@@ -1,8 +1,8 @@
-package mobile
+package material3
 
 import "core:testing"
 import ui "chiib:ui"
-import wdg "chiib:widgets"
+import pm "chiib:platform/mobile"
 
 @(test)
 test_safe_area_and_scaffold_bars :: proc(t: ^testing.T) {
@@ -11,7 +11,8 @@ test_safe_area_and_scaffold_bars :: proc(t: ^testing.T) {
 	defer ui.destroy_context(&ctx)
 
 	ui.set_safe_insets(&ctx, {left = 0, top = 24, right = 0, bottom = 34})
-	m3 := theme_material3_dark()
+	base := default_theme()
+	scheme := scheme_for(&base.schemes, true)
 
 	active: i32 = 0
 	items := []Bottom_Nav_Item{
@@ -20,8 +21,8 @@ test_safe_area_and_scaffold_bars :: proc(t: ^testing.T) {
 	}
 
 	ui.begin_frame(&ctx, {390, 844}, 1.0, 0)
-	if wdg.theme_scope(&ctx, &m3) {
-		if safe_area_scope(&ctx, SAFE_ALL, ui.key_from(0, "safe")) {
+	if theme_scope(&ctx, scheme) {
+		if pm.safe_area_scope(&ctx, pm.SAFE_ALL, ui.key_from(0, "safe")) {
 			_ = top_bar(&ctx, ui.key_from(0, "top"), "Feed", {show_back = true, subtitle = "Today"})
 			ui.box(&ctx, ui.Options{width = ui.fill(), height = ui.grow()})
 			_ = fab(&ctx, ui.key_from(0, "fab"), {icon = "+", label = "Compose"})
@@ -43,19 +44,19 @@ test_nav_stack_and_predictive_back :: proc(t: ^testing.T) {
 	ui.keymap_init(&ctx)
 	defer ui.destroy_context(&ctx)
 
-	ns: Nav_Stack
-	nav_stack_init(&ns, "home")
-	defer nav_stack_destroy(&ns)
+	ns: pm.Nav_Stack
+	pm.nav_stack_init(&ns, "home")
+	defer pm.nav_stack_destroy(&ns)
 
-	testing.expect(t, !nav_can_pop(&ns))
-	_ = nav_push(&ns, "detail")
-	testing.expect(t, nav_can_pop(&ns))
-	testing.expect_value(t, nav_depth(&ns), 2)
+	testing.expect(t, !pm.nav_can_pop(&ns))
+	_ = pm.nav_push(&ns, "detail")
+	testing.expect(t, pm.nav_can_pop(&ns))
+	testing.expect_value(t, pm.nav_depth(&ns), 2)
 
 	// Predictive back progress updates smoothly without popping yet.
 	ui.push_event(&ctx, ui.Event{kind = .Back_Progress, back_progress = 0.6})
 	ui.begin_frame(&ctx, {390, 844}, 1.0, 16)
-	route, prog, popped := nav_stack_step(&ctx, &ns)
+	route, prog, popped := pm.nav_stack_step(&ctx, &ns)
 	_ = ui.end_frame(&ctx)
 	testing.expect_value(t, route, "detail")
 	testing.expect(t, prog > 0.59 && prog < 0.61, "back_progress forwarded")
@@ -64,12 +65,12 @@ test_nav_stack_and_predictive_back :: proc(t: ^testing.T) {
 	// Back_Commit pops back to "home".
 	ui.push_event(&ctx, ui.Event{kind = .Back_Commit})
 	ui.begin_frame(&ctx, {390, 844}, 1.0, 32)
-	route2, prog2, popped2 := nav_stack_step(&ctx, &ns)
+	route2, prog2, popped2 := pm.nav_stack_step(&ctx, &ns)
 	_ = ui.end_frame(&ctx)
 	testing.expect_value(t, route2, "home")
 	testing.expect_value(t, prog2, f32(0))
 	testing.expect(t, popped2)
-	testing.expect(t, !nav_can_pop(&ns))
+	testing.expect(t, !pm.nav_can_pop(&ns))
 }
 
 @(test)
@@ -84,7 +85,7 @@ test_bottom_sheet_and_action_sheet_back_dismiss :: proc(t: ^testing.T) {
 	opened := false
 	if bottom_sheet_scope(&ctx, ui.key_from(0, "sheet"), &bs) {
 		opened = true
-		wdg.text(&ctx, "Sheet Content")
+		text(&ctx, "Sheet Content")
 	}
 	ui.end(&ctx)
 	testing.expect(t, opened)
@@ -96,7 +97,7 @@ test_bottom_sheet_and_action_sheet_back_dismiss :: proc(t: ^testing.T) {
 	ui.begin_frame(&ctx, {390, 844}, 1.0, 16)
 	ui.column(&ctx, ui.Options{width = ui.fill(), height = ui.fill()})
 	if bottom_sheet_scope(&ctx, ui.key_from(0, "sheet"), &bs, &dismissed) {
-		wdg.text(&ctx, "Should not render")
+		text(&ctx, "Should not render")
 	}
 	ui.end(&ctx)
 	testing.expect(t, dismissed && !bs.open, "Back_Commit dismissed bottom sheet")

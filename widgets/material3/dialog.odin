@@ -1,7 +1,6 @@
-package mobile
+package material3
 
 import ui "chiib:ui"
-import wdg "chiib:widgets"
 
 // Dialog_Result reports the user action on `alert_dialog`.
 Dialog_Result :: enum u8 {
@@ -22,7 +21,7 @@ alert_dialog :: proc(
 	destructive := false,
 ) -> Dialog_Result {
 	if open == nil || !open^ { return .None }
-	th := wdg.current_theme(ctx)
+	th := current_scheme(ctx)
 	scrim_key := ui.key_from(key, "scrim")
 	cancel_key := ui.key_from(key, "cancel")
 	confirm_key := ui.key_from(key, "confirm")
@@ -49,21 +48,21 @@ alert_dialog :: proc(
 			key       = key,
 			width     = ui.fixed(ui.Px(card_w)),
 			height    = ui.fit(),
-			bg        = th.colors.surface_raised,
+			bg        = th.surface_container_high,
 			radius    = ui.dp(ctx, 24),
 			pad       = ui.dp_pad(ctx, 24),
 			gap       = ui.dp(ctx, 16),
 			clickable = true,
 		}) {
-			wdg.text(ctx, title, .Title)
-			if len(message) > 0 { wdg.text(ctx, message) }
+			text(ctx, title, .Title_Large)
+			if len(message) > 0 { text(ctx, message) }
 			if ui.row_scope(ctx, ui.Options{width = ui.fill(), height = ui.fit(), justify = .End, gap = ui.dp(ctx, 8)}) {
-				if len(cancel_label) > 0 && wdg.button(ctx, cancel_key, cancel_label, .Ghost) {
+				if len(cancel_label) > 0 && button(ctx, cancel_key, cancel_label, .Text) {
 					open^ = false
 					res = .Cancelled
 				}
-				v := destructive ? wdg.Button_Variant.Danger : wdg.Button_Variant.Primary
-				if wdg.button(ctx, confirm_key, confirm_label, v) {
+				v := destructive ? Button_Variant.Danger : Button_Variant.Filled
+				if button(ctx, confirm_key, confirm_label, v) {
 					open^ = false
 					res = .Confirmed
 				}
@@ -79,7 +78,7 @@ alert_dialog :: proc(
 @(deferred_in_out = dialog_scope_end)
 dialog_scope :: proc(ctx: ^ui.Context, key: u64, open: ^bool, title: string, width_dp: f32 = 320) -> bool {
 	if open == nil || !open^ { return false }
-	th := wdg.current_theme(ctx)
+	th := current_scheme(ctx)
 	scrim_key := ui.key_from(key, "scrim")
 	card_key := ui.key_from(key, "card")
 
@@ -103,8 +102,8 @@ dialog_scope :: proc(ctx: ^ui.Context, key: u64, open: ^bool, title: string, wid
 		key       = card_key,
 		width     = ui.fixed(min(ui.dp(ctx, width_dp), ctx.avail.x - ui.dp(ctx, 32))),
 		height    = ui.fit(),
-		bg        = th.colors.surface_raised,
-		border    = th.colors.border_raised,
+		bg        = th.surface_container_high,
+		border    = th.outline,
 		border_w  = ui.dp(ctx, 1),
 		radius    = ui.dp(ctx, 20),
 		pad       = ui.dp_pad(ctx, 20),
@@ -112,7 +111,7 @@ dialog_scope :: proc(ctx: ^ui.Context, key: u64, open: ^bool, title: string, wid
 		clickable = true,
 	})
 	if len(title) > 0 {
-		wdg.text(ctx, title, .Title)
+		text(ctx, title, .Title_Large)
 	}
 	return true
 }

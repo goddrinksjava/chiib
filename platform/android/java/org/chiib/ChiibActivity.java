@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.res.AssetManager;
+import android.content.res.Configuration;
 import android.graphics.Insets;
 import android.os.Bundle;
 import android.os.Handler;
@@ -40,6 +41,7 @@ public class ChiibActivity extends Activity {
     private static native void nativeOnStop();
     private static native void nativeOnDestroy();
     private static native void nativeOnTrimMemory(int level);
+    private static native void nativeOnConfigurationChanged();
 
     private ChiibView view;
     private final Handler handler = new Handler(Looper.getMainLooper());
@@ -297,5 +299,11 @@ public class ChiibActivity extends Activity {
     public void onTrimMemory(int level) {
         super.onTrimMemory(level);
         nativeOnTrimMemory(level);
+    }
+
+    @Override
+    public void onConfigurationChanged(Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        nativeOnConfigurationChanged();
     }
 }

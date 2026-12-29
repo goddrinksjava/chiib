@@ -1,12 +1,12 @@
 #+build linux:android
 package text
 
-// Android system-font resolver via NDK ASystemFontIterator. It scans the
-// installed fonts once per Cache, caches candidate metadata in the cache
-// arena, and maps generic families/roles and codepoints onto concrete
-// (path, collection-index) faces. No Fontconfig, no system FFI outside this
-// file and the NDK bindings; disable_system_fonts bypasses every call.
+// Android system-font resolver via NDK AFontMatcher (primary: complex
+// scripts and OEM font packs) with ASystemFontIterator candidates as a
+// capability-probe fallback. Both use the cache arena and the NDK bindings
+// in core:sys/android; disable_system_fonts bypasses every call.
 
+import "core:mem"
 import "core:strings"
 import android "core:sys/android"
 
@@ -23,7 +23,8 @@ Android_Font_Candidate :: struct {
 }
 
 Android_Font_State :: struct {
-	faces: [dynamic]Android_Font_Candidate,
+	faces:   [dynamic]Android_Font_Candidate,
+	matcher: ^android.AFontMatcher,
 }
 
 @(private = "file")
@@ -98,6 +99,7 @@ android_font_state :: proc(cache: ^Cache) -> ^Android_Font_State {
 	cache.resolver_init_tried = true
 	st := new(Android_Font_State, cache.arena)
 	st.faces.allocator = cache.arena
+	st.matcher = android.AFontMatcher_create()
 	it := android.ASystemFontIterator_open()
 	if it != nil {
 		for {
@@ -187,11 +189,70 @@ android_role_score :: proc(cand: ^Android_Font_Candidate, role: Role_Class, fami
 	return
 }
 
+@(private = "file")
+android_family_for_role :: proc(role: Role_Class, family: string) -> string {
+	switch role {
+	case .Serif: return "serif"
+	case .Mono: return "monospace"
+	case .Emoji: return "emoji"
+	case .Named: return len(family) > 0 ? family : "sans-serif"
+	case .Sans: return "sans-serif"
+	}
+	return "sans-serif"
+}
+
+@(private = "file")
+android_match_with_matcher :: proc(
+	st: ^Android_Font_State,
+	family: string,
+	weight: u16,
+	italic: bool,
+	text: []u16,
+	allocator: mem.Allocator,
+) -> (path: string, face_index: i32, ok: bool) {
+	if st == nil || st.matcher == nil || len(text) == 0 { return "", 0, false }
+	fam_buf: [128]u8
+	fam_len := min(len(family), len(fam_buf) - 1)
+	for i in 0..<fam_len { fam_buf[i] = family[i] }
+	fam_buf[fam_len] = 0
+	w := weight == 0 ? u16(400) : weight
+	android.AFontMatcher_setStyle(st.matcher, w, italic)
+	run_len: u32
+	font := android.AFontMatcher_match(
+		st.matcher,
+		cstring(raw_data(fam_buf[:])),
+		&text[0],
+		u32(len(text)),
+		&run_len,
+	)
+	if font == nil { return "", 0, false }
+	defer android.AFont_close(font)
+	path_c := android.AFont_getFontFilePath(font)
+	if path_c == nil { return "", 0, false }
+	path_s := string(path_c)
+	if len(path_s) == 0 { return "", 0, false }
+	return strings.clone(path_s, allocator), i32(android.AFont_getCollectionIndex(font)), true
+}
+
 android_font_match_role :: proc(cache: ^Cache, family: string, weight: u16, slant: Font_Slant) -> (path: string, face_index: i32, ok: bool) {
 	st := android_font_state(cache)
-	if st == nil || len(st.faces) == 0 { return "", 0, false }
+	if st == nil { return "", 0, false }
 	role := role_class_of(family)
 	italic := slant != .Upright
+	// Emoji matching needs an emoji cluster to select the color font; other
+	// roles use a single Latin sample to exercise style/family matching.
+	if role == .Emoji {
+		emoji: [2]u16 = {0xD83D, 0xDE00}
+		if p, idx, found := android_match_with_matcher(st, android_family_for_role(role, family), weight, italic, emoji[:], cache.arena); found {
+			return p, idx, true
+		}
+	} else {
+		sample: [1]u16 = {'A'}
+		if p, idx, found := android_match_with_matcher(st, android_family_for_role(role, family), weight, italic, sample[:], cache.arena); found {
+			return p, idx, true
+		}
+	}
+	if len(st.faces) == 0 { return "", 0, false }
 	best := -1
 	best_score: i32 = max(i32)
 	for i in 0..<len(st.faces) {
@@ -224,11 +285,29 @@ android_fallback_class_ok :: proc(cand: ^Android_Font_Candidate, cp: rune) -> bo
 }
 
 android_font_find_codepoint :: proc(cache: ^Cache, cp: rune, family: string, weight: u16, slant: Font_Slant) -> (path: string, face_index: i32, ok: bool) {
-	_ = family
-	_ = weight
-	_ = slant
 	st := android_font_state(cache)
 	if st == nil || cp <= 0 { return "", 0, false }
+	italic := slant != .Upright
+	role := role_class_of(family)
+	fam := android_family_for_role(role, family)
+	units: [2]u16
+	n := 0
+	if cp <= 0xFFFF {
+		units[0] = u16(cp)
+		n = 1
+	} else {
+		v := u32(cp) - 0x10000
+		units[0] = u16(0xD800 + (v >> 10))
+		units[1] = u16(0xDC00 + (v & 0x3FF))
+		n = 2
+	}
+	if p, idx, found := android_match_with_matcher(st, fam, weight, italic, units[:n], cache.arena); found {
+		if android_face_has_codepoint(cache, p, idx, cp) {
+			return p, idx, true
+		}
+		delete(transmute([]u8)p, cache.arena)
+	}
+	if len(st.faces) == 0 { return "", 0, false }
 	for pass in 0..<2 {
 		for i in 0..<len(st.faces) {
 			cand := &st.faces[i]
@@ -250,6 +329,7 @@ android_font_deinit :: proc(cache: ^Cache) {
 		if cand.locale != "" { delete(transmute([]u8)cand.locale, cache.arena) }
 	}
 	delete(st.faces)
+	if st.matcher != nil { android.AFontMatcher_destroy(st.matcher) }
 	free(st, cache.arena)
 	cache.resolver_state = nil
 	cache.resolver_init_tried = false

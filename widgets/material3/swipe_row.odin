@@ -1,7 +1,6 @@
-package mobile
+package material3
 
 import ui "chiib:ui"
-import wdg "chiib:widgets"
 
 // Swipe_Row_State holds revealed state for a horizontal swipe-to-action row.
 Swipe_Row_State :: struct {
@@ -23,7 +22,7 @@ swipe_row :: proc(
 	action_bg: ui.Packed_Color = 0,
 ) -> (row_clicked: bool, action_clicked: bool) {
 	if st == nil { return false, false }
-	th := wdg.current_theme(ctx)
+	th := current_scheme(ctx)
 	row_key := ui.key_from(key, "row")
 	act_key := ui.key_from(key, "act")
 
@@ -55,7 +54,7 @@ swipe_row :: proc(
 		key    = key,
 		width  = ui.fill(),
 		height = ui.fixed(ui.dp(ctx, 56)),
-		bg     = th.colors.surface,
+		bg     = th.surface,
 		radius = ui.dp(ctx, 8),
 		clip   = .Local,
 	}) {
@@ -68,8 +67,8 @@ swipe_row :: proc(
 			gap       = ui.dp(ctx, 2),
 			clickable = true,
 		}) {
-			wdg.text(ctx, title)
-			if len(subtitle) > 0 { wdg.text(ctx, subtitle, .Caption) }
+			text(ctx, title)
+			if len(subtitle) > 0 { text(ctx, subtitle, .Body_Small) }
 		}
 		if st.revealed {
 			asig := ui.signal(ctx, act_key)
@@ -77,7 +76,7 @@ swipe_row :: proc(
 				action_clicked = true
 				st.revealed = false
 			}
-			bg := action_bg != 0 ? action_bg : th.colors.error
+			bg := action_bg != 0 ? action_bg : th.error
 			if ui.row_scope(ctx, ui.Options{
 				key       = act_key,
 				width     = ui.fixed(ui.dp(ctx, 88)),

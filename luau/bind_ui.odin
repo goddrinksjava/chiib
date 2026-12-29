@@ -87,35 +87,13 @@ parse_sizing :: proc(L: ^Lua_State, idx: c.int, ctx: ^ui.Context) -> ui.Sizing {
 	return {}
 }
 
-@(private)
-parse_inset :: proc(L: ^Lua_State, idx: c.int, ctx: ^ui.Context) -> ui.Inset {
-	abs := lua_absindex(L, idx)
-	switch type(L, abs) {
-	case LUA_TNUMBER:
-		return ui.dp_pad(ctx, f32(tonumber(L, abs)))
-	case LUA_TTABLE:
-		ins: ui.Inset
-		if getfield(L, abs, "l") == LUA_TNUMBER { ins.l = ui.dp(ctx, f32(tonumber(L, -1))) }
-		lua_pop(L, 1)
-		if getfield(L, abs, "t") == LUA_TNUMBER { ins.t = ui.dp(ctx, f32(tonumber(L, -1))) }
-		lua_pop(L, 1)
-		if getfield(L, abs, "r") == LUA_TNUMBER { ins.r = ui.dp(ctx, f32(tonumber(L, -1))) }
-		lua_pop(L, 1)
-		if getfield(L, abs, "b") == LUA_TNUMBER { ins.b = ui.dp(ctx, f32(tonumber(L, -1))) }
-		lua_pop(L, 1)
-		return ins
-	}
-	return {}
-}
-
-
 @(private = "package")
 lua_key :: proc(L: ^Lua_State, idx: c.int, ctx: ^ui.Context) -> u64 {
-	switch type(L, idx) {
-	case LUA_TNUMBER: return u64(tonumber(L, idx))
-	case LUA_TSTRING: return ui.key(ctx, lua_to_str(L, idx))
+	_ = ctx
+	if type(L, idx) != LUA_TNUMBER {
+		lua_raise(L, "widget key must be a number (use ui.key(\"name\") or ui.key_from(base, \"name\"))")
 	}
-	return 0
+	return u64(tonumber(L, idx))
 }
 
 @(private = "file")
@@ -145,41 +123,23 @@ parse_options :: proc(L: ^Lua_State, idx: c.int, ctx: ^ui.Context) -> ui.Options
 	abs := lua_absindex(L, idx)
 	// Reflection fills every plain, sizing, inset, color, enum, Maybe, and
 	// nested struct field on ui.Options; the special parsers below handle
-	// Luau string keys, bitsets, fixed arrays, and legacy shorthands.
+	// Luau string keys, bitsets, and fixed arrays.
 	fill_from_luau(L, abs, ctx, &o)
 
-	if getfield(L, abs, "key") == LUA_TSTRING {
-		o.key = lua_key(L, -1, ctx)
-	}
-	lua_pop(L, 1)
-
-	// Legacy boolean `clip = true` means local clipping.
-	if getfield(L, abs, "clip") == LUA_TBOOLEAN {
-		o.clip = toboolean(L, -1) != 0 ? .Local : .None
-	}
-	lua_pop(L, 1)
-
-	// `text_align = "center"` shorthand sets horizontal alignment.
-	if getfield(L, abs, "text_align") == LUA_TSTRING {
-		switch lua_to_str(L, -1) {
-		case "start":  o.text_align = {.Start, .Start}
-		case "center": o.text_align = {.Center, .Start}
-		case "end":    o.text_align = {.End, .Start}
+	if getfield(L, abs, "key") != LUA_TNIL {
+		if type(L, -1) != LUA_TNUMBER {
+			lua_raise(L, "ui.Options.key must be a number (use ui.key(\"name\"))")
 		}
+		o.key = u64(tonumber(L, -1))
 	}
 	lua_pop(L, 1)
 
-	if getfield(L, abs, "wheel") != LUA_TNIL {
-		wheel_type := type(L, -1)
-		if wheel_type == LUA_TSTRING {
-			parse_wheel_spec(L, -1, &o.wheel)
-		} else if wheel_type == LUA_TTABLE {
-			n := int(objlen(L, -1))
-			for i in 1 ..= n {
-				rawgeti(L, -1, c.int(i))
-				if type(L, -1) == LUA_TSTRING { parse_wheel_spec(L, -1, &o.wheel) }
-				lua_pop(L, 1)
-			}
+	if getfield(L, abs, "wheel") == LUA_TTABLE {
+		n := int(objlen(L, -1))
+		for i in 1 ..= n {
+			rawgeti(L, -1, c.int(i))
+			if type(L, -1) == LUA_TSTRING { parse_wheel_spec(L, -1, &o.wheel) }
+			lua_pop(L, 1)
 		}
 	}
 	lua_pop(L, 1)
@@ -240,17 +200,12 @@ parse_options :: proc(L: ^Lua_State, idx: c.int, ctx: ^ui.Context) -> ui.Options
 	lua_pop(L, 1)
 
 	if getfield(L, abs, "sem") == LUA_TTABLE {
-		if getfield(L, -1, "states") != LUA_TNIL {
-			st_type := type(L, -1)
-			if st_type == LUA_TSTRING {
-				o.sem.states |= parse_sem_state(L, -1)
-			} else if st_type == LUA_TTABLE {
-				n := int(objlen(L, -1))
-				for i in 1 ..= n {
-					rawgeti(L, -1, c.int(i))
-					if type(L, -1) == LUA_TSTRING { o.sem.states |= parse_sem_state(L, -1) }
-					lua_pop(L, 1)
-				}
+		if getfield(L, -1, "states") == LUA_TTABLE {
+			n := int(objlen(L, -1))
+			for i in 1 ..= n {
+				rawgeti(L, -1, c.int(i))
+				if type(L, -1) == LUA_TSTRING { o.sem.states |= parse_sem_state(L, -1) }
+				lua_pop(L, 1)
 			}
 		}
 		lua_pop(L, 1)
@@ -262,38 +217,24 @@ parse_options :: proc(L: ^Lua_State, idx: c.int, ctx: ^ui.Context) -> ui.Options
 
 @(private = "file")
 parse_wheel_spec :: proc(L: ^Lua_State, idx: c.int, out: ^bit_set[ui.Wheel_Dir]) {
-	s := lua_to_str(L, idx)
-	rest := s
-	for tok in strings.split_iterator(&rest, ",") {
-		t := strings.trim_space(tok)
-		switch t {
-		case "all", "*":
-			out^ |= {.Up, .Down, .Left, .Right}
-		case "vertical":
-			out^ |= {.Up, .Down}
-		case "horizontal":
-			out^ |= {.Left, .Right}
-		case "up":    out^ |= {.Up}
-		case "down":  out^ |= {.Down}
-		case "left":  out^ |= {.Left}
-		case "right": out^ |= {.Right}
-		}
+	switch lua_to_str(L, idx) {
+	case "up":    out^ |= {.Up}
+	case "down":  out^ |= {.Down}
+	case "left":  out^ |= {.Left}
+	case "right": out^ |= {.Right}
 	}
 }
 
 @(private = "file")
 parse_sem_state :: proc(L: ^Lua_State, idx: c.int) -> ui.Sem_State {
-	s := lua_to_str(L, idx)
-	for tok in strings.split_iterator(&s, ",") {
-		switch strings.trim_space(tok) {
-		case "focused":         return {.Focused}
-		case "disabled":        return {.Disabled}
-		case "checked":         return {.Checked}
-		case "expanded":        return {.Expanded}
-		case "selected":        return {.Selected}
-		case "modal":           return {.Modal}
-		case "read_only", "readonly": return {.Read_Only}
-		}
+	switch lua_to_str(L, idx) {
+	case "focused":   return {.Focused}
+	case "disabled":  return {.Disabled}
+	case "checked":   return {.Checked}
+	case "expanded":  return {.Expanded}
+	case "selected":  return {.Selected}
+	case "modal":     return {.Modal}
+	case "read_only": return {.Read_Only}
 	}
 	return {}
 }
@@ -813,25 +754,18 @@ run_container_kind :: proc(L: ^Lua_State, kind: Container_Kind) -> c.int {
 	nargs := gettop(L)
 	opts: ui.Options
 	body_idx: c.int = 0
-	key_str := ""
 	if nargs >= 1 && type(L, 1) == LUA_TFUNCTION {
 		body_idx = 1
 	} else {
 		if nargs >= 1 && type(L, 1) == LUA_TTABLE {
 			opts = parse_options(L, 1, ctx)
-		} else if nargs >= 1 && type(L, 1) == LUA_TSTRING {
-			key_str = lua_to_str(L, 1)
 		}
 		if nargs >= 2 && type(L, 2) == LUA_TFUNCTION {
 			body_idx = 2
-		} else if nargs >= 2 && type(L, 2) == LUA_TTABLE && key_str != "" {
-			opts = parse_options(L, 2, ctx)
-			if nargs >= 3 && type(L, 3) == LUA_TFUNCTION { body_idx = 3 }
 		}
 	}
-	if key_str != "" { opts.key = ui.key(ctx, key_str) }
 	if kind == .Selection_Area && opts.key == 0 {
-		lua_raise(L, "ui.selection_area_scope requires a key (opts.key or a key string)")
+		lua_raise(L, "ui.selection_area_scope requires opts.key (use ui.key(\"name\"))")
 	}
 	container_open(ctx, kind, opts, lua_loc(L))
 	if body_idx != 0 {
@@ -928,31 +862,20 @@ l_open_inline :: proc "c" (L: ^Lua_State) -> c.int {
 }
 
 @(private = "file")
-parse_input_channels :: proc(L: ^Lua_State, idx: c.int, has_arg: bool) -> ui.Input_Channels {
-	if !has_arg { return ui.INPUT_ALL }
-	abs := lua_absindex(L, idx)
+parse_input_channels :: proc(L: ^Lua_State, idx: c.int) -> ui.Input_Channels {
 	out: ui.Input_Channels
-	add := proc(out: ^ui.Input_Channels, name: string) {
-		rest := name
-		for tok in strings.split_iterator(&rest, ",") {
-			t := strings.trim_space(tok)
-			switch t {
-			case "all", "*":     out^ |= {.Pointer, .Keyboard, .Wheel}
-			case "pointer":      out^ |= {.Pointer}
-			case "keyboard":     out^ |= {.Keyboard}
-			case "wheel":        out^ |= {.Wheel}
+	if type(L, idx) != LUA_TTABLE { return out }
+	n := int(objlen(L, idx))
+	for i in 1 ..= n {
+		rawgeti(L, idx, c.int(i))
+		if type(L, -1) == LUA_TSTRING {
+			switch lua_to_str(L, -1) {
+			case "pointer":  out |= {.Pointer}
+			case "keyboard": out |= {.Keyboard}
+			case "wheel":    out |= {.Wheel}
 			}
 		}
-	}
-	if type(L, abs) == LUA_TSTRING {
-		add(&out, lua_to_str(L, abs))
-	} else if type(L, abs) == LUA_TTABLE {
-		n := int(objlen(L, abs))
-		for i in 1 ..= n {
-			rawgeti(L, abs, c.int(i))
-			if type(L, -1) == LUA_TSTRING { add(&out, lua_to_str(L, -1)) }
-			lua_pop(L, 1)
-		}
+		lua_pop(L, 1)
 	}
 	return out
 }
@@ -962,27 +885,26 @@ l_inert_scope :: proc "c" (L: ^Lua_State) -> c.int {
 	context = odin_ctx_for_c(L)
 	_, ctx := require_active_ctx(L)
 	on := toboolean(L, 1) != 0
-	body_idx: c.int = 0
 	channels := ui.INPUT_ALL
+	body_idx: c.int = 0
 	nargs := gettop(L)
 	if nargs >= 2 && type(L, 2) == LUA_TFUNCTION {
 		body_idx = 2
-	} else {
-		if nargs >= 2 { channels = parse_input_channels(L, 2, true) }
-		if nargs >= 3 && type(L, 3) == LUA_TFUNCTION { body_idx = 3 }
+	} else if nargs >= 3 && type(L, 3) == LUA_TFUNCTION {
+		channels = parse_input_channels(L, 2)
+		body_idx = 3
+	}
+	if body_idx == 0 {
+		lua_raise(L, "ui.inert_scope expects (on, body) or (on, channels, body)")
 	}
 	ui.push_inert(ctx, on, channels)
-	if body_idx != 0 {
-		pushvalue(L, body_idx)
-		st := pcall(L, 0, 0)
-		ui.pop_inert(ctx)
-		if st != LUA_OK {
-			msg := strings.clone(lua_to_str(L, -1), context.temp_allocator)
-			lua_pop(L, 1)
-			lua_raise(L, msg)
-		}
-	} else {
-		ui.pop_inert(ctx)
+	pushvalue(L, body_idx)
+	st := pcall(L, 0, 0)
+	ui.pop_inert(ctx)
+	if st != LUA_OK {
+		msg := strings.clone(lua_to_str(L, -1), context.temp_allocator)
+		lua_pop(L, 1)
+		lua_raise(L, msg)
 	}
 	return 0
 }
@@ -992,18 +914,17 @@ l_selection_group_scope :: proc "c" (L: ^Lua_State) -> c.int {
 	context = odin_ctx_for_c(L)
 	_, ctx := require_active_ctx(L)
 	group := u32(tonumber(L, 1))
+	if gettop(L) < 2 || type(L, 2) != LUA_TFUNCTION {
+		lua_raise(L, "ui.selection_group_scope expects (group, body)")
+	}
 	ui.begin_selection(ctx, group)
-	if gettop(L) >= 2 && type(L, 2) == LUA_TFUNCTION {
-		pushvalue(L, 2)
-		st := pcall(L, 0, 0)
-		ui.end_selection(ctx)
-		if st != LUA_OK {
-			msg := strings.clone(lua_to_str(L, -1), context.temp_allocator)
-			lua_pop(L, 1)
-			lua_raise(L, msg)
-		}
-	} else {
-		ui.end_selection(ctx)
+	pushvalue(L, 2)
+	st := pcall(L, 0, 0)
+	ui.end_selection(ctx)
+	if st != LUA_OK {
+		msg := strings.clone(lua_to_str(L, -1), context.temp_allocator)
+		lua_pop(L, 1)
+		lua_raise(L, msg)
 	}
 	return 0
 }
@@ -1013,10 +934,10 @@ parse_text_pt :: proc(L: ^Lua_State, idx: c.int, ctx: ^ui.Context) -> ui.Text_Pt
 	pt: ui.Text_Pt
 	if type(L, idx) != LUA_TTABLE { return pt }
 	abs := lua_absindex(L, idx)
-	if getfield(L, abs, "key") == LUA_TSTRING {
-		pt.key = lua_key(L, -1, ctx)
-	} else if getfield(L, abs, "key") == LUA_TNUMBER {
-		pt.key = u64(u32(tonumber(L, -1)))
+	if getfield(L, abs, "key") == LUA_TNUMBER {
+		pt.key = u64(tonumber(L, -1))
+	} else if getfield(L, abs, "key") != LUA_TNIL {
+		lua_raise(L, "text point key must be a number (use ui.key(\"name\"))")
 	}
 	lua_pop(L, 1)
 	if getfield(L, abs, "byte") == LUA_TNUMBER { pt.byte = i32(tonumber(L, -1)) }
@@ -1075,11 +996,7 @@ l_text_set_selection :: proc "c" (L: ^Lua_State) -> c.int {
 
 @(private = "file")
 parse_key_u64 :: proc(L: ^Lua_State, idx: c.int, ctx: ^ui.Context) -> u64 {
-	switch type(L, idx) {
-	case LUA_TSTRING: return ui.key(ctx, lua_to_str(L, idx))
-	case LUA_TNUMBER: return u64(u32(tonumber(L, idx)))
-	}
-	return 0
+	return lua_key(L, idx, ctx)
 }
 
 @(private = "file")

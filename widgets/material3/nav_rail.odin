@@ -1,21 +1,20 @@
-package mobile
+package material3
 
 import ui "chiib:ui"
-import wdg "chiib:widgets"
 
 // nav_rail declares an adaptive vertical Navigation Rail (80 dp wide, left
 // safe-area aware) for landscape phones and tablets. Returns true when
 // `active^` changes.
 nav_rail :: proc(ctx: ^ui.Context, key: u64, items: []Bottom_Nav_Item, active: ^i32) -> (changed: bool) {
 	if len(items) == 0 || active == nil { return false }
-	th := wdg.current_theme(ctx)
+	th := current_scheme(ctx)
 	ins := ui.safe_insets(ctx)
 
 	if ui.row_scope(ctx, ui.Options{
 		key    = key,
 		width  = ui.fit(),
 		height = ui.fill(),
-		bg     = th.colors.surface,
+		bg     = th.surface,
 		pad    = {l = ui.Px(ins.left), t = ui.Px(ins.top), b = ui.Px(ins.bottom)},
 	}) {
 		if ui.column_scope(ctx, ui.Options{
@@ -43,11 +42,11 @@ nav_rail :: proc(ctx: ^ui.Context, key: u64, items: []Bottom_Nav_Item, active: ^
 					clickable = true,
 					focusable = true,
 				}) {
-					ink := is_sel ? th.colors.accent : th.colors.on_surface_dim
+					ink := is_sel ? th.primary : th.on_surface_variant
 					if ui.row_scope(ctx, ui.Options{
 						width   = ui.fixed(ui.dp(ctx, 56)),
 						height  = ui.fixed(ui.dp(ctx, 32)),
-						bg      = is_sel ? th.colors.surface_selected : ui.Packed_Color(0),
+						bg      = is_sel ? th.secondary_container : ui.Packed_Color(0),
 						radius  = ui.dp(ctx, 16),
 						justify = .Center,
 						cross   = .Center,
@@ -59,7 +58,7 @@ nav_rail :: proc(ctx: ^ui.Context, key: u64, items: []Bottom_Nav_Item, active: ^
 				}
 			}
 		}
-		wdg.divider(ctx, true)
+		divider(ctx, true)
 	}
 	return changed
 }

@@ -210,10 +210,6 @@ Inset_Visit :: struct {
 
 @(private = "file")
 read_inset :: proc(r: ^Table_Reader, h: int, kind: Value_Kind, ctx: ^ui.Context) -> ui.Inset {
-	if kind == .Number {
-		v := f32(r.as_f64(r.user, h))
-		return ctx != nil ? ui.dp_pad(ctx, v) : ui.pad_all(ui.Px(v))
-	}
 	if kind != .Table { return {} }
 	iv := Inset_Visit{r = r, ctx = ctx}
 	r.iter_fields(r.user, h, &iv, proc(vc: rawptr, key: string, vh: int, vk: Value_Kind) {

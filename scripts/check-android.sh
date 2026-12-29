@@ -4,8 +4,9 @@
 # when ODIN_ANDROID_FT_LIBS is set to a directory containing
 #   <root>/x86_64/{libfreetype.a,libharfbuzz.a}
 #   <root>/arm64/{libfreetype.a,libharfbuzz.a}
-# links a real shared library consumer importing ui/text/vk_backend/shell and
-# verifies NEEDED contains only Bionic/platform libraries (no Wayland/Fontconfig/
+# links a real shared library consumer importing ui/text/vk_backend/shell/
+# http/material3/images/platform/android and verifies NEEDED contains only
+# Bionic/platform libraries (no Wayland/Fontconfig/
 # soname deps and no libvulkan.so.1). libfreetype.a contains FreeType with
 # libpng merged in (single system:freetype archive layout); PNG's zlib
 # dependency resolves against the NDK public libz.so via -lz at final link.
@@ -23,7 +24,7 @@ if [ -z "${ODIN_ANDROID_NDK:-}" ]; then
 fi
 export ODIN_ANDROID_NDK
 
-pkgs="platform platform/android render ui widgets buffer images text backends/software backends/vulkan shell video audio audio/aaudio video/android"
+pkgs="platform platform/mobile platform/android render ui widgets widgets/material3 buffer images text http backends/software backends/vulkan shell video audio audio/aaudio video/android"
 for pair in x86_64:linux_amd64 arm64:linux_arm64; do
 	target=${pair#*:}
 	abi=${pair%%:*}
@@ -47,6 +48,10 @@ import ui "chiib:ui"
 import t "chiib:text"
 import vk_backend "chiib:backends/vulkan"
 import sh "chiib:shell"
+import h "chiib:http"
+import m3 "chiib:widgets/material3"
+import im "chiib:images"
+import and "chiib:platform/android"
 
 @(export)
 android_link_probe :: proc() {
@@ -59,6 +64,11 @@ android_link_probe :: proc() {
 	if vk_backend.device_create(&b, context.allocator, false, false) == .None { vk_backend.backend_deinit(&b) }
 	s: sh.Shell
 	_ = sh.shell_step_window(&s, nil, nil, nil, 0)
+	tr := h.default_transport({})
+	if tr.destroy != nil { tr.destroy(tr.user) }
+	_ = m3.scheme_from_seed(ui.hex(0x6750A4), false)
+	_ = and.monet_scheme_source()
+	_, _ = im.decode_bytes(nil, context.allocator)
 }
 ODIN
 
@@ -77,7 +87,7 @@ for pair in x86_64:linux_amd64 arm64:linux_arm64; do
 	needed=$(readelf -d "$so" | sed -n 's/.*Shared library: \[\(.*\)\]/\1/p')
 	for lib in $needed; do
 		case "$lib" in
-			libandroid.so|libnativewindow.so|liblog.so|libdl.so|libm.so|libc.so|libz.so) ;;
+			libandroid.so|libjnigraphics.so|libnativewindow.so|liblog.so|libdl.so|libm.so|libc.so|libz.so) ;;
 			*)
 				echo "unexpected NEEDED in $abi probe: $lib" >&2
 				exit 1

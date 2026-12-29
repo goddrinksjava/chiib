@@ -1,13 +1,12 @@
-package mobile
+package material3
 
 import "core:fmt"
 import ui "chiib:ui"
-import wdg "chiib:widgets"
 
 // Top_Bar_Action describes one trailing action button in `top_bar`.
 Top_Bar_Action :: struct {
 	icon:      string,            // fallback glyph text when draw_icon is nil
-	draw_icon: wdg.Icon_Draw_Proc, // optional vector icon draw proc
+	draw_icon: Icon_Draw_Proc, // optional vector icon draw proc
 	icon_user: rawptr,
 }
 
@@ -16,7 +15,7 @@ Top_Bar_Opts :: struct {
 	subtitle:   string,
 	show_back:  bool,
 	back_text:  string, // default "<"
-	back_icon:  wdg.Icon_Draw_Proc,
+	back_icon:  Icon_Draw_Proc,
 	back_user:  rawptr,
 	actions:    []Top_Bar_Action,
 	out_action: ^i32, // set to clicked action index (>= 0) or -1
@@ -25,7 +24,7 @@ Top_Bar_Opts :: struct {
 
 @(private)
 Mobile_Icon_Draw :: struct {
-	fn:    wdg.Icon_Draw_Proc,
+	fn:    Icon_Draw_Proc,
 	user:  rawptr,
 	color: ui.Packed_Color,
 }
@@ -40,7 +39,7 @@ mobile_icon_draw_cb :: proc(dl: ^ui.Draw_List, box: ui.Rect, user: rawptr) {
 @(private)
 draw_icon_or_glyph :: proc(
 	ctx: ^ui.Context,
-	fn: wdg.Icon_Draw_Proc,
+	fn: Icon_Draw_Proc,
 	user: rawptr,
 	glyph: string,
 	size_dp: f32,
@@ -60,9 +59,9 @@ draw_icon_or_glyph :: proc(
 // top_bar declares a Material 3 Top App Bar (56 dp content height + top safe
 // area inset). Returns true when the back button is tapped.
 top_bar :: proc(ctx: ^ui.Context, key: u64, title: string, opts: Top_Bar_Opts = {}) -> (back_clicked: bool) {
-	th := wdg.current_theme(ctx)
+	th := current_scheme(ctx)
 	ins := ui.safe_insets(ctx)
-	bg := opts.bg != 0 ? opts.bg : th.colors.surface
+	bg := opts.bg != 0 ? opts.bg : th.surface
 	if opts.out_action != nil { opts.out_action^ = -1 }
 
 	if ui.column_scope(ctx, ui.Options{
@@ -84,7 +83,7 @@ top_bar :: proc(ctx: ^ui.Context, key: u64, title: string, opts: Top_Bar_Opts = 
 				lbl := len(opts.back_text) > 0 ? opts.back_text : "<"
 				sig := ui.signal(ctx, bkey)
 				if sig.left_clicked { back_clicked = true }
-				hover_bg := ui.hovered(ctx, bkey) ? th.colors.surface_hover : ui.Packed_Color(0)
+				hover_bg := ui.hovered(ctx, bkey) ? th.surface_container_high : ui.Packed_Color(0)
 				if ui.row_scope(ctx, ui.Options{
 					key       = bkey,
 					width     = ui.fixed(ui.dp(ctx, 48)),
@@ -96,13 +95,13 @@ top_bar :: proc(ctx: ^ui.Context, key: u64, title: string, opts: Top_Bar_Opts = 
 					clickable = true,
 					focusable = true,
 				}) {
-					draw_icon_or_glyph(ctx, opts.back_icon, opts.back_user, lbl, 18, th.colors.on_surface)
+					draw_icon_or_glyph(ctx, opts.back_icon, opts.back_user, lbl, 18, th.on_surface)
 				}
 			}
 			if ui.column_scope(ctx, ui.Options{width = ui.grow(), height = ui.fit(), gap = ui.dp(ctx, 2)}) {
-				wdg.text(ctx, title, .Title)
+				text(ctx, title, .Title_Large)
 				if len(opts.subtitle) > 0 {
-					wdg.text(ctx, opts.subtitle, .Caption)
+					text(ctx, opts.subtitle, .Body_Small)
 				}
 			}
 			for act, i in opts.actions {
@@ -110,7 +109,7 @@ top_bar :: proc(ctx: ^ui.Context, key: u64, title: string, opts: Top_Bar_Opts = 
 				if ui.signal(ctx, akey).left_clicked && opts.out_action != nil {
 					opts.out_action^ = i32(i)
 				}
-				hover_bg := ui.hovered(ctx, akey) ? th.colors.surface_hover : ui.Packed_Color(0)
+				hover_bg := ui.hovered(ctx, akey) ? th.surface_container_high : ui.Packed_Color(0)
 				if ui.row_scope(ctx, ui.Options{
 					key       = akey,
 					width     = ui.fixed(ui.dp(ctx, 44)),
@@ -122,11 +121,11 @@ top_bar :: proc(ctx: ^ui.Context, key: u64, title: string, opts: Top_Bar_Opts = 
 					clickable = true,
 					focusable = true,
 				}) {
-					draw_icon_or_glyph(ctx, act.draw_icon, act.icon_user, act.icon, 18, th.colors.on_surface)
+					draw_icon_or_glyph(ctx, act.draw_icon, act.icon_user, act.icon, 18, th.on_surface)
 				}
 			}
 		}
-		wdg.divider(ctx)
+		divider(ctx)
 	}
 	return back_clicked
 }
@@ -135,7 +134,7 @@ top_bar :: proc(ctx: ^ui.Context, key: u64, title: string, opts: Top_Bar_Opts = 
 Bottom_Nav_Item :: struct {
 	label:     string,
 	icon:      string,            // optional short glyph/symbol text
-	draw_icon: wdg.Icon_Draw_Proc, // optional vector icon draw proc
+	draw_icon: Icon_Draw_Proc, // optional vector icon draw proc
 	icon_user: rawptr,
 	badge:     int, // > 0 displays a compact count pill
 }
@@ -145,17 +144,17 @@ Bottom_Nav_Item :: struct {
 // Returns true when `active^` changes.
 bottom_bar :: proc(ctx: ^ui.Context, key: u64, items: []Bottom_Nav_Item, active: ^i32) -> (changed: bool) {
 	if len(items) == 0 || active == nil { return false }
-	th := wdg.current_theme(ctx)
+	th := current_scheme(ctx)
 	ins := ui.safe_insets(ctx)
 
 	if ui.column_scope(ctx, ui.Options{
 		key    = key,
 		width  = ui.fill(),
 		height = ui.fit(),
-		bg     = th.colors.surface,
+		bg     = th.surface,
 		pad    = {b = ui.Px(ins.bottom), l = ui.Px(ins.left), r = ui.Px(ins.right)},
 	}) {
-		wdg.divider(ctx)
+		divider(ctx)
 		if ui.row_scope(ctx, ui.Options{
 			width   = ui.fill(),
 			height  = ui.fixed(ui.dp(ctx, 64)),
@@ -183,8 +182,8 @@ bottom_bar :: proc(ctx: ^ui.Context, key: u64, items: []Bottom_Nav_Item, active:
 					clickable = true,
 					focusable = true,
 				}) {
-					pill_bg := is_sel ? th.colors.surface_selected : ui.Packed_Color(0)
-					ink := is_sel ? th.colors.accent : th.colors.on_surface_dim
+					pill_bg := is_sel ? th.secondary_container : ui.Packed_Color(0)
+					ink := is_sel ? th.primary : th.on_surface_variant
 					if ui.row_scope(ctx, ui.Options{
 						width   = ui.fixed(ui.dp(ctx, 64)),
 						height  = ui.fixed(ui.dp(ctx, 28)),
@@ -199,7 +198,7 @@ bottom_bar :: proc(ctx: ^ui.Context, key: u64, items: []Bottom_Nav_Item, active:
 						if item.badge > 0 {
 							ui.label(ctx, fmt.tprintf("%d", item.badge), ui.Options{
 								font_size  = ui.dp(ctx, 10),
-								text_color = th.colors.error,
+								text_color = th.error,
 							})
 						}
 					}
@@ -217,7 +216,7 @@ bottom_bar :: proc(ctx: ^ui.Context, key: u64, items: []Bottom_Nav_Item, active:
 // Fab_Opts configures a Floating Action Button.
 Fab_Opts :: struct {
 	icon:      string,            // e.g. "+"
-	draw_icon: wdg.Icon_Draw_Proc, // optional vector icon
+	draw_icon: Icon_Draw_Proc, // optional vector icon
 	icon_user: rawptr,
 	label:     string,            // non-empty renders an Extended FAB pill
 	bg:        ui.Packed_Color,
@@ -227,10 +226,10 @@ Fab_Opts :: struct {
 // fab declares a Material 3 Floating Action Button (56 dp touch target,
 // `.Raised` stacking layer). Returns true when tapped.
 fab :: proc(ctx: ^ui.Context, key: u64, opts: Fab_Opts = {icon = "+"}) -> bool {
-	th := wdg.current_theme(ctx)
+	th := current_scheme(ctx)
 	sig := ui.signal(ctx, key)
-	bg := opts.bg != 0 ? opts.bg : th.colors.accent
-	fg := opts.fg != 0 ? opts.fg : th.colors.on_accent
+	bg := opts.bg != 0 ? opts.bg : th.primary
+	fg := opts.fg != 0 ? opts.fg : th.on_primary
 	extended := len(opts.label) > 0
 
 	if ui.row_scope(ctx, ui.Options{

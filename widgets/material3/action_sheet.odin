@@ -1,7 +1,6 @@
-package mobile
+package material3
 
 import ui "chiib:ui"
-import wdg "chiib:widgets"
 
 // Action_Item is one option in a mobile `action_sheet`.
 Action_Item :: struct {
@@ -20,7 +19,7 @@ action_sheet :: proc(
 	items: []Action_Item,
 ) -> (chosen: i32, picked: bool) {
 	if open == nil || !open^ { return -1, false }
-	th := wdg.current_theme(ctx)
+	th := current_scheme(ctx)
 	ins := ui.safe_insets(ctx)
 	scrim_key := ui.key_from(key, "scrim")
 	cancel_key := ui.key_from(key, "cancel")
@@ -46,15 +45,15 @@ action_sheet :: proc(
 			key       = key,
 			width     = ui.fill(),
 			height    = ui.fit(),
-			bg        = th.colors.surface_raised,
+			bg        = th.surface_container_high,
 			radius    = ui.dp(ctx, 16),
 			clickable = true,
 		}) {
 			if len(title) > 0 {
 				if ui.row_scope(ctx, ui.Options{width = ui.fill(), height = ui.fixed(ui.dp(ctx, 40)), justify = .Center, cross = .Center}) {
-					wdg.text(ctx, title, .Caption)
+					text(ctx, title, .Body_Small)
 				}
-				wdg.divider(ctx)
+				divider(ctx)
 			}
 			for item, i in items {
 				ikey := ui.key_from_i(key, "act", u64(i))
@@ -63,8 +62,8 @@ action_sheet :: proc(
 					chosen = i32(i)
 					picked = true
 				}
-				if i > 0 { wdg.divider(ctx) }
-				ink := item.destructive ? th.colors.error : th.colors.on_surface
+				if i > 0 { divider(ctx) }
+				ink := item.destructive ? th.error : th.on_surface
 				if ui.row_scope(ctx, ui.Options{
 					key       = ikey,
 					width     = ui.fill(),
@@ -81,13 +80,13 @@ action_sheet :: proc(
 			key       = cancel_key,
 			width     = ui.fill(),
 			height    = ui.fixed(ui.dp(ctx, 52)),
-			bg        = th.colors.surface_raised,
+			bg        = th.surface_container_high,
 			radius    = ui.dp(ctx, 16),
 			justify   = .Center,
 			cross     = .Center,
 			clickable = true,
 		}) {
-			ui.label(ctx, "Cancel", ui.Options{font_size = ui.dp(ctx, 15), text_color = th.colors.accent})
+			ui.label(ctx, "Cancel", ui.Options{font_size = ui.dp(ctx, 15), text_color = th.primary})
 		}
 	}
 	return chosen, picked

@@ -28,8 +28,8 @@ end
 
 local function frame(state: State)
 	ui.column({ width = ui.fill(), height = ui.fill(), gap = 8 }, function()
-		ui.label("Count: " .. tostring(state.count), { key = "lbl" })
-		if wdg.button("inc", "Increment") then
+		ui.label("Count: " .. tostring(state.count), { key = ui.key("lbl") })
+		if wdg.button(ui.key("inc"), "Increment") then
 			state.count += 1
 		end
 	end)
@@ -583,26 +583,26 @@ return {
 	end,
 	frame = function(st: any)
 		ui.column({ width = ui.fill(), height = ui.fill(), gap = 6 }, function()
-			wdg.toolbar("tb", function()
+			wdg.toolbar(ui.key("tb"), function()
 				wdg.badge("SUITE", "ok")
 				wdg.kbd("Ctrl+K")
 			end)
-			st.tab = wdg.tabs("t", { "General", "Charts" }, st.tab, "underline")
-			st.seg = wdg.segmented("s", { "Day", "Week", "Month" }, st.seg)
-			st.combo_idx = wdg.combo("c", { "Alpha", "Beta", "Gamma" }, st.combo_idx)
-			st.num = wdg.number_input("n", st.num, { min = 0, max = 100 })
-			if wdg.radio("r1", "Option A", st.radio_idx == 1) then st.radio_idx = 1 end
-			if wdg.chip("ch1", "Active", st.chip_on) then st.chip_on = not st.chip_on end
-			wdg.kv_row("kv1", "engine", "luau")
-			_ = wdg.list_row("lr1", "Row One", true, "Subtitle")
-			wdg.sparkline("sp1", { 1, 4, 2, 8, 5, 9 })
-			st.open_sec = wdg.collapsible("col1", "Details", st.open_sec, function()
+			st.tab = wdg.tabs(ui.key("t"), { { label = "General" }, { label = "Charts" } }, st.tab, "underline")
+			st.seg = wdg.segmented(ui.key("s"), { { label = "Day" }, { label = "Week" }, { label = "Month" } }, st.seg)
+			st.combo_idx = wdg.combo(ui.key("c"), { { label = "Alpha" }, { label = "Beta" }, { label = "Gamma" } }, st.combo_idx)
+			st.num = wdg.number_input(ui.key("n"), st.num, { min = 0, max = 100 })
+			if wdg.radio(ui.key("r1"), "Option A", st.radio_idx == 1) then st.radio_idx = 1 end
+			if wdg.chip(ui.key("ch1"), "Active", st.chip_on) then st.chip_on = not st.chip_on end
+			wdg.kv_row(ui.key("kv1"), "engine", "luau")
+			_ = wdg.list_row(ui.key("lr1"), { title = "Row One", selected = true, subtitle = "Subtitle" })
+			wdg.sparkline(ui.key("sp1"), { 1, 4, 2, 8, 5, 9 })
+			st.open_sec = wdg.collapsible(ui.key("col1"), "Details", st.open_sec, function()
 				wdg.text("Inside collapsible")
 			end)
-			st.modal_open = wdg.modal("m1", st.modal_open, function()
+			st.modal_open = wdg.modal(ui.key("m1"), st.modal_open, function()
 				wdg.text("Modal body")
 			end)
-			wdg.toasts("toasts")
+			wdg.toasts(ui.key("toasts"))
 		end)
 	end,
 }
@@ -719,30 +719,43 @@ return {
 		st.rendered_rows = 0
 		local w, h = ui.avail()
 		assert(w == 390 and h == 844)
-		mobile.theme_scope("dark", function()
-			local route, depth, can_pop = mobile.nav_step()
+		local seeded = material3.scheme_from_seed(ui.hex(0x6750A4), { dark = true, variant = "vibrant" })
+			assert(type(seeded.primary) == "number")
+		material3.seed_scope({ seed = ui.hex(0x6750A4), dark = false }, function()
+			assert(type(material3.current_scheme().primary) == "number")
+		end)
+		material3.theme_scope(material3.default_scheme({ dark = true }), function()
+			material3.color_scope({ primary = ui.hex(0xFF0000) }, function()
+				assert(material3.current_scheme().primary == ui.hex(0xFF0000))
+			end)
+			local route, depth, can_pop = platform.nav_step()
 			assert(type(route) == "string" and depth >= 0 and can_pop == false)
-			local back, act = mobile.top_bar("tb", "Now in Chiib", { actions = { "search", "settings" } })
+			local back, act = material3.top_bar(ui.key("tb"), "Now in Chiib", { actions = { { icon = "search" }, { icon = "settings" } } })
 			assert(back == false and act == 0)
-			st.query = mobile.search_bar("sb", "Search topics...", st.query)
-			_ = mobile.filter_chip("fc1", "Compose", true)
+			st.query = material3.search_bar(ui.key("sb"), "Search topics...", st.query)
+			_ = material3.filter_chip(ui.key("fc1"), "Compose", true)
 			wdg.icon("sparkles", 18)
-			_ = wdg.icon_button("ib1", "settings", false)
-			wdg.spinner("sp", 24)
-			ui.image("hero", "asset://cover.png", { height = ui.fixed(120) })
+			_ = wdg.icon_button(ui.key("ib1"), "settings", { active = false })
+			wdg.spinner(ui.key("sp"), 24)
+			ui.image(ui.key("hero"), "asset://cover.png", { height = ui.fixed(120) })
 			-- 10,000-row virtualized list must only invoke callback for visible window!
-			ui.vlist("vl", 10000, 48, function(i: number)
+			ui.vlist(ui.key("vl"), 10000, 48, function(i: number)
 				st.rendered_rows += 1
 				wdg.text("Item " .. tostring(i))
 			end)
 			assert(st.rendered_rows > 0 and st.rendered_rows < 60)
-			ui.vgrid("vg", 100, 2, 64, function(i: number)
+			ui.vgrid(ui.key("vg"), 100, 2, 64, function(i: number)
 				wdg.text("Topic " .. tostring(i))
 			end)
-			st.dlg_open = mobile.dialog("dlg", st.dlg_open, "Settings", function()
+			st.dlg_open = material3.dialog(ui.key("dlg"), st.dlg_open, "Settings", function()
 				wdg.text("Theme options")
 			end)
-			st.tab = mobile.bottom_bar("bb", {
+			platform.safe_area({ edges = { "top" }, key = ui.key("safe") }, function()
+				wdg.text("Safe")
+			end)
+			material3.action_sheet(ui.key("as"), false, "Actions", { { label = "Delete", destructive = true } })
+			material3.list_tile(ui.key("lt"), { title = "Tile" })
+			st.tab = material3.bottom_bar(ui.key("bb"), {
 				{ label = "For You", icon = "sparkles" },
 				{ label = "Saved", icon = "check" },
 				{ label = "Interests", icon = "globe" },
@@ -1095,28 +1108,28 @@ return {
 	frame = function(st)
 		ui.column({
 			key = ui.key("root"), width = ui.fill(), height = ui.fill(),
-			gap = 8, gap_lines = 4, pad = 8, shadow = ui.rgba(0,0,0,80),
-			radii4 = { 6, 6, 6, 6 }, wheel = "vertical",
+			gap = 8, gap_lines = 4, pad = ui.pad(8), shadow = ui.rgba(0,0,0,80),
+			radii4 = { 6, 6, 6, 6 }, wheel = { "up", "down" },
 		}, function()
-			ui.overlay({ key = "ov", width = ui.fill(), height = ui.fit() }, function()
-				ui.absolute({ key = "abs", width = ui.fit(), height = ui.fit() }, function()
+			ui.overlay({ key = ui.key("ov"), width = ui.fill(), height = ui.fit() }, function()
+				ui.absolute({ key = ui.key("abs"), width = ui.fit(), height = ui.fit() }, function()
 					ui.wrap_row({ gap = 4 }, function()
 						ui.wrap_column({ gap = 4 }, function()
 							ui.inline({ gap = 4 }, function()
-								ui.label("scoped", { text_align = "center", max_lines = 2, ellipsize = true })
+								ui.label("scoped", { text_align = { x = "center" }, max_lines = 2, ellipsize = true })
 							end)
 						end)
 					end)
 				end)
 			end)
-			ui.inert_scope(true, "pointer", function()
+			ui.inert_scope(true, { "pointer" }, function()
 				ui.disabled_scope(true, function()
 					ui.alpha_scope(0.5, function()
 						wdg.text("scoped widgets")
 					end)
 				end)
 			end)
-			ui.selection_area_scope({ key = "selarea", width = ui.fill(), height = ui.fit() }, function()
+			ui.selection_area_scope({ key = ui.key("selarea"), width = ui.fill(), height = ui.fit() }, function()
 				ui.label("selectable text", { no_select = false })
 			end)
 
@@ -1134,21 +1147,34 @@ return {
 				end)
 			end)
 
-			wdg.theme_scope("one_dark", function()
-				local th = wdg.current_theme()
-				assert(type(th) == "table" and type(th.colors) == "table")
-				assert(th.colors.background ~= nil)
+			local one_dark = wdg.theme_one_dark()
+			one_dark.colors.accent = ui.hex(0xFF0000)
+			wdg.theme_scope(one_dark, function()
+				local active = wdg.current_theme()
+				assert(type(active) == "table" and type(active.colors) == "table")
+				assert(active.colors.background ~= nil)
+				assert(active.colors.accent == ui.hex(0xFF0000))
 			end)
-			wdg.theme_scope({ preset = "catppuccin_mocha", accent = ui.hex(0xFF0000) }, function()
-				local th = wdg.current_theme()
-				assert(th.colors.accent == ui.hex(0xFF0000))
+			local m3 = material3.default_scheme({ dark = true })
+			material3.theme_scope(m3, function()
+				local active = material3.current_scheme()
+				assert(active.surface == material3.default_scheme({ dark = true }).surface)
 			end)
+			assert(type(wdg.theme_default) == "function")
+			assert(type(wdg.theme_dark) == "function")
+			assert(type(wdg.theme_light) == "function")
+			assert(type(wdg.theme_catppuccin_mocha) == "function")
+			assert(type(wdg.theme_catppuccin_latte) == "function")
+			assert(type(wdg.theme_one_light) == "function")
+			assert(type(wdg.theme_gruvbox_dark) == "function")
+			assert(type(wdg.theme_gruvbox_light) == "function")
+			assert(type(wdg.theme_ayu_dark) == "function")
 
-			wdg.card("card1", {}, function()
-				wdg.status_bar("sb", function()
+			wdg.card(ui.key("card1"), {}, function()
+				wdg.status_bar(ui.key("sb"), function()
 					wdg.text("status")
 				end)
-				wdg.toolbar("tb", function()
+				wdg.toolbar(ui.key("tb"), function()
 					wdg.text("toolbar")
 				end)
 				if wdg.button(ui.key("btn"), "Click") then st.tab += 1 end
@@ -1157,41 +1183,41 @@ return {
 			wdg.badge("ok", "ok", {})
 			wdg.kbd("Ctrl+S", {})
 			wdg.divider(false, {})
-			wdg.progress("prog", 0.4, {})
-			wdg.spinner("spin", 18, {})
-			wdg.slider("sl", 0.5, 0, 1, {}, {})
-			wdg.segmented("seg", { "A", "B" }, 1, {})
-			wdg.tabs("tabs", { "One", "Two" }, 1, "segmented", {})
-			wdg.combo("combo", { "x", "y" }, 1, {}, {})
-			wdg.collapsible("col", "Title", true, function()
+			wdg.progress(ui.key("prog"), 0.4, {})
+			wdg.spinner(ui.key("spin"), 18, {})
+			wdg.slider(ui.key("sl"), 0.5, 0, 1, {}, {})
+			wdg.segmented(ui.key("seg"), { { label = "A" }, { label = "B" } }, 1, {})
+			wdg.tabs(ui.key("tabs"), { { label = "One" }, { label = "Two" } }, 1, "segmented", {})
+			wdg.combo(ui.key("combo"), { { label = "x" }, { label = "y" } }, 1, {}, {})
+			wdg.collapsible(ui.key("col"), "Title", true, function()
 				wdg.text("body")
 			end, {})
-			wdg.modal("mod", false, function() wdg.text("m") end, {})
-			wdg.toasts("toasts", {})
+			wdg.modal(ui.key("mod"), false, function() wdg.text("m") end, {})
+			wdg.toasts(ui.key("toasts"), {})
 			wdg.toast_push("title", "body", "info", 1000)
 			wdg.toast_dismiss(1)
-			wdg.banner("ban", "hello", "warn", true, {})
-			wdg.breadcrumb("bc", { "root", "leaf" }, {})
+			wdg.banner(ui.key("ban"), "hello", "warn", true, {})
+			wdg.breadcrumb(ui.key("bc"), { "root", "leaf" }, {})
 			wdg.settings_row_label("Setting", "Sub")
-			wdg.bottom_nav("bn", { "Home", "Settings" }, 1, 0, {})
-			wdg.tooltip("tip", "btn", "Tip text", { side = "above", align = "end" })
+			wdg.bottom_nav(ui.key("bn"), { { label = "Home" }, { label = "Settings" } }, 1, 0, {})
+			wdg.tooltip(ui.key("tip"), ui.key("btn"), "Tip text", { side = "above", align = "end" })
 
-			local sel, sel_changed = wdg.multi_select("ms", { "alpha", "beta" }, { "alpha" }, {})
+			local sel, sel_changed = wdg.multi_select(ui.key("ms"), { { label = "alpha" }, { label = "beta" } }, { "alpha" }, {})
 			assert(type(sel) == "table" and #sel == 1)
 
-			wdg.split_pane("split", "horizontal", { min_a = 100, min_b = 100, ratio = 0.5 }, function()
+			wdg.split_pane(ui.key("split"), "horizontal", { min_a = 100, min_b = 100, ratio = 0.5 }, function()
 				wdg.text("left")
 			end, function()
 				wdg.text("right")
 			end)
 
-			local sel_id, tog_id, hov_id = wdg.tree("tree", {
+			local sel_id, tog_id, hov_id = wdg.tree(ui.key("tree"), {
 				{ id = 1, depth = 0, label = "Root", has_children = true, expanded = true },
 				{ id = 2, depth = 1, label = "Leaf", selected = true },
 			}, {})
 			assert(sel_id ~= nil)
 
-			local sort_col, sort_desc, act = wdg.table("tbl", {
+			local sort_col, sort_desc, act = wdg.table(ui.key("tbl"), {
 				{ title = "Name", weight = 1, sortable = true, resizable = true },
 				{ title = "Value", weight = 1 },
 			}, 3, function(row, col)
@@ -1199,16 +1225,22 @@ return {
 			end, {})
 			assert(sort_col ~= nil)
 
-			wdg.bar_chart("bar", { "A", "B" }, { { label = "S1", values = { 2, 3 } } }, { title = "Bars" })
-			wdg.line_plot("line", { { label = "S1", ys = { 1, 2, 3 }, smooth = true } }, { title = "Lines" })
-			wdg.radar_chart("radar", { "a", "b", "c" }, { { label = "S", values = { 0.5, 0.7, 0.4 } } }, { title = "Radar" })
-			wdg.donut_chart("donut", { { label = "a", value = 3 }, { label = "b", value = 5 } }, { title = "Donut" })
-			wdg.ring_gauge("gauge", { { fraction = 0.7 } }, "70%", "done", {})
+			wdg.bar_chart(ui.key("bar"), { "A", "B" }, { { label = "S1", values = { 2, 3 } } }, { title = "Bars" })
+			wdg.line_plot(ui.key("line"), { { label = "S1", ys = { 1, 2, 3 }, smooth = true } }, { title = "Lines" })
+			wdg.radar_chart(ui.key("radar"), { "a", "b", "c" }, { { label = "S", values = { 0.5, 0.7, 0.4 } } }, { title = "Radar" })
+			wdg.donut_chart(ui.key("donut"), { { label = "a", value = 3 }, { label = "b", value = 5 } }, { title = "Donut" })
+			wdg.ring_gauge(ui.key("gauge"), { { fraction = 0.7 } }, "70%", "done", {})
+			wdg.menu(ui.key("menu"), ui.key("btn"), { { label = "One" } }, {})
+			local _branch_open, show_branch = wdg.tree_branch_begin(ui.key("tb_root"), "Root", 0, true, false, "2", {})
+			if show_branch then
+				wdg.tree_leaf(ui.key("tb_leaf"), "Leaf", 1, false, "ok", {})
+				wdg.tree_branch_end()
+			end
 
 			ui.clipboard_set("clip")
 			local got, gok = ui.clipboard_get()
 			assert(gok and got == "clip")
-			local a = ui.anim("anim1", 1.0)
+			local a = ui.anim(ui.key("anim1"), 1.0)
 			assert(type(a) == "number")
 			ui.wake_after(10)
 			ui.wake_next_frame()
@@ -1270,7 +1302,7 @@ test_luau_caller_location_for_bindings_and_typed_procs :: proc(t: ^testing.T) {
 
 	src := `return {
 	frame = function(_st)
-		ui.box({ key = "locbox", width = ui.fit(), height = ui.fit() })
+		ui.box({ key = ui.key("locbox"), width = ui.fit(), height = ui.fit() })
 		local f, ln = locs.probe("p")
 		chiib.log(f .. "|" .. tostring(ln))
 	end,

@@ -28,6 +28,9 @@ g_env: ^sysa.JNIEnv
 g_activity: sysa.jobject
 
 @(private = "file")
+g_class_loader: sysa.jobject
+
+@(private = "file")
 g_assets: ^sysa.AAssetManager
 
 @(private = "file")
@@ -298,6 +301,41 @@ android_activity_get_clipboard :: proc(allocator := context.allocator) -> (text:
 	return text, ok
 }
 
+// android_load_class resolves an app class through the cached Activity
+// ClassLoader (so JNI on attached native threads finds app classes), falling
+// back to FindClass. Returns a JNI local reference; caller clears exceptions.
+android_load_class :: proc(env: ^sysa.JNIEnv, name: cstring) -> sysa.jclass {
+	if env == nil { return nil }
+	if g_class_loader != nil {
+		loader_cls := env->FindClass("java/lang/ClassLoader")
+		if loader_cls != nil && env->ExceptionCheck() == sysa.JNI_FALSE {
+			mid := env->GetMethodID(loader_cls, "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;")
+			if mid != nil && env->ExceptionCheck() == sysa.JNI_FALSE {
+				name_j := env->NewStringUTF(name)
+				if name_j != nil && env->ExceptionCheck() == sysa.JNI_FALSE {
+					args := [1]sysa.jvalue{{l = sysa.jobject(name_j)}}
+					obj := env->CallObjectMethodA(g_class_loader, mid, raw_data(args[:]))
+					if env->ExceptionCheck() == sysa.JNI_FALSE {
+						env->DeleteLocalRef(name_j)
+						env->DeleteLocalRef(loader_cls)
+						return sysa.jclass(obj)
+					}
+					env->ExceptionClear()
+				} else if env->ExceptionCheck() != sysa.JNI_FALSE {
+					env->ExceptionClear()
+				}
+				if name_j != nil { env->DeleteLocalRef(name_j) }
+			} else if env->ExceptionCheck() != sysa.JNI_FALSE {
+				env->ExceptionClear()
+			}
+			env->DeleteLocalRef(loader_cls)
+		} else if env->ExceptionCheck() != sysa.JNI_FALSE {
+			env->ExceptionClear()
+		}
+	}
+	return env->FindClass(name)
+}
+
 @(private = "file")
 jni_on_create :: proc "c" (env: ^sysa.JNIEnv, activity: sysa.jobject, assets: sysa.jobject, density: f32) {
 	context = runtime.default_context()
@@ -338,6 +376,26 @@ jni_on_create :: proc "c" (env: ^sysa.JNIEnv, activity: sysa.jobject, assets: sy
 		jni_clear_exception(env, "NewGlobalRef")
 		android_log_error("nativeOnCreate: NewGlobalRef failed")
 		return
+	}
+	if g_class_loader != nil { env->DeleteGlobalRef(g_class_loader); g_class_loader = nil }
+	activity_cls := env->GetObjectClass(activity)
+	if activity_cls == nil || env->ExceptionCheck() != sysa.JNI_FALSE {
+		jni_clear_exception(env, "GetClassLoader")
+		if activity_cls != nil { env->DeleteLocalRef(activity_cls) }
+	} else {
+		get_loader := env->GetMethodID(activity_cls, "getClassLoader", "()Ljava/lang/ClassLoader;")
+		if get_loader != nil && env->ExceptionCheck() == sysa.JNI_FALSE {
+			loader := env->CallObjectMethodA(activity, get_loader, nil)
+			if loader != nil && env->ExceptionCheck() == sysa.JNI_FALSE {
+				g_class_loader = env->NewGlobalRef(loader)
+				env->DeleteLocalRef(loader)
+			} else if env->ExceptionCheck() != sysa.JNI_FALSE {
+				env->ExceptionClear()
+			}
+		} else if env->ExceptionCheck() != sysa.JNI_FALSE {
+			env->ExceptionClear()
+		}
+		env->DeleteLocalRef(activity_cls)
 	}
 	ok := jni_init_methods(env, activity)
 	hooks := android_hooks()
@@ -489,8 +547,20 @@ Java_org_chiib_ChiibActivity_nativeOnResume :: proc "c" (env: ^sysa.JNIEnv, claz
 	context = runtime.default_context()
 	_ = env
 	_ = clazz
+	// Wallpaper/theme changes can arrive while paused; drop cached Monet colors.
+	monet_invalidate()
 	hooks := android_hooks()
 	if hooks.resume != nil { hooks.resume(hooks.user) }
+}
+
+@(export)
+Java_org_chiib_ChiibActivity_nativeOnConfigurationChanged :: proc "c" (env: ^sysa.JNIEnv, clazz: sysa.jclass) {
+	context = runtime.default_context()
+	_ = env
+	_ = clazz
+	monet_invalidate()
+	hooks := android_hooks()
+	if hooks.configuration_changed != nil { hooks.configuration_changed(hooks.user) }
 }
 
 @(export)
@@ -530,7 +600,11 @@ Java_org_chiib_ChiibActivity_nativeOnDestroy :: proc "c" (env: ^sysa.JNIEnv, cla
 	if env != nil && g_activity != nil {
 		env->DeleteGlobalRef(g_activity)
 	}
+	if env != nil && g_class_loader != nil {
+		env->DeleteGlobalRef(g_class_loader)
+	}
 	g_activity = nil
+	g_class_loader = nil
 	g_assets = nil
 	g_env = nil
 	g_mid_schedule_frame = nil

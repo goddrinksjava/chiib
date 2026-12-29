@@ -16,6 +16,7 @@ import "core:strings"
 import "core:time"
 import bindings_gen "chiib:bindings/gen"
 import dev "chiib:dev"
+import m3 "chiib:widgets/material3"
 import remote "chiib:inspect/remote"
 
 Opts :: struct {
@@ -65,6 +66,8 @@ Project:
   sync-scripts [<dir>]              Regenerate src/scripts_bundle.odin from scripts/**/*.luau
   bindings generate [<dir>] [--name N] [--out P]
                                     Generate bindings_gen.odin from a package's public Odin API
+  theme generate material3 <theme.json> --out P [--package P] [--name N]
+                                    Generate an Odin Material 3 theme file from Material Theme Builder JSON
   config [--android-sdk P] [--android-ndk P] [--java-home P]
                                     View or set machine-local SDK/NDK/JDK overrides
   doctor                            Check Odin, chiib tools, Luau, Android & LSP setup
@@ -1032,6 +1035,35 @@ cmd_bindings :: proc(o: ^Opts) -> int {
 	return 0
 }
 
+cmd_theme :: proc(o: ^Opts) -> int {
+	if len(o.pos) < 3 || o.pos[0] != "generate" || o.pos[1] != "material3" {
+		return fail(o, "usage: chiib theme generate material3 <theme.json> --out P [--package P] [--name N]", 2)
+	}
+	if len(o.out_path) == 0 {
+		return fail(o, "theme generate: --out is required", 2)
+	}
+	data, rerr := os.read_entire_file_from_path(o.pos[2], context.temp_allocator)
+	if rerr != nil { return fail(o, fmt.tprintf("theme generate: cannot read %s", o.pos[2])) }
+	theme, ok := m3.parse_theme_builder_json(data)
+	if !ok { return fail(o, "theme generate: invalid Material Theme Builder JSON") }
+	pkg := len(o.android_pkg) > 0 ? o.android_pkg : "theme"
+	symbol := len(o.app_name) > 0 ? o.app_name : "theme"
+	src := m3.emit_theme_odin(&theme, pkg, symbol, context.temp_allocator)
+	if werr := os.write_entire_file(o.out_path, transmute([]u8)src); werr != nil {
+		return fail(o, fmt.tprintf("theme generate: cannot write %s", o.out_path))
+	}
+	if o.as_json {
+		Out :: struct {
+			ok:   bool   `json:"ok"`,
+			path: string `json:"path"`,
+		}
+		print_json(Out{ok = true, path = o.out_path})
+	} else {
+		fmt.printf("Wrote %s\n", o.out_path)
+	}
+	return 0
+}
+
 cmd_version :: proc(o: ^Opts) -> int {
 	if o.as_json {
 		Ver :: struct {
@@ -1144,6 +1176,7 @@ run :: proc() -> int {
 	case "sync-types": return cmd_sync_types(&o)
 	case "sync-scripts": return cmd_sync_scripts(&o)
 	case "bindings":   return cmd_bindings(&o)
+	case "theme":      return cmd_theme(&o)
 	case "config":     return cmd_config(&o)
 	case "build-apk":  return cmd_build_apk(&o)
 	case "devices":    return cmd_devices(&o)

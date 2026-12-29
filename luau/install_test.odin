@@ -19,7 +19,7 @@ return {
 	init = function() return { n = 0 } end,
 	frame = function(state)
 		chiib.log("hello")
-		ui.label("n=" .. tostring(state.n), { key = "lbl" })
+		ui.label("n=" .. tostring(state.n), { key = ui.key("lbl") })
 	end,
 }
 `
@@ -56,7 +56,7 @@ return {
 	init = function() return { n = 0 } end,
 	frame = function(state)
 		chiib.log("bye")
-		ui.label("n=" .. tostring(state.n), { key = "lbl" })
+		ui.label("n=" .. tostring(state.n), { key = ui.key("lbl") })
 	end,
 }
 `

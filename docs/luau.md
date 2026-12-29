@@ -14,9 +14,9 @@ local function init(): State
 end
 
 local function frame(state: State)
-	ui.column({ pad = 16, gap = 12 }, function()
+	ui.column({ pad = ui.pad(16), gap = 12 }, function()
 		wdg.text("Count: " .. tostring(state.count))
-		if wdg.button("inc", "Increment") then
+		if wdg.button(ui.key("inc"), "Increment") then
 			state.count += 1
 		end
 	end)
@@ -189,7 +189,9 @@ reflection (`align_content`, `sticky_top`, `shadow`, `radii4`, `wheel`, `sem`,
 Widget style scopes mirror `chiib:widgets`:
 
 ```lua
-wdg.theme_scope("one_dark", function()
+local theme = wdg.theme_one_dark()
+theme.colors.accent = ui.hex(0x7C3AED)
+wdg.theme_scope(theme, function()
     wdg.style_scope({ font_size = 16, text_color = ui.hex(0xFFFFFF) }, function()
         wdg.text_color_scope(ui.hex(0xAABBCC), function()
             wdg.text("themed")
@@ -197,16 +199,26 @@ wdg.theme_scope("one_dark", function()
     end)
 end)
 
-local theme = wdg.current_theme() -- active token table (colors, shapes, spacing, ...)
+local active = wdg.current_theme() -- active token table (colors, shapes, spacing, ...)
 ```
 
-`wdg.theme_scope` accepts the built-in presets (`dark`, `light`,
-`catppuccin_mocha`, `catppuccin_latte`, `one_dark`, `one_light`, `gruvbox_dark`,
-`gruvbox_light`, `ayu_dark`, `material3_dark`, `material3_light`) or a theme
-table with an optional `preset`, `accent`, and nested token overrides.
-`mobile.theme_scope` keeps its `"dark"`/`"light"` Material 3 shorthand and also
-accepts the same presets/tables. Individual scopes exist for every
-`Style_Overrides` property, plus `wdg.editor_style_scope`.
+Theme presets are constructors returning mutable `Theme` tables, matching
+Odin: `wdg.theme_default()`, `wdg.theme_dark()`, `wdg.theme_light()`,
+`wdg.theme_catppuccin_mocha()`, `wdg.theme_catppuccin_latte()`,
+`wdg.theme_one_dark()`, `wdg.theme_one_light()`, `wdg.theme_gruvbox_dark()`,
+`wdg.theme_gruvbox_light()`, `wdg.theme_ayu_dark()`. Mobile presets are
+`material3.default_scheme({ dark = ..., variant = ..., contrast = ... })` returns the official Material 3 baseline light/dark scheme; `material3.scheme_from_seed(seed, opts)` generates a scheme from a seed color, and `material3.seed_scope(opts, body)` applies a memoized generated scheme to a nested scope. Use `material3.theme_scope(scheme, body)`, `material3.color_scope(overrides, body)`, `material3.current_scheme()`, and the M3-owned widgets under `material3`. Dynamic platform sources are app-owned via `material3.Scheme_Source` / `resolve_scheme`; the app refreshes its cached scheme on platform/theme changes and scopes consume it.
+Mutate the returned table (for example `theme.colors.accent = ...`) and pass it
+to `wdg.theme_scope(theme, body)`; `wdg.current_theme()` returns the active
+theme table. Individual style scopes exist for every `Style_Overrides` property,
+plus `wdg.editor_style_scope`.
+
+Luau options and items mirror Odin structs as tables (`Tab_Item`, `Combo_Option`,
+`List_Row_Opts`, `ui.Options`, etc.); there are no string shorthands for struct
+data (use `ui.pad(...)`, item tables, and explicit typed parameters). Composite
+bitsets take arrays of enum names, for example `wheel = { "up", "down" }`,
+`sem = { states = { "checked" } }`, `inert_scope(true, { "pointer" }, body)`, and
+`safe_area({ edges = { "top" } }, body)`. Enum fields remain lowercase strings.
 
 ### Generic bindings for third-party Odin packages
 
@@ -226,8 +238,8 @@ converts arguments/results automatically:
   `ui.Px` (logical dp), `ui.Packed_Color`, `ui.Sizing`, `ui.Inset`, structs
   (reflection-filled), slices, `Maybe(T)`, and `plug.Value`;
 - widget keys are `u64` numbers in generated signatures; `ui.key("name")` and
-  `ui.key_from(base, "name")` hash names into keys (string keys remain accepted
-  as a legacy convenience by hand-written bindings);
+  `ui.key_from(base, "name")` hash names into keys (53-bit masked for exact
+  round-tripping through Luau numbers; string keys are not accepted);
 - an optional leading `^bindings.Call` or `^ui.Context` parameter receives the
   execution context and is omitted from script arguments;
 - an optional trailing `runtime.Source_Code_Location` parameter receives
@@ -334,7 +346,7 @@ err = luau.reload_namespace(rt, ns, new_files) // atomic whole-namespace reload
   script set; reload compiles and loads every module in a new generation and
   swaps atomically, preserving app-entry state via `schema`/`migrate` unless
   `reset_state` is true. Failure leaves the previous generation live.
-- UI-capable namespaces need `.Ui`/`.Widgets`/`.Mobile` globals; a `.Custom`
+- UI-capable namespaces need `.Ui`/`.Widgets`/`.Material3` (and `.Platform` for safe-area/navigation helpers) globals; a `.Custom`
   namespace without them cannot declare UI even when given a frame context.
   `call_export_with_ctx` invokes a view export inside the current host frame
   (unwinding leaked UI/widget scopes on error), and `render_namespace` renders a
@@ -374,7 +386,7 @@ Luau output on Android.
 
 ## Ambient globals and tooling
 
-`ui`, `wdg`, `mobile`, `chiib`, `plugin`, `json`, `http`, `task`, and the
+`ui`, `wdg`, `material3`, `platform`, `chiib`, `plugin`, `json`, `http`, `task`, and the
 per-module `require` loader are runtime-injected globals declared in
 `luau/chiib.d.luau`, copied into each project as `.chiib/chiib.d.luau` by
 `chiib new` / `chiib sync-types`.

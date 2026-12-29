@@ -3,6 +3,7 @@ package bindings
 import "core:mem"
 import ui "chiib:ui"
 import wdg "chiib:widgets"
+import m3 "chiib:widgets/material3"
 
 // State_Store owns per-key transient widget states and cached reflection
 // descriptors for both dynamic VMs (Luau, JS) and C-FFI hosts (C#, Java
@@ -22,6 +23,7 @@ State_Store :: struct {
 	splits:        map[u64]wdg.Split_State,
 	multi_selects: map[u64]wdg.Multi_Select_State,
 	tables:        map[u64]wdg.Table_State,
+	m3_search_bars: map[u64]m3.Search_Bar_State,
 
 	// Generic per-(module, key) state owned by third-party bindings.
 	user_states: map[State_Ref]User_State,
@@ -54,6 +56,7 @@ state_store_init :: proc(s: ^State_Store, allocator := context.allocator) {
 	s.splits = make(map[u64]wdg.Split_State, 4, allocator)
 	s.multi_selects = make(map[u64]wdg.Multi_Select_State, 4, allocator)
 	s.tables = make(map[u64]wdg.Table_State, 4, allocator)
+	s.m3_search_bars = make(map[u64]m3.Search_Bar_State, 4, allocator)
 	s.user_states = make(map[State_Ref]User_State, 8, allocator)
 }
 
@@ -77,6 +80,8 @@ state_store_destroy :: proc(s: ^State_Store) {
 	delete(s.multi_selects)
 	for _, &st in s.tables { wdg.table_state_destroy(&st) }
 	delete(s.tables)
+	for _, &st in s.m3_search_bars { m3.search_bar_state_destroy(&st) }
+	delete(s.m3_search_bars)
 	delete(s.menus)
 	delete(s.splits)
 	wdg.toast_queue_destroy(&s.toasts)
@@ -179,4 +184,10 @@ table_state :: proc(s: ^State_Store, key: u64) -> ^wdg.Table_State {
 		wdg.table_state_init(&s.tables[key])
 	}
 	return &s.tables[key]
+}
+
+// material3_search_bar_state returns persistent Material 3 search bar state.
+material3_search_bar_state :: proc(s: ^State_Store, key: u64) -> ^m3.Search_Bar_State {
+	if _, ok := s.m3_search_bars[key]; !ok { s.m3_search_bars[key] = {} }
+	return &s.m3_search_bars[key]
 }

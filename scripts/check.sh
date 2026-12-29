@@ -193,11 +193,11 @@ run_doc_links() {
 echo "== odin check (test-less) + odin test (JOBS=$JOBS) =="
 # Tested packages are already typechecked by `odin test`; only packages without
 # @(test) procedures need a standalone `odin check`.
-for pkg in platform icons; do
+for pkg in platform icons platform/mobile; do
   spawn "check:$pkg" odin check "$pkg" -collection:chiib=. -no-entry-point
 done
 
-tests="app logging ui widgets widgets/mobile hot render text buffer images video audio audio/aaudio video/android platform/android backends/software http http/inspect icons/compiler plugin capabilities bindings storage"
+tests="app logging ui widgets widgets/material3 hot render text buffer images video audio audio/aaudio video/android platform/android backends/software http http/inspect icons/compiler plugin capabilities bindings storage"
 case "$(uname -s)" in
   Linux) tests="$tests shell inspect inspect/remote dev platform/dbus platform/wayland backends/vulkan audio/pipewire video/ffmpeg" ;;
 esac

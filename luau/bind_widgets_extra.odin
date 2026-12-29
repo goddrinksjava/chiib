@@ -35,11 +35,8 @@ parse_tab_items :: proc(L: ^Lua_State, idx: c.int, ctx: ^ui.Context) -> []wdg.Ta
 	items := make([]wdg.Tab_Item, n, ui.frame_allocator(ctx))
 	for i in 1 ..= n {
 		rawgeti(L, idx, c.int(i))
-		if type(L, -1) == LUA_TSTRING {
-			items[i-1].label = strings.clone(lua_to_str(L, -1), ui.frame_allocator(ctx))
-		} else if type(L, -1) == LUA_TTABLE {
-			fill_from_luau(L, -1, ctx, &items[i-1])
-		}
+		if type(L, -1) != LUA_TTABLE { lua_raise(L, "items must be tables") }
+		fill_from_luau(L, -1, ctx, &items[i-1])
 		lua_pop(L, 1)
 	}
 	return items
@@ -62,20 +59,17 @@ parse_tone :: proc(L: ^Lua_State, idx: c.int) -> wdg.Toast_Tone {
 l_status_bar :: proc "c" (L: ^Lua_State) -> c.int {
 	context = odin_ctx_for_c(L)
 	_, ctx := require_active_ctx(L)
-	k: u64 = 0
 	style: wdg.Bar_Style
-	body_idx: c.int = 0
-	for i in 1 ..= gettop(L) {
-		switch type(L, i) {
-		case LUA_TFUNCTION: if body_idx == 0 { body_idx = i }
-		case LUA_TSTRING:   if k == 0 { k = lua_key(L, i, ctx) }
-		case LUA_TTABLE:    fill_from_luau(L, i, ctx, &style)
-		}
-	}
+	k, body_idx := parse_scope_key_style_body(L, ctx, &style, fill_bar_style)
 	wdg.status_bar_begin(ctx, k, style)
-	ok, msg := pcall_body(L, body_idx)
+	pushvalue(L, body_idx)
+	st := pcall(L, 0, 0)
 	wdg.status_bar_end(ctx)
-	if !ok { lua_raise(L, msg) }
+	if st != LUA_OK {
+		msg := strings.clone(lua_to_str(L, -1), context.temp_allocator)
+		lua_pop(L, 1)
+		lua_raise(L, msg)
+	}
 	return 0
 }
 
@@ -87,11 +81,9 @@ l_bottom_nav :: proc "c" (L: ^Lua_State) -> c.int {
 	items := parse_tab_items(L, 2, ctx)
 	active := i32(tonumber(L, 3)) - 1
 	safe_bottom: ui.Px = 0
+	if gettop(L) >= 4 && type(L, 4) == LUA_TNUMBER { safe_bottom = ui.dp(ctx, f32(tonumber(L, 4))) }
 	style: wdg.Bar_Style
-	for i in 4 ..= gettop(L) {
-		if type(L, i) == LUA_TNUMBER { safe_bottom = ui.dp(ctx, f32(tonumber(L, i))) }
-		else if type(L, i) == LUA_TTABLE { fill_from_luau(L, i, ctx, &style) }
-	}
+	if gettop(L) >= 5 && type(L, 5) == LUA_TTABLE { fill_from_luau(L, 5, ctx, &style) }
 	changed := wdg.bottom_nav(ctx, k, items, &active, safe_bottom, style)
 	pushinteger(L, i64(active + 1))
 	pushboolean(L, changed ? 1 : 0)
@@ -126,10 +118,7 @@ l_banner :: proc "c" (L: ^Lua_State) -> c.int {
 	tone := parse_tone(L, 3)
 	dismissible := gettop(L) >= 4 && type(L, 4) == LUA_TBOOLEAN && toboolean(L, 4) != 0
 	style: wdg.Toast_Style
-	for i in 3 ..= gettop(L) {
-		if type(L, i) == LUA_TBOOLEAN { dismissible = toboolean(L, i) != 0 }
-		else if type(L, i) == LUA_TTABLE { fill_from_luau(L, i, ctx, &style) }
-	}
+	if gettop(L) >= 5 && type(L, 5) == LUA_TTABLE { fill_from_luau(L, 5, ctx, &style) }
 	dismissed := wdg.banner(ctx, k, text, tone, dismissible, style)
 	pushboolean(L, dismissed ? 1 : 0)
 	return 1
@@ -282,14 +271,11 @@ l_menu :: proc "c" (L: ^Lua_State) -> c.int {
 	items := make([]wdg.Menu_Item, n, ui.frame_allocator(ctx))
 	for i in 1 ..= n {
 		rawgeti(L, 3, c.int(i))
-		if type(L, -1) == LUA_TSTRING {
-			items[i-1] = wdg.menu_item(strings.clone(lua_to_str(L, -1), ui.frame_allocator(ctx)))
-		} else if type(L, -1) == LUA_TTABLE {
-			items[i-1].enabled = true
-			fill_from_luau(L, -1, ctx, &items[i-1])
-			if items[i-1].label != "" {
-				items[i-1].label = strings.clone(items[i-1].label, ui.frame_allocator(ctx))
-			}
+		if type(L, -1) != LUA_TTABLE { lua_raise(L, "wdg.menu items must be tables") }
+		items[i-1].enabled = true
+		fill_from_luau(L, -1, ctx, &items[i-1])
+		if items[i-1].label != "" {
+			items[i-1].label = strings.clone(items[i-1].label, ui.frame_allocator(ctx))
 		}
 		lua_pop(L, 1)
 	}
@@ -322,11 +308,8 @@ l_multi_select :: proc "c" (L: ^Lua_State) -> c.int {
 	options := make([]wdg.Multi_Select_Option, n, ui.frame_allocator(ctx))
 	for i in 1 ..= n {
 		rawgeti(L, 2, c.int(i))
-		if type(L, -1) == LUA_TSTRING {
-			options[i-1].label = strings.clone(lua_to_str(L, -1), ui.frame_allocator(ctx))
-		} else if type(L, -1) == LUA_TTABLE {
-			fill_from_luau(L, -1, ctx, &options[i-1])
-		}
+		if type(L, -1) != LUA_TTABLE { lua_raise(L, "wdg.multi_select options must be tables") }
+		fill_from_luau(L, -1, ctx, &options[i-1])
 		lua_pop(L, 1)
 	}
 	selected := make([dynamic]string, 0, 4, context.temp_allocator)
@@ -356,52 +339,43 @@ l_split_pane :: proc "c" (L: ^Lua_State) -> c.int {
 	context = odin_ctx_for_c(L)
 	rt, ctx := require_active_ctx(L)
 	k := lua_key(L, 1, ctx)
-	axis_name := gettop(L) >= 2 && type(L, 2) == LUA_TSTRING ? lua_to_str(L, 2) : "horizontal"
 	axis := wdg.Split_Axis.Horizontal
-	if strings.equal_fold(axis_name, "vertical") || strings.equal_fold(axis_name, "column") { axis = .Vertical }
-	opts_idx: c.int = 0
-	if gettop(L) >= 3 && type(L, 3) == LUA_TTABLE { opts_idx = 3 }
-	primary_idx: c.int = 0
-	secondary_idx: c.int = 0
-	for i in 2 ..= gettop(L) {
-		if type(L, i) == LUA_TFUNCTION {
-			if primary_idx == 0 { primary_idx = i } else if secondary_idx == 0 { secondary_idx = i }
+	if gettop(L) >= 2 && type(L, 2) == LUA_TSTRING {
+		switch lua_to_str(L, 2) {
+		case "vertical": axis = .Vertical
+		case "horizontal": axis = .Horizontal
 		}
 	}
-	if opts_idx == 0 {
-		for i in 2 ..= gettop(L) {
-			if type(L, i) == LUA_TTABLE { opts_idx = i; break }
-		}
+	if gettop(L) < 4 || type(L, 3) != LUA_TTABLE || type(L, 4) != LUA_TFUNCTION {
+		lua_raise(L, "wdg.split_pane expects (key, axis, opts, primary, secondary?)")
 	}
 	style: wdg.Split_Style
 	min_a: ui.Px = 0
 	min_b: ui.Px = 0
 	open := true
 	ratio: f32 = 0
-	if opts_idx != 0 {
-		fill_from_luau(L, opts_idx, ctx, &style)
-		if getfield(L, opts_idx, "min_a") == LUA_TNUMBER { min_a = ui.dp(ctx, f32(tonumber(L, -1))) }
-		lua_pop(L, 1)
-		if getfield(L, opts_idx, "min_b") == LUA_TNUMBER { min_b = ui.dp(ctx, f32(tonumber(L, -1))) }
-		lua_pop(L, 1)
-		if getfield(L, opts_idx, "open") == LUA_TBOOLEAN { open = toboolean(L, -1) != 0 }
-		lua_pop(L, 1)
-		if getfield(L, opts_idx, "ratio") == LUA_TNUMBER { ratio = f32(tonumber(L, -1)) }
-		lua_pop(L, 1)
-	}
+	fill_from_luau(L, 3, ctx, &style)
+	if getfield(L, 3, "min_a") == LUA_TNUMBER { min_a = ui.dp(ctx, f32(tonumber(L, -1))) }
+	lua_pop(L, 1)
+	if getfield(L, 3, "min_b") == LUA_TNUMBER { min_b = ui.dp(ctx, f32(tonumber(L, -1))) }
+	lua_pop(L, 1)
+	if getfield(L, 3, "open") == LUA_TBOOLEAN { open = toboolean(L, -1) != 0 }
+	lua_pop(L, 1)
+	if getfield(L, 3, "ratio") == LUA_TNUMBER { ratio = f32(tonumber(L, -1)) }
+	lua_pop(L, 1)
 	st := bind.split_state(&rt.states, k)
 	st.open = open
 	if ratio > 0 && st.ratio <= 0 { st.ratio = ratio }
 	wdg.split_begin(ctx, k, axis, st, min_a, min_b, style, loc = lua_loc(L))
-	ok, msg := pcall_body(L, primary_idx)
+	ok, msg := pcall_body(L, 4)
 	if !ok {
 		wdg.split_end(ctx, nil)
 		lua_raise(L, msg)
 	}
 	show_second := wdg.split_second(ctx, k, st, style)
 	err_msg := ""
-	if show_second && secondary_idx != 0 {
-		ok2, msg2 := pcall_body(L, secondary_idx)
+	if show_second && gettop(L) >= 5 && type(L, 5) == LUA_TFUNCTION {
+		ok2, msg2 := pcall_body(L, 5)
 		if !ok2 { err_msg = msg2 }
 	}
 	wdg.split_end(ctx, st)
@@ -456,14 +430,10 @@ l_tree_branch_begin :: proc "c" (L: ^Lua_State) -> c.int {
 	label := lua_to_str(L, 2)
 	depth := i32(tonumber(L, 3))
 	open := gettop(L) >= 4 && type(L, 4) == LUA_TBOOLEAN && toboolean(L, 4) != 0
-	selected := false
-	badge := ""
+	selected := gettop(L) >= 5 && type(L, 5) == LUA_TBOOLEAN && toboolean(L, 5) != 0
+	badge := gettop(L) >= 6 && type(L, 6) == LUA_TSTRING ? lua_to_str(L, 6) : ""
 	style: wdg.Tree_Style
-	for i in 5 ..= gettop(L) {
-		if type(L, i) == LUA_TBOOLEAN { selected = toboolean(L, i) != 0 }
-		else if type(L, i) == LUA_TSTRING { badge = lua_to_str(L, i) }
-		else if type(L, i) == LUA_TTABLE { fill_from_luau(L, i, ctx, &style) }
-	}
+	if gettop(L) >= 7 && type(L, 7) == LUA_TTABLE { fill_from_luau(L, 7, ctx, &style) }
 	show, clicked := wdg.tree_branch_begin(ctx, k, label, depth, &open, selected, badge, nil, nil, style)
 	pushboolean(L, open ? 1 : 0)
 	pushboolean(L, show ? 1 : 0)
@@ -487,13 +457,9 @@ l_tree_leaf :: proc "c" (L: ^Lua_State) -> c.int {
 	label := lua_to_str(L, 2)
 	depth := i32(tonumber(L, 3))
 	selected := gettop(L) >= 4 && type(L, 4) == LUA_TBOOLEAN && toboolean(L, 4) != 0
-	trailing := ""
+	trailing := gettop(L) >= 5 && type(L, 5) == LUA_TSTRING ? lua_to_str(L, 5) : ""
 	style: wdg.Tree_Style
-	for i in 4 ..= gettop(L) {
-		if type(L, i) == LUA_TBOOLEAN { selected = toboolean(L, i) != 0 }
-		else if type(L, i) == LUA_TSTRING { trailing = lua_to_str(L, i) }
-		else if type(L, i) == LUA_TTABLE { fill_from_luau(L, i, ctx, &style) }
-	}
+	if gettop(L) >= 6 && type(L, 6) == LUA_TTABLE { fill_from_luau(L, 6, ctx, &style) }
 	clicked := wdg.tree_leaf(ctx, k, label, depth, selected, trailing, nil, nil, style)
 	pushboolean(L, clicked ? 1 : 0)
 	return 1
@@ -514,14 +480,8 @@ l_table :: proc "c" (L: ^Lua_State) -> c.int {
 	cols := make([]wdg.Table_Column, nc, ui.frame_allocator(ctx))
 	for i in 1 ..= nc {
 		rawgeti(L, 2, c.int(i))
-		if type(L, -1) == LUA_TSTRING {
-			cols[i-1].title = strings.clone(lua_to_str(L, -1), ui.frame_allocator(ctx))
-			cols[i-1].weight = 1
-			cols[i-1].sortable = true
-			cols[i-1].resizable = true
-		} else if type(L, -1) == LUA_TTABLE {
-			fill_from_luau(L, -1, ctx, &cols[i-1])
-		}
+		if type(L, -1) != LUA_TTABLE { lua_raise(L, "wdg.table columns must be tables") }
+		fill_from_luau(L, -1, ctx, &cols[i-1])
 		lua_pop(L, 1)
 	}
 	row_count := i32(tonumber(L, 3))
@@ -826,9 +786,7 @@ l_ring_gauge :: proc "c" (L: ^Lua_State) -> c.int {
 	center_title := gettop(L) >= 3 && type(L, 3) == LUA_TSTRING ? lua_to_str(L, 3) : ""
 	center_sub := gettop(L) >= 4 && type(L, 4) == LUA_TSTRING ? lua_to_str(L, 4) : ""
 	style: wdg.Chart_Style
-	for i in 3 ..= gettop(L) {
-		if type(L, i) == LUA_TTABLE { fill_chart_style(L, i, ctx, &style) }
-	}
+	if gettop(L) >= 5 && type(L, 5) == LUA_TTABLE { fill_chart_style(L, 5, ctx, &style) }
 	wdg.ring_gauge(ctx, k, arcs, center_title, center_sub, style)
 	return 0
 }

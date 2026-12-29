@@ -529,9 +529,15 @@ frame_arena_used_bytes :: proc(ctx: ^Context) -> int {
 	return used
 }
 
+// KEY_HASH_MASK keeps derived keys exactly representable as Luau/IEEE-754
+// doubles, so numeric keys round-trip losslessly through dynamic-language
+// bindings while retaining 53 bits of hash entropy.
+KEY_HASH_MASK :: u64(0x001F_FFFF_FFFF_FFFF)
+
 // key_from derives a key from an explicit base and string segments.
 // A 0xFF separator after each segment makes ("a", "bc") distinct from
-// ("ab", "c").
+// ("ab", "c"). Results are masked to 53 bits (KEY_HASH_MASK) for exact
+// round-tripping through Lua numbers.
 key_from :: proc(base: u64, parts: ..string) -> u64 {
 	h := base ~ 0xCBF29CE484222325
 	for p in parts {
@@ -545,7 +551,8 @@ key_from :: proc(base: u64, parts: ..string) -> u64 {
 	h ~= h >> 29
 	h *= 0xBF58476D1CE4E5B9
 	h ~= h >> 32
-	if h == 0 { h = 0x9E3779B97F4A7C15 }
+	h &= KEY_HASH_MASK
+	if h == 0 { h = 0x9E3779B97F4A7C15 & KEY_HASH_MASK }
 	return h
 }
 

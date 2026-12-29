@@ -1,9 +1,8 @@
-package mobile
+package material3
 
 import "core:mem"
 import "core:strings"
 import ui "chiib:ui"
-import wdg "chiib:widgets"
 
 // Snackbar_State holds one active transient bottom notification banner.
 Snackbar_State :: struct {
@@ -52,7 +51,7 @@ snackbar :: proc(ctx: ^ui.Context, key: u64, st: ^Snackbar_State, bottom_offset_
 	}
 	ui.wake(ctx, st.expires_ms)
 
-	th := wdg.current_theme(ctx)
+	th := current_scheme(ctx)
 	ins := ui.safe_insets(ctx)
 	act_key := ui.key_from(key, "act")
 
@@ -72,8 +71,8 @@ snackbar :: proc(ctx: ^ui.Context, key: u64, st: ^Snackbar_State, bottom_offset_
 			key       = key,
 			width     = ui.fill(),
 			height    = ui.fixed(ui.dp(ctx, 48)),
-			bg        = th.colors.surface_raised,
-			border    = th.colors.border_raised,
+			bg        = th.surface_container_high,
+			border    = th.outline,
 			border_w  = ui.dp(ctx, 1),
 			radius    = ui.dp(ctx, 10),
 			pad       = ui.dp_pad_xy(ctx, 16, 0),
@@ -84,7 +83,7 @@ snackbar :: proc(ctx: ^ui.Context, key: u64, st: ^Snackbar_State, bottom_offset_
 			ui.label(ctx, st.message, ui.Options{
 				width      = ui.grow(),
 				font_size  = ui.dp(ctx, 14),
-				text_color = th.colors.on_surface,
+				text_color = th.on_surface,
 			})
 			if len(st.action_label) > 0 {
 				if ui.signal(ctx, act_key).left_clicked {
@@ -102,7 +101,7 @@ snackbar :: proc(ctx: ^ui.Context, key: u64, st: ^Snackbar_State, bottom_offset_
 				}) {
 					ui.label(ctx, st.action_label, ui.Options{
 						font_size  = ui.dp(ctx, 14),
-						text_color = th.colors.accent,
+						text_color = th.primary,
 					})
 				}
 			}

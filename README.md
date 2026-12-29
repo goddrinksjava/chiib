@@ -11,10 +11,10 @@ remote inspection, and zero-bloat developer tooling.
   layout, steady-state zero heap allocations, 0 Hz idle scheduling, structural
   auto-lifting `ui.Layer`, and custom `Draw_List` / Vulkan `Gpu_Canvas` / custom
   SPIR-V shader support.
-- **Desktop & Mobile widgets (`chiib:widgets`, `chiib:widgets/mobile`)**:
+- **Desktop & Material 3 widgets (`chiib:widgets`, `chiib:widgets/material3`)**:
   Full desktop widget kit (text input, rich editor, tables, trees, charts,
-  log viewer, combobox, command palette, modals, toasts) plus Material 3 mobile
-  widgets (`top_bar`, `bottom_bar`, `nav_rail`, `Nav_Stack` with Android
+  log viewer, combobox, command palette, modals, toasts) plus a Material 3 design system
+  (`chiib:widgets/material3`) with widgets (`top_bar`, `bottom_bar`, `nav_rail`, `Nav_Stack` with Android
   predictive back, `bottom_sheet`, `action_sheet`, `swipe_row`, `pull_to_refresh`,
   `fab`, `snackbar`).
 - **Embedded Luau scripting (`chiib:luau`, `chiib:luau/analysis`)**:

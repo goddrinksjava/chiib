@@ -146,3 +146,17 @@ test_android_surface_format_policy :: proc(t: ^testing.T) {
 	testing.expect(t, android_app().opaque_surface, "config flag stored")
 	android_register_app(nil)
 }
+
+@(test)
+test_android_monet_resource_map :: proc(t: ^testing.T) {
+	testing.expect_value(t, len(MONET_LIGHT_RESOURCES), 49)
+	testing.expect_value(t, len(MONET_DARK_RESOURCES), 49)
+	testing.expect(t, MONET_LIGHT_RESOURCES[0] == "system_primary_light", "light primary resource")
+	testing.expect(t, MONET_DARK_RESOURCES[0] == "system_primary_dark", "dark primary resource")
+	testing.expect(t, MONET_LIGHT_RESOURCES[30] == "system_primary_fixed", "fixed role has no light suffix")
+	colors: [49]ui.Packed_Color
+	for i in 0..<49 { colors[i] = ui.Packed_Color(0xFF000000 | u32(i)) }
+	s := monet_scheme(colors)
+	testing.expect_value(t, s.primary, ui.Packed_Color(0xFF000000))
+	testing.expect_value(t, s.surface_container_highest, ui.Packed_Color(0xFF000000 | u32(48)))
+}

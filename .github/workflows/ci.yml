@@ -1,0 +1,80 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - master
+  pull_request:
+  workflow_dispatch:
+
+env:
+  ODIN_VERSION: dev-2026-12a
+  ODIN_ASSET: odin-linux-amd64-dev-2026-12a-christmas.tar.gz
+  ANDROID_NDK_VERSION: r27c
+
+jobs:
+  android-compile:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Android NDK
+        id: ndk
+        uses: nttld/setup-ndk@v1
+        with:
+          ndk-version: ${{ env.ANDROID_NDK_VERSION }}
+
+      - name: Install Odin
+        run: |
+          mkdir -p "$HOME/.local/opt/odin"
+          curl -fsSL "https://github.com/odin-lang/Odin/releases/download/${ODIN_VERSION}/${ODIN_ASSET}" \
+            | tar -xz --strip-components=1 -C "$HOME/.local/opt/odin"
+          echo "$HOME/.local/opt/odin" >> "$GITHUB_PATH"
+
+      - name: Compile Android packages (x86_64 + arm64)
+        env:
+          ODIN_ANDROID_NDK: ${{ steps.ndk.outputs.ndk-path }}
+        run: sh scripts/check-android.sh
+
+      - name: Compile Android TLS Java helper
+        run: |
+          mkdir -p /tmp/chiib-tls-classes
+          javac --release 11 -d /tmp/chiib-tls-classes \
+            platform/android/java/org/chiib/ChiibTls.java
+
+  desktop-check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            g++ meson ninja-build git \
+            libwayland-dev libxkbcommon-dev libfreetype6-dev libharfbuzz-dev \
+            libvulkan-dev libdbus-1-dev libpipewire-0.3-dev \
+            libssl-dev curl tar xz-utils
+
+      - name: Cache vector (ThorVG) shim
+        id: vector-cache
+        uses: actions/cache@v4
+        with:
+          path: images/vector_shim/lib
+          key: vector-shim-${{ runner.os }}-${{ hashFiles('scripts/build-vector-shim.sh', 'images/vector_shim/src/shim.cpp') }}
+
+      - name: Build vector (ThorVG) static shim
+        if: steps.vector-cache.outputs.cache-hit != 'true'
+        run: sh scripts/build-vector-shim.sh
+
+      - name: Install Odin
+        run: |
+          mkdir -p "$HOME/.local/opt/odin"
+          curl -fsSL "https://github.com/odin-lang/Odin/releases/download/${ODIN_VERSION}/${ODIN_ASSET}" \
+            | tar -xz --strip-components=1 -C "$HOME/.local/opt/odin"
+          echo "$HOME/.local/opt/odin" >> "$GITHUB_PATH"
+
+      - name: Run check gate
+        run: sh scripts/check.sh

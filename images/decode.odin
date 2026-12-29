@@ -122,6 +122,13 @@ decode_jpeg_file :: proc(path: string, allocator: mem.Allocator) -> (Tex_Desc, T
 // `data` and decodes into a newly allocated Tex_Desc (caller owns pixels).
 decode_bytes :: proc(data: []byte, allocator: mem.Allocator) -> (Tex_Desc, Tex_Error) {
 	if len(data) == 0 { return {}, .Decode_Failed }
+	when ODIN_PLATFORM_SUBTARGET == .Android {
+		// Prefer the OS-maintained decoder for WebP/HEIF/AVIF and platform
+		// PNG/JPEG, then fall back to the pure-Odin codecs.
+		if td, aerr := decode_android_bytes(data, allocator); aerr == .None {
+			return td, .None
+		}
+	}
 	im, err := img.load_from_bytes(data, img.Options{}, allocator)
 	if err != nil || im == nil { return {}, .Decode_Failed }
 	defer img.destroy(im)

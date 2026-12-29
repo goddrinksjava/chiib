@@ -11,7 +11,8 @@ import http "chiib:http"
 import plug "chiib:plugin"
 import ui "chiib:ui"
 import wdg "chiib:widgets"
-import mob "chiib:widgets/mobile"
+import m3 "chiib:widgets/material3"
+import pm "chiib:platform/mobile"
 
 // Error_Kind classifies Luau compilation, execution, budget, and policy errors.
 Error_Kind :: enum u8 {
@@ -134,11 +135,11 @@ Runtime :: struct {
 	states:       bind.State_Store,
 	vlists:       map[u64]ui.VList_State,
 	vgrids:       map[u64]ui.VGrid_State,
-	mob_sheets:   map[u64]mob.Bottom_Sheet_State,
-	mob_swipes:   map[u64]mob.Swipe_Row_State,
-	mob_refresh:  map[u64]mob.Pull_Refresh_State,
-	mob_nav:      mob.Nav_Stack,
-	mob_snackbar: mob.Snackbar_State,
+	mob_sheets:   map[u64]m3.Bottom_Sheet_State,
+	mob_swipes:   map[u64]m3.Swipe_Row_State,
+	mob_refresh:  map[u64]m3.Pull_Refresh_State,
+	mob_nav:      pm.Nav_Stack,
+	mob_snackbar: m3.Snackbar_State,
 
 	// Bound only during render / module load so C callbacks can reach context.
 	active_ctx:   ^ui.Context,
@@ -352,10 +353,10 @@ init :: proc(rt: ^Runtime, cfg: Config = {}, allocator := context.allocator) -> 
 	bind.state_store_init(&rt.states, allocator)
 	rt.vlists = make(map[u64]ui.VList_State, 4, allocator)
 	rt.vgrids = make(map[u64]ui.VGrid_State, 4, allocator)
-	rt.mob_sheets = make(map[u64]mob.Bottom_Sheet_State, 4, allocator)
-	rt.mob_swipes = make(map[u64]mob.Swipe_Row_State, 8, allocator)
-	rt.mob_refresh = make(map[u64]mob.Pull_Refresh_State, 4, allocator)
-	mob.nav_stack_init(&rt.mob_nav, "home", allocator)
+	rt.mob_sheets = make(map[u64]m3.Bottom_Sheet_State, 4, allocator)
+	rt.mob_swipes = make(map[u64]m3.Swipe_Row_State, 8, allocator)
+	rt.mob_refresh = make(map[u64]m3.Pull_Refresh_State, 4, allocator)
+	pm.nav_stack_init(&rt.mob_nav, "home", allocator)
 
 	max_mem := cfg.max_memory_bytes > 0 ? cfg.max_memory_bytes : 16 * 1024 * 1024
 	rt.L = open(c.size_t(max_mem))
@@ -364,7 +365,7 @@ init :: proc(rt: ^Runtime, cfg: Config = {}, allocator := context.allocator) -> 
 
 	register_ui_bindings(rt)
 	register_widget_bindings(rt)
-	register_mobile_bindings(rt)
+	register_material3_bindings(rt)
 	register_capability_bindings(rt)
 	register_http_bindings(rt)
 	register_binding_modules(rt)
@@ -407,8 +408,8 @@ destroy :: proc(rt: ^Runtime) {
 	delete(rt.mob_sheets)
 	delete(rt.mob_swipes)
 	delete(rt.mob_refresh)
-	mob.nav_stack_destroy(&rt.mob_nav)
-	mob.snackbar_destroy(&rt.mob_snackbar)
+	pm.nav_stack_destroy(&rt.mob_nav)
+	m3.snackbar_destroy(&rt.mob_snackbar)
 	if rt.L != nil {
 		close(rt.L)
 		rt.L = nil

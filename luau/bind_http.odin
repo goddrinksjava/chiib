@@ -184,7 +184,7 @@ l_http_request_raw :: proc "c" (L: ^Lua_State) -> c.int {
 // Coroutine wrapper installed on top of `http._request`:
 // - Inside `task.spawn(...)`, `http.request` / `http.get` / `http.post` yield
 //   and return `(res, err)` when the background `chiib:http` thread completes.
-// - Passing an explicit callback `http.get(url, cb)` works anywhere.
+// - Passing an explicit callback `http.get(url, nil, cb)` works anywhere.
 @(private = "file")
 CHIIB_HTTP_CORO_LUAU :: `
 function task.spawn(fn, ...)
@@ -219,26 +219,20 @@ function http.request(opts, cb)
 	return make_req(opts, cb)
 end
 
-function http.get(url, opts_or_cb, cb)
-	local opts = { method = "GET", url = url }
-	if type(opts_or_cb) == "function" then
-		return make_req(opts, opts_or_cb)
-	elseif type(opts_or_cb) == "table" then
-		opts.headers = opts_or_cb.headers
-		return make_req(opts, cb)
+function http.get(url, opts, cb)
+	local req = { method = "GET", url = url }
+	if type(opts) == "table" then
+		req.headers = opts.headers
 	end
-	return make_req(opts, nil)
+	return make_req(req, cb)
 end
 
-function http.post(url, body, opts_or_cb, cb)
-	local opts = { method = "POST", url = url, body = body }
-	if type(opts_or_cb) == "function" then
-		return make_req(opts, opts_or_cb)
-	elseif type(opts_or_cb) == "table" then
-		opts.headers = opts_or_cb.headers
-		return make_req(opts, cb)
+function http.post(url, body, opts, cb)
+	local req = { method = "POST", url = url, body = body }
+	if type(opts) == "table" then
+		req.headers = opts.headers
 	end
-	return make_req(opts, nil)
+	return make_req(req, cb)
 end
 `
 

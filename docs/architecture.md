@@ -5,22 +5,23 @@
 | Package | Owns | Never contains |
 |---|---|---|
 | `ui` | Frame tree (32-byte `#align(8)` entity cores + component streams), declaration, four-pass layout, input routing, focus, scroll/vlist/vgrid, selection, find, anim store, draw-list walk, semantic emission | Platform types, GPU types, foreign imports |
-| `widgets` | Desktop widget kit (buttons, inputs, rich editor, tables, trees, charts, log viewer, combobox, command palette, modals, toasts) on top of `ui` only | Window/GPU state, foreign imports |
-| `widgets/mobile` | Material 3 mobile widgets (`top_bar`, `bottom_bar`, `nav_rail`, `Nav_Stack`, `bottom_sheet`, `action_sheet`, `swipe_row`, `pull_to_refresh`, `fab`, `snackbar`, `search_bar`, `filter_chip`, `dialog`) | Window/GPU state, foreign imports |
+| `widgets` | Generic/desktop widget kit (buttons, inputs, rich editor, tables, trees, charts, log viewer, combobox, command palette, modals, toasts) on top of `ui` only | Window/GPU state, foreign imports |
+| `widgets/material3` | Material 3 design system: `Theme`/`Color_Scheme`/`Color_Schemes`, default M3 typography/shapes, theme/color/seed scopes, exact HCT/CAM16 `Scheme_Variant` generator (`scheme_from_seed`, `Scheme_Source`), Material Theme Builder JSON import/generator, and M3-owned widgets (`text`, `button`, `toggle`, `divider`, `badge`, top/bottom bars, sheets, dialogs, pickers, etc.) built on `ui` only | Generic `widgets` imports, window/GPU state, foreign imports |
+| `platform/mobile` | Shared mobile platform helpers: safe-area scope and `Nav_Stack` with predictive-back handling | Design-system widget code, window/GPU state, foreign imports |
 | `render` | 32-byte tagged `Cmd` wire format + side tables, clip entries, mailbox types | GPU calls, handles |
-| `text` | HarfBuzz/FreeType shaping, glyph atlas, caches, measure, line breaking, Linux Fontconfig & Android `ASystemFontIterator` font discovery | Platform types in `api.odin` |
+| `text` | HarfBuzz/FreeType shaping, glyph atlas, caches, measure, line breaking, Linux Fontconfig & Android `AFontMatcher` + system-font fallback discovery | Platform types in `api.odin` |
 | `buffer` | Rope `Document` for the editor | Rendering |
-| `images` | Sync image decode, color conversion, mip generation, optional SVG/Lottie (`vector_shim`) | GPU types |
+| `images` | Sync image decode (pure-Odin codecs + Android `AImageDecoder` for WebP/HEIF/OS mainline formats), color conversion, mip generation, optional SVG/Lottie (`vector_shim`) | GPU types |
 | `platform` | Shared vocabulary (`Window_Key`, `Event`, `Capabilities`) | OS calls |
 | `platform/wayland` | libwayland client, commit-time protocol, CSD/libdecor, DnD, clipboard, IME, tray, AT-SPI2 | UI logic |
 | `platform/dbus` | D-Bus client/server helpers (SNI tray, dbusmenu, portal appearance/shortcuts, AT-SPI2) | UI logic |
-| `platform/android` | Android NDK / NativeActivity / ANativeWindow / Choreographer / IME & JNI bridge (`ChiibBridge`) | UI logic |
+| `platform/android` | Android NDK / NativeActivity / ANativeWindow / Choreographer / IME & JNI bridge (`ChiibBridge`), config-change hooks, and Android Monet `Scheme_Source` backed by system color resources | UI logic |
 | `backends/vulkan` | Wayland/Android surface + scene renderer + cached partial present + canvas host | UI logic |
 | `backends/software` | CPU rasterizer over `render.Cmd` (headless conformance & fallback) | UI logic |
 | `shell` | Main loop, multi-window lifecycle, tray/shortcuts/drag/clipboard/IME/SVG cache, `Frame_Hook` | Layout logic |
 | `app` | App-scoped runtime: typed services, state-root registry, shell hook composition, ordered lifecycle hooks, `run` helper | Layout logic, platform calls |
 | `audio` / `video` | Optional PipeWire/AAudio audio & FFmpeg/MediaCodec video playback | UI logic |
-| `http` / `storage` | HTTP/1.1 + WebSockets client, sandboxed atomic KV/file storage | UI logic |
+| `http` / `storage` | HTTP/1.1 + WebSockets client (OpenSSL on Linux, JNI `SSLSocket`/Conscrypt on Android), sandboxed atomic KV/file storage | UI logic |
 | `plugin` / `capabilities` | Policy-gated `MethodChannel`/`EventChannel` bridge + standard desktop/Android capability modules | Scripting VM internals |
 | `bindings` | Flat C-ABI / language-neutral UI & plugin binding surface | Scripting VM internals |
 | `luau` / `luau/analysis` | Sandboxed Luau 0.660 scripting runtime, state-preserving reload, remote step debugger, optional `--!strict` static analysis | Platform windowing |

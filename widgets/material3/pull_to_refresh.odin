@@ -1,8 +1,7 @@
-package mobile
+package material3
 
 import "core:fmt"
 import ui "chiib:ui"
-import wdg "chiib:widgets"
 
 // Pull_Refresh_State tracks overscroll pull-to-refresh state.
 Pull_Refresh_State :: struct {
@@ -24,7 +23,7 @@ pull_to_refresh :: proc(
 	threshold_dp: f32 = 64,
 ) -> (triggered: bool) {
 	if st == nil { return false }
-	th := wdg.current_theme(ctx)
+	th := current_scheme(ctx)
 	thresh := f32(ui.dp(ctx, threshold_dp > 0 ? threshold_dp : 64))
 	at_top := scroll_st == nil || scroll_st.scroll_y <= 0.5
 
@@ -55,11 +54,11 @@ pull_to_refresh :: proc(
 			gap     = ui.dp(ctx, 8),
 		}) {
 			if st.refreshing {
-				wdg.badge(ctx, "Refreshing...", .Accent)
+				badge(ctx, "Refreshing...")
 			} else {
 				pct := min(int((st.pull_px / thresh) * 100), 100)
 				lbl := pct >= 100 ? "Release to refresh" : fmt.tprintf("Pull to refresh (%d%%)", pct)
-				ui.label(ctx, lbl, ui.Options{font_size = ui.dp(ctx, 12), text_color = th.colors.on_surface_dim})
+				ui.label(ctx, lbl, ui.Options{font_size = ui.dp(ctx, 12), text_color = th.on_surface_variant})
 			}
 		}
 	}

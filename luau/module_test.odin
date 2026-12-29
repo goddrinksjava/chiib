@@ -207,7 +207,7 @@ return {
 	init = function() return { count = 0 } end,
 	frame = function(state)
 		state.count = counter.next(state.count)
-		ui.label("count=" .. tostring(state.count), { key = "lbl" })
+		ui.label("count=" .. tostring(state.count), { key = ui.key("lbl") })
 	end,
 }
 `},
@@ -252,8 +252,8 @@ test_call_export_with_ctx_and_scope_unwind :: proc(t: ^testing.T) {
 		{name = "view.luau", source = `
 return {
 	draw = function(title)
-		ui.label(title, { key = "agent_lbl" })
-		if wdg.button("agent_btn", "Go", "primary") then end
+		ui.label(title, { key = ui.key("agent_lbl") })
+		if wdg.button(ui.key("agent_btn"), "Go", "primary") then end
 	end,
 	leak = function()
 		ui.open_column({ width = ui.fill(), height = ui.fill() })

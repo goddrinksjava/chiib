@@ -1,7 +1,6 @@
-package mobile
+package material3
 
 import ui "chiib:ui"
-import wdg "chiib:widgets"
 
 // Sheet_Snap selects the resting height fraction of a `bottom_sheet_scope`.
 Sheet_Snap :: enum u8 {
@@ -41,7 +40,7 @@ bottom_sheet_scope :: proc(
 	if dismissed != nil { dismissed^ = false }
 	if st == nil || !st.open { return false }
 
-	th := wdg.current_theme(ctx)
+	th := current_scheme(ctx)
 	ins := ui.safe_insets(ctx)
 	scrim_key := ui.key_from(key, "scrim")
 	handle_key := ui.key_from(key, "handle")
@@ -95,7 +94,7 @@ bottom_sheet_scope :: proc(
 		key       = key,
 		width     = ui.fill(),
 		height    = ui.fixed(ui.Px(sheet_h)),
-		bg        = th.colors.surface_raised,
+		bg        = th.surface_container_high,
 		radius    = ui.dp(ctx, 24),
 		pad       = {l = max(ui.dp(ctx, 16), ui.Px(ins.left)), r = max(ui.dp(ctx, 16), ui.Px(ins.right)), t = ui.dp(ctx, 8), b = max(ui.dp(ctx, 16), ui.Px(ins.bottom))},
 		gap       = ui.dp(ctx, 10),
@@ -113,7 +112,7 @@ bottom_sheet_scope :: proc(
 		ui.box(ctx, ui.Options{
 			width  = ui.fixed(ui.dp(ctx, 36)),
 			height = ui.fixed(ui.dp(ctx, 4)),
-			bg     = th.colors.on_surface_faint,
+			bg     = th.outline,
 			radius = ui.dp(ctx, 2),
 		})
 	}

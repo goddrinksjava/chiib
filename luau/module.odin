@@ -28,7 +28,8 @@ Script_Loader_Proc :: proc(rt: ^Runtime, namespace: string, user: rawptr) -> boo
 Global :: enum u8 {
 	Ui,
 	Widgets,
-	Mobile,
+	Material3,
+	Platform,
 	Json,
 	Task,
 	Plugin,
@@ -336,7 +337,7 @@ copy_table_field :: proc(L: ^Lua_State, src_idx, dst_idx: c.int, name: string) {
 @(private = "file")
 is_gated_global :: proc(k: string) -> bool {
 	switch k {
-	case "_G", "require", "ui", "wdg", "mobile", "plugin", "json", "task", "http", "chiib":
+	case "_G", "require", "ui", "wdg", "material3", "platform", "plugin", "json", "task", "http", "chiib":
 		return true
 	}
 	return false
@@ -377,7 +378,8 @@ push_filtered_globals :: proc(rt: ^Runtime, sandbox: Sandbox) {
 
 	if .Ui in sandbox.globals { getglobal(L, "ui"); if type(L, -1) != LUA_TNIL { setfield(L, base_idx, "ui") } else { lua_pop(L, 1) } }
 	if .Widgets in sandbox.globals { getglobal(L, "wdg"); if type(L, -1) != LUA_TNIL { setfield(L, base_idx, "wdg") } else { lua_pop(L, 1) } }
-	if .Mobile in sandbox.globals { getglobal(L, "mobile"); if type(L, -1) != LUA_TNIL { setfield(L, base_idx, "mobile") } else { lua_pop(L, 1) } }
+	if .Material3 in sandbox.globals { getglobal(L, "material3"); if type(L, -1) != LUA_TNIL { setfield(L, base_idx, "material3") } else { lua_pop(L, 1) } }
+	if .Platform in sandbox.globals { getglobal(L, "platform"); if type(L, -1) != LUA_TNIL { setfield(L, base_idx, "platform") } else { lua_pop(L, 1) } }
 	if .Json in sandbox.globals { getglobal(L, "json"); if type(L, -1) != LUA_TNIL { setfield(L, base_idx, "json") } else { lua_pop(L, 1) } }
 	if .Task in sandbox.globals { getglobal(L, "task"); if type(L, -1) != LUA_TNIL { setfield(L, base_idx, "task") } else { lua_pop(L, 1) } }
 	if .Plugin in sandbox.globals { getglobal(L, "plugin"); if type(L, -1) != LUA_TNIL { setfield(L, base_idx, "plugin") } else { lua_pop(L, 1) } }

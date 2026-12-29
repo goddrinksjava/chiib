@@ -25,31 +25,31 @@ local schema: Schema<State> = s.object({
 })
 
 local function frame(state: State)
-	ui.column({ width = ui.fill(), height = ui.fill(), pad = 16, gap = 12 }, function()
-		wdg.text("Luau Applet (edit examples/luau_demo/applet.luau live!)", { role = "title" })
+	ui.column({ width = ui.fill(), height = ui.fill(), pad = ui.pad(16), gap = 12 }, function()
+		wdg.text("Luau Applet (edit examples/luau_demo/applet.luau live!)", "title")
 
-		wdg.card("counter_card", function()
+		wdg.card(ui.key("counter_card"), function()
 			ui.column({ width = ui.fill(), gap = 10 }, function()
 				ui.row({ width = ui.fill(), gap = 8, cross = "center" }, function()
 					wdg.text("Count: " .. tostring(state.count))
 					ui.spacer()
-					if wdg.button("dec", "-1") then state.count -= 1 end
-					if wdg.button("inc", "+1") then state.count += 1 end
-					if wdg.button("reset", "Reset") then state.count = 0 end
+					if wdg.button(ui.key("dec"), "-1") then state.count -= 1 end
+					if wdg.button(ui.key("inc"), "+1") then state.count += 1 end
+					if wdg.button(ui.key("reset"), "Reset") then state.count = 0 end
 				end)
 
-				local next_name, _changed, _committed = wdg.text_input("name_in", state.name, "Your name...")
+				local next_name, _changed, _committed = wdg.text_input(ui.key("name_in"), state.name, { placeholder = "Your name..." })
 				state.name = next_name
 
-				local next_prog, _ = wdg.slider("prog_sl", state.progress, 0, 1)
+				local next_prog, _ = wdg.slider(ui.key("prog_sl"), state.progress, 0, 1)
 				state.progress = next_prog
-				wdg.progress("prog_bar", state.progress)
+				wdg.progress(ui.key("prog_bar"), state.progress)
 
-				local next_chk, _ = wdg.checkbox("badge_chk", "Show accent status badge", state.dark_badge)
+				local next_chk, _ = wdg.checkbox(ui.key("badge_chk"), "Show accent status badge", state.dark_badge)
 				state.dark_badge = next_chk
 
 				ui.row({ width = ui.fill(), gap = 8, cross = "center" }, function()
-					if wdg.button("greet", "Call Plugin: host.greet") then
+					if wdg.button(ui.key("greet"), "Call Plugin: host.greet") then
 						local res, err = plugin.call("host", "greet", state.name)
 						if err ~= nil then
 							state.greeting = "Denied: " .. err
@@ -58,7 +58,7 @@ local function frame(state: State)
 						end
 					end
 
-					if wdg.button("delay_ping", "Timer (+500ms)") then
+					if wdg.button(ui.key("delay_ping"), "Timer (+500ms)") then
 						task.delay(500, function(st: State)
 							st.ping_count += 1
 						end)
@@ -70,7 +70,7 @@ local function frame(state: State)
 				end)
 
 				if state.greeting ~= nil then
-					wdg.text(state.greeting, { role = "caption" })
+					wdg.text(state.greeting, "caption")
 				end
 			end)
 		end)

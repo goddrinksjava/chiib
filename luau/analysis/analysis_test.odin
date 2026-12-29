@@ -12,12 +12,12 @@ test_valid_chiib_script_typechecks_clean :: proc(t: ^testing.T) {
 	src := `
 --!strict
 local function frame(state: { count: number })
-	ui.column({ width = ui.fill(), height = ui.fill(), pad = 12, gap = 8 }, function()
-		wdg.text("Count: " .. tostring(state.count), { role = "title" })
-		if wdg.button("inc", "Increment") then
+	ui.column({ width = ui.fill(), height = ui.fill(), pad = ui.pad(12), gap = 8 }, function()
+		wdg.text("Count: " .. tostring(state.count), "title")
+		if wdg.button(ui.key("inc"), "Increment") then
 			state.count += 1
 		end
-		wdg.progress("p", 0.5)
+		wdg.progress(ui.key("p"), 0.5)
 	end)
 end
 return { frame = frame }
@@ -92,7 +92,7 @@ test_catches_hallucinated_option_and_wrong_arg_type :: proc(t: ^testing.T) {
 --!strict
 local function frame()
 	ui.column({ width = ui.fill(), padding = 12 }, function()
-		wdg.progress("p", "not-a-number")
+		wdg.progress(ui.key("p"), "not-a-number")
 	end)
 end
 return { frame = frame }
