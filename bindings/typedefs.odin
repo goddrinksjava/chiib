@@ -219,10 +219,19 @@ write_type_expr :: proc(sb: ^strings.Builder, ti: ^runtime.Type_Info, lang: Targ
 		strings.write_string(sb, lang == .Luau ? " }" : "[]")
 		return true
 	case ^runtime.Type_Info_Dynamic_Array:
+		if v.elem == type_info_of(u8) {
+			strings.write_string(sb, "string")
+			return true
+		}
 		if lang == .Luau { strings.write_string(sb, "{ ") }
 		if !write_type_expr(sb, v.elem, lang) { return false }
 		strings.write_string(sb, lang == .Luau ? " }" : "[]")
 		return true
+	case ^runtime.Type_Info_Pointer:
+		if v.elem != nil {
+			return write_type_expr(sb, v.elem, lang)
+		}
+		return false
 	case ^runtime.Type_Info_Array:
 		if lang == .Luau { strings.write_string(sb, "{ ") }
 		if !write_type_expr(sb, v.elem, lang) { return false }

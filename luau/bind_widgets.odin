@@ -130,6 +130,90 @@ l_number_input :: proc "c" (L: ^Lua_State) -> c.int {
 	return 2
 }
 
+@(private = "package")
+Luau_Filter_Bridge :: struct {
+	L:       ^Lua_State,
+	fn_idx:  c.int,
+	err_msg: string,
+}
+
+@(private = "package")
+luau_text_filter_trampoline :: proc(old_text: string, proposed: ^[dynamic]u8, user: rawptr) -> bool {
+	b := cast(^Luau_Filter_Bridge)user
+	if b == nil || b.L == nil || b.fn_idx == 0 { return true }
+	L := b.L
+	pushvalue(L, b.fn_idx)
+	lua_push_str(L, old_text)
+	lua_push_str(L, string(proposed[:]))
+	if pcall(L, 2, 1) != LUA_OK {
+		b.err_msg = strings.clone(lua_to_str(L, -1), context.temp_allocator)
+		lua_pop(L, 1)
+		return false
+	}
+	res_t := type(L, -1)
+	ok := true
+	switch res_t {
+	case LUA_TNIL:
+		ok = false
+	case LUA_TBOOLEAN:
+		ok = toboolean(L, -1) != 0
+	case LUA_TSTRING:
+		s := lua_to_str(L, -1)
+		clear(proposed)
+		append(proposed, ..transmute([]u8)s)
+		ok = true
+	}
+	lua_pop(L, 1)
+	return ok
+}
+
+@(private = "package")
+l_filter_digits :: proc "c" (L: ^Lua_State) -> c.int {
+	context = odin_ctx_for_c(L)
+	proposed := lua_to_str(L, 2)
+	buf := make([dynamic]u8, 0, len(proposed), context.temp_allocator)
+	append(&buf, ..transmute([]u8)proposed)
+	pushboolean(L, wdg.text_filter_digits(lua_to_str(L, 1), &buf, nil) ? 1 : 0)
+	return 1
+}
+
+@(private = "package")
+l_filter_int :: proc "c" (L: ^Lua_State) -> c.int {
+	context = odin_ctx_for_c(L)
+	proposed := lua_to_str(L, 2)
+	buf := make([dynamic]u8, 0, len(proposed), context.temp_allocator)
+	append(&buf, ..transmute([]u8)proposed)
+	pushboolean(L, wdg.text_filter_int(lua_to_str(L, 1), &buf, nil) ? 1 : 0)
+	return 1
+}
+
+@(private = "package")
+l_filter_decimal :: proc "c" (L: ^Lua_State) -> c.int {
+	context = odin_ctx_for_c(L)
+	proposed := lua_to_str(L, 2)
+	buf := make([dynamic]u8, 0, len(proposed), context.temp_allocator)
+	append(&buf, ..transmute([]u8)proposed)
+	max_dec: int = -1
+	user: rawptr = nil
+	if gettop(L) >= 3 && type(L, 3) == LUA_TNUMBER {
+		max_dec = int(tonumber(L, 3))
+		user = &max_dec
+	}
+	pushboolean(L, wdg.text_filter_decimal(lua_to_str(L, 1), &buf, user) ? 1 : 0)
+	return 1
+}
+
+@(private = "package")
+l_filter_uppercase :: proc "c" (L: ^Lua_State) -> c.int {
+	context = odin_ctx_for_c(L)
+	proposed := lua_to_str(L, 2)
+	buf := make([dynamic]u8, 0, len(proposed), context.temp_allocator)
+	append(&buf, ..transmute([]u8)proposed)
+	_ = wdg.text_filter_uppercase(lua_to_str(L, 1), &buf, nil)
+	lua_push_str(L, string(buf[:]))
+	return 1
+}
+
 @(private = "file")
 l_text_input :: proc "c" (L: ^Lua_State) -> c.int {
 	context = odin_ctx_for_c(L)
@@ -137,8 +221,22 @@ l_text_input :: proc "c" (L: ^Lua_State) -> c.int {
 	k := lua_key(L, 1, ctx)
 	val := lua_to_str(L, 2)
 	topts: wdg.Text_Input_Opts
+	bridge: Luau_Filter_Bridge
+	has_filter := false
 	if gettop(L) >= 3 && type(L, 3) == LUA_TTABLE {
 		fill_from_luau(L, 3, ctx, &topts)
+		ft := getfield(L, 3, "on_filter")
+		if ft == LUA_TFUNCTION {
+			bridge = Luau_Filter_Bridge{L = L, fn_idx = gettop(L)}
+			topts.on_filter = luau_text_filter_trampoline
+			topts.filter_user = &bridge
+			has_filter = true
+		} else if ft != LUA_TNIL {
+			lua_pop(L, 1)
+			lua_raise(L, "wdg.text_input opts.on_filter must be a function")
+		} else {
+			lua_pop(L, 1)
+		}
 	}
 
 	st := bind.text_input_state(&rt.states, k)
@@ -149,6 +247,8 @@ l_text_input :: proc "c" (L: ^Lua_State) -> c.int {
 		st.anchor = st.head
 	}
 	out := wdg.text_input(ctx, k, {width = ui.fill()}, topts, st, loc = lua_loc(L))
+	if has_filter { lua_pop(L, 1) }
+	if len(bridge.err_msg) > 0 { lua_raise(L, bridge.err_msg) }
 	lua_push_str(L, string(st.text[:]))
 	pushboolean(L, out.changed ? 1 : 0)
 	pushboolean(L, out.committed ? 1 : 0)
@@ -972,6 +1072,10 @@ register_widget_bindings :: proc(rt: ^Runtime) {
 	register_fn(L, "slider", l_slider)
 	register_fn(L, "number_input", l_number_input)
 	register_fn(L, "text_input", l_text_input)
+	register_fn(L, "filter_digits", l_filter_digits)
+	register_fn(L, "filter_int", l_filter_int)
+	register_fn(L, "filter_decimal", l_filter_decimal)
+	register_fn(L, "filter_uppercase", l_filter_uppercase)
 	register_fn(L, "text", l_text)
 	register_fn(L, "badge", l_badge)
 	register_fn(L, "kbd", l_kbd)

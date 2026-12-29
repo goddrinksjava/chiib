@@ -25,25 +25,33 @@ Gradient :: struct {
 
 // Effect_Desc describes one effect leaf. For .Gradient the gradient field
 // is used; for .Backdrop_Blur, blur_radius is the blur radius in px and
-// tint is the straight linear frosted overlay.
+// tint is the straight linear frosted overlay. Optional `noise_amount` (> 0)
+// adds procedural grain/dither (when `noise_phase == 0`) or animated sparkle
+// alpha modulation (when `noise_phase != 0`).
 Effect_Desc :: struct {
-	kind:        r.Effect_Kind,
-	blur_radius: Px,
-	tint:        r.Color,
-	gradient:    Gradient,
+	kind:         r.Effect_Kind,
+	blur_radius:  Px,
+	tint:         r.Color,
+	gradient:     Gradient,
+	noise_amount: f32,
+	noise_scale:  f32,
+	noise_phase:  f32,
 }
 
 // Effect_Record is the frame-tree's copied form of an Effect_Desc; the
 // stops are stored in Frame_Tree.grad_stops at [stop_off, stop_off+stop_cnt).
 Effect_Record :: struct {
-	kind:        r.Effect_Kind,
-	blur_radius: Px,
-	tint:        r.Color,
-	grad_kind:   r.Gradient_Kind,
-	p0, p1:      Vec2,
-	corners:     [4]r.Color,
-	stop_off:    i32,
-	stop_cnt:    i32,
+	kind:         r.Effect_Kind,
+	blur_radius:  Px,
+	tint:         r.Color,
+	grad_kind:    r.Gradient_Kind,
+	p0, p1:       Vec2,
+	corners:      [4]r.Color,
+	stop_off:     i32,
+	stop_cnt:     i32,
+	noise_amount: f32,
+	noise_scale:  f32,
+	noise_phase:  f32,
 }
 
 // gradient_linear constructs a normalized linear gradient from p0 to p1.
@@ -62,9 +70,10 @@ gradient_corners :: proc(tl, tr, br, bl: r.Color) -> Gradient {
 	return {kind = .Four_Corner, corners = {tl, tr, br, bl}}
 }
 
-// effect_blur constructs a backdrop-blur effect with a straight linear tint.
-effect_blur :: proc(radius: Px, tint: r.Color = {}) -> Effect_Desc {
-	return {kind = .Backdrop_Blur, blur_radius = radius, tint = tint}
+// effect_blur constructs a backdrop-blur effect with a straight linear tint
+// and optional frosted-glass grain (`noise_amount` in [0, 1], 0 = off).
+effect_blur :: proc(radius: Px, tint: r.Color = {}, noise_amount: f32 = 0) -> Effect_Desc {
+	return {kind = .Backdrop_Blur, blur_radius = radius, tint = tint, noise_amount = noise_amount}
 }
 
 // attach_effect attaches an Effect_Desc (gradient or backdrop blur) to an
@@ -77,6 +86,9 @@ attach_effect :: proc(ctx: ^Context, node: i32, desc: Effect_Desc) {
 		kind = desc.kind,
 		blur_radius = desc.blur_radius,
 		tint = desc.tint,
+		noise_amount = desc.noise_amount,
+		noise_scale = desc.noise_scale,
+		noise_phase = desc.noise_phase,
 	}
 	if desc.kind == .Gradient {
 		g := desc.gradient

@@ -407,6 +407,9 @@ dl_effect :: proc(dl: ^Draw_List, rect: Rect, desc: Effect_Desc, radii: [4]f32 =
 	p := r.Effect_Payload{
 		kind = desc.kind,
 		radii = radii,
+		noise_amount = desc.noise_amount,
+		noise_scale = desc.noise_scale,
+		noise_phase = desc.noise_phase,
 	}
 	half := min(f32(rect.w), f32(rect.h)) * 0.5
 	for i in 0..<4 { p.radii[i] = clamp(p.radii[i], 0, half) }

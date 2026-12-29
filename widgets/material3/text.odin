@@ -18,13 +18,14 @@ Text_Opts :: struct {
 	no_select: bool,
 	hit:      ui.Hit_Mode,
 	sem:      ui.Sem_Opts,
-	color:    ui.Packed_Color,
-	font:     t.Font_Id,
-	weight:   u16,
+	color:     ui.Packed_Color,
+	font:      t.Font_Id,
+	font_size: f32, // logical dp; 0 inherits role size
+	weight:    u16,
 }
 
-// text declares a Material 3 text label using the built-in M3 type scale and
-// the active color scheme.
+// text declares a Material 3 text label using the active typography scale and
+// color scheme.
 text :: proc(
 	ctx: ^ui.Context,
 	content: string,
@@ -32,13 +33,14 @@ text :: proc(
 	opts: Text_Opts = {},
 	loc := #caller_location,
 ) -> i32 {
-	typography := DEFAULT_TYPOGRAPHY
+	typography := current_typography(ctx)
 	style := typography[role]
 	scheme := current_scheme(ctx)
 	color := opts.color != 0 ? opts.color : scheme.on_surface
 	weight := opts.weight != 0 ? opts.weight : style.weight
 	font := opts.font
 	if font == 0 { font = style.font }
+	fsz := opts.font_size > 0 ? opts.font_size : style.font_size
 	return ui.label(ctx, content, ui.Options{
 		key         = opts.key,
 		width       = opts.width,
@@ -53,7 +55,7 @@ text :: proc(
 		hit         = opts.hit,
 		sem         = opts.sem,
 		font        = font,
-		font_size   = ui.dp(ctx, style.font_size),
+		font_size   = ui.dp(ctx, fsz),
 		text_color  = color,
 		weight      = weight,
 		letter_spacing = f32(ui.dp(ctx, style.letter_spacing)),

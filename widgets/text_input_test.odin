@@ -1235,3 +1235,55 @@ test_text_input_leading_trailing_slots :: proc(t: ^testing.T) {
 	frame(&ctx, &sctx, 48)
 	testing.expect(t, sctx.cleared && len(st.text) == 0, "trailing clear slot clicks inside text_input")
 }
+
+@(test)
+test_text_input_on_filter :: proc(t: ^testing.T) {
+	ctx: ui.Context
+	ui.init(&ctx, context.allocator)
+	defer ui.destroy_context(&ctx)
+
+	st: Text_Input_State
+	defer text_input_state_destroy(&st)
+
+	K :: u64(0xF1173001)
+	max_dec := 2
+
+	step :: proc(ctx: ^ui.Context, st: ^Text_Input_State, opts: Text_Input_Opts, now: i64) -> Text_Input_Result {
+		ui.begin_frame(ctx, {300, 60}, 1, now)
+		ui.row(ctx, ui.Options{width = ui.sizing_fixed(300), height = ui.sizing_fixed(60)})
+		res := text_input(ctx, K, ui.Options{width = ui.sizing_fill(1), height = ui.sizing_fixed(30)}, opts, st)
+		ui.end(ctx)
+		_ = ui.end_frame(ctx)
+		return res
+	}
+
+	dec_opts := Text_Input_Opts{on_filter = text_filter_decimal, filter_user = &max_dec}
+	_ = step(&ctx, &st, dec_opts, 0)
+	cp := widget_center(&ctx, K)
+	ui.push_event(&ctx, ui.Event{kind = .Press, pos = cp, button = .Left})
+	_ = step(&ctx, &st, dec_opts, 16)
+	ui.push_event(&ctx, ui.Event{kind = .Release, pos = cp, button = .Left})
+	_ = step(&ctx, &st, dec_opts, 24)
+
+	// Valid decimal accepted.
+	ui.push_event(&ctx, ui.Event{kind = .Text, text = "12.34"})
+	r1 := step(&ctx, &st, dec_opts, 32)
+	testing.expect(t, r1.changed && string(st.text[:]) == "12.34", "valid 2-decimal number accepted")
+
+	// Extra decimal digit rejected and caret/changed rolled back.
+	ui.push_event(&ctx, ui.Event{kind = .Text, text = "5"})
+	r2 := step(&ctx, &st, dec_opts, 48)
+	testing.expect(t, !r2.changed && string(st.text[:]) == "12.34" && st.head == 5, "3rd decimal digit rejected")
+
+	// Non-numeric rejected.
+	ui.push_event(&ctx, ui.Event{kind = .Text, text = "a"})
+	r3 := step(&ctx, &st, dec_opts, 64)
+	testing.expect(t, !r3.changed && string(st.text[:]) == "12.34", "letter rejected by decimal filter")
+
+	// Uppercase transform mutates in place.
+	clear(&st.text); st.head = 0; st.anchor = 0
+	up_opts := Text_Input_Opts{on_filter = text_filter_uppercase}
+	ui.push_event(&ctx, ui.Event{kind = .Text, text = "abC9"})
+	r4 := step(&ctx, &st, up_opts, 80)
+	testing.expect(t, r4.changed && string(st.text[:]) == "ABC9", "uppercase filter transforms in place")
+}

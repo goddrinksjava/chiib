@@ -52,6 +52,7 @@ Toast_Style :: struct {
 	shadow_blur:   ui.Px,
 	shadow_dy:     ui.Px,
 	backdrop_blur: ui.Px,
+	backdrop_noise: f32,
 	font:          t.Font_Id,
 	font_size:     ui.Px,
 	body_size:     ui.Px,
@@ -82,6 +83,7 @@ toast_style_themed :: proc(ctx: ^ui.Context, theme: ^Theme) -> Toast_Style {
 		shadow_blur   = sh_blur,
 		shadow_dy     = sh_dy,
 		backdrop_blur = blur_px,
+		backdrop_noise = overlay_surface_noise(theme),
 		font          = theme.fonts.body,
 		font_size     = ui.dp(ctx, theme.text.body),
 		body_size     = ui.dp(ctx, theme.text.caption),
@@ -227,7 +229,7 @@ toasts :: proc(
 			cross = .Stretch,
 			layer = .Toast,
 		})
-		apply_overlay_backdrop(ctx, card, sty.body_bg, blur_k)
+		apply_overlay_backdrop(ctx, card, sty.body_bg, blur_k, sty.backdrop_noise * k)
 
 		// Left semantic tone strip.
 		ui.box(ctx, ui.Options{

@@ -185,9 +185,12 @@ Effect_Payload :: struct {
 	p0:       [2]f32,
 	p1:       [2]f32,
 	tint:     Color, // backdrop blur tint (straight linear)
-	stop_off: i32,
-	stop_cnt: i32,
-	corners:  [4]Color, // tl, tr, br, bl for Four_Corner
+	stop_off:     i32,
+	stop_cnt:     i32,
+	corners:      [4]Color, // tl, tr, br, bl for Four_Corner
+	noise_amount: f32,      // 0 = disabled; grain amplitude or sparkle alpha modulation
+	noise_scale:  f32,      // pixel cell size (<= 0 defaults to 1 px)
+	noise_phase:  f32,      // 0 = static grain/dither; non-zero = animated sparkle phase
 }
 
 // Custom_Payload is the side-table payload for Cmd_Tag.Custom.

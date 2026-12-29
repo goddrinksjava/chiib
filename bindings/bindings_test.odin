@@ -447,3 +447,84 @@ test_typed_proc_hides_trailing_rawptr_param :: proc(t: ^testing.T) {
 	testing.expect_value(t, err.message, "")
 	testing.expect_value(t, res[0].(string), "x:nil")
 }
+
+@(private = "file")
+Inout_Pair :: struct {
+	x: i32,
+	y: i32,
+}
+
+@(private = "file")
+inout_flip :: proc(val: ^bool) -> bool {
+	if val == nil { return false }
+	val^ = !val^
+	return true
+}
+
+@(private = "file")
+inout_bump_pair :: proc(p: ^Inout_Pair, dx: i32, opt_extra: ^i32 = nil) -> bool {
+	if p == nil { return false }
+	p.x += dx
+	if opt_extra != nil { p.y += opt_extra^; opt_extra^ = 0 }
+	return true
+}
+
+@(private = "file")
+inout_upper_buf :: proc(buf: ^[dynamic]u8) -> bool {
+	if buf == nil { return false }
+	for &b in buf^ {
+		if b >= 'a' && b <= 'z' { b -= 32 }
+	}
+	return true
+}
+
+@(test)
+test_typed_proc_inout_pointers_and_buffer :: proc(t: ^testing.T) {
+	reg: Registry
+	registry_init(&reg)
+	defer registry_destroy(&reg)
+	mod := register_module(&reg, "io")
+	p_flip := add_proc(mod, "flip", "Flips a bool in-out.", inout_flip)
+	p_pair := add_proc(mod, "bump", "Bumps a struct in-out.", inout_bump_pair)
+	p_buf := add_proc(mod, "upper", "Uppercases a byte buffer in-out.", inout_upper_buf)
+
+	// Spec & typedefs expose inner types and prepend mutated params to returns.
+	testing.expect_value(t, len(p_flip.spec.params), 1)
+	testing.expect_value(t, p_flip.spec.params[0].type_str, "boolean")
+	testing.expect_value(t, len(p_flip.spec.returns), 2)
+	testing.expect_value(t, p_flip.spec.returns[0].type_str, "boolean")
+	testing.expect_value(t, p_flip.spec.returns[1].type_str, "boolean")
+	testing.expect_value(t, p_buf.spec.params[0].type_str, "string")
+	testing.expect_value(t, p_buf.spec.returns[0].type_str, "string")
+
+	ss: State_Store
+	state_store_init(&ss)
+	defer state_store_destroy(&ss)
+	call := Call{state = &ss, cache = &reg.reflect, allocator = context.temp_allocator, registry = &reg, module = mod}
+
+	// ^bool in-out -> returns (flipped, true)
+	r1, e1 := p_flip.handler(&call, []plug.Value{false}, p_flip.call_user)
+	testing.expect_value(t, e1.message, "")
+	testing.expect_value(t, len(r1), 2)
+	testing.expect_value(t, r1[0].(bool), true)
+	testing.expect_value(t, r1[1].(bool), true)
+
+	// ^Struct in-out with omitted optional ^i32 -> only non-nil in-out returned
+	pair_in := make(map[string]plug.Value, 2, context.temp_allocator)
+	pair_in["x"] = i64(10)
+	pair_in["y"] = i64(20)
+	r2, e2 := p_pair.handler(&call, []plug.Value{pair_in, i64(5)}, p_pair.call_user)
+	testing.expect_value(t, e2.message, "")
+	testing.expect_value(t, len(r2), 2)
+	out_pair := r2[0].(map[string]plug.Value)
+	testing.expect_value(t, out_pair["x"].(i64), i64(15))
+	testing.expect_value(t, out_pair["y"].(i64), i64(20))
+	testing.expect_value(t, r2[1].(bool), true)
+
+	// ^[dynamic]u8 in-out -> string in, mutated string out
+	r3, e3 := p_buf.handler(&call, []plug.Value{"abC9"}, p_buf.call_user)
+	testing.expect_value(t, e3.message, "")
+	testing.expect_value(t, len(r3), 2)
+	testing.expect_value(t, r3[0].(string), "ABC9")
+	testing.expect_value(t, r3[1].(bool), true)
+}

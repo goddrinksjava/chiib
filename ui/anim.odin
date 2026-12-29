@@ -1,5 +1,7 @@
 package ui
 
+import "core:math"
+
 // Animation store + wakes.
 //
 // Lifetime is forget-if-unqueried-one-frame, deliberately: a key not
@@ -78,6 +80,100 @@ Anim_Entry_Ex :: struct {
 	eps:          f32,
 	touched:      u64,
 	just_born:    bool,
+}
+
+Spring_Entry_Ex :: struct {
+	key:       u64,
+	current:   f32,
+	velocity:  f32,
+	touched:   u64,
+	just_born: bool,
+}
+
+// spring_step advances a damped harmonic oscillator (unit mass) from
+// `(current, velocity)` toward `target` over `dt_ms` using the exact
+// analytical solution (unconditionally stable for any `dt_ms`). Snaps to
+// `(target, 0)` once within `eps`.
+spring_step :: proc(
+	current, velocity, target, stiffness, damping_ratio, eps, dt_ms: f32,
+) -> (next_val, next_vel: f32) {
+	if !(stiffness > 0) { return target, 0 }
+	if dt_ms <= 0 { return current, velocity }
+	x0 := current - target
+	v0 := velocity
+	if abs(x0) <= eps && abs(v0) <= eps * 10.0 {
+		return target, 0
+	}
+	dt := dt_ms * 0.001
+	omega := math.sqrt_f32(stiffness)
+	zeta := max(damping_ratio, f32(0.001))
+
+	x, v: f32
+	if zeta < 0.9999 {
+		// Underdamped
+		omega_d := omega * math.sqrt_f32(1.0 - zeta * zeta)
+		decay := math.exp_f32(-zeta * omega * dt)
+		cos_t := math.cos_f32(omega_d * dt)
+		sin_t := math.sin_f32(omega_d * dt)
+		a := x0
+		b := (v0 + zeta * omega * x0) / omega_d
+		x = decay * (a * cos_t + b * sin_t)
+		v = decay * ((b * omega_d - a * zeta * omega) * cos_t - (a * omega_d + b * zeta * omega) * sin_t)
+	} else if zeta <= 1.0001 {
+		// Critically damped
+		decay := math.exp_f32(-omega * dt)
+		a := x0
+		b := v0 + omega * x0
+		x = decay * (a + b * dt)
+		v = decay * (b - omega * (a + b * dt))
+	} else {
+		// Overdamped
+		sq := math.sqrt_f32(zeta * zeta - 1.0)
+		r1 := -omega * (zeta - sq)
+		r2 := -omega * (zeta + sq)
+		c2 := (v0 - r1 * x0) / (r2 - r1)
+		c1 := x0 - c2
+		e1 := math.exp_f32(r1 * dt)
+		e2 := math.exp_f32(r2 * dt)
+		x = c1 * e1 + c2 * e2
+		v = c1 * r1 * e1 + c2 * r2 * e2
+	}
+
+	if abs(x) <= eps && abs(v) <= eps * 10.0 {
+		return target, 0
+	}
+	return target + x, v
+}
+
+// spring returns the spring-animated value for `key`, born at `target` on
+// first query (no initial jump) and stepped toward it since. Respects
+// `ctx.motion_scale`.
+spring :: proc(ctx: ^Context, key: u64, target, stiffness, damping_ratio, eps: f32) -> f32 {
+	return spring_from(ctx, key, target, target, stiffness, damping_ratio, eps)
+}
+
+// spring_from is spring() born at `from` (entrance animations).
+spring_from :: proc(ctx: ^Context, key: u64, from, target, stiffness, damping_ratio, eps: f32) -> f32 {
+	e, _ := store_get_or_insert(&ctx.spring_table, &ctx.springs, key, Spring_Entry_Ex{key = key, just_born = true, touched = 0})
+	scale := ctx.motion_scale
+	if !(scale > 0) {
+		e.current = target
+		e.velocity = 0
+		e.touched = ctx.frame_no
+		e.just_born = false
+		return target
+	}
+	if e.just_born {
+		e.current = from
+		e.velocity = 0
+		e.just_born = false
+	}
+	if e.touched != ctx.frame_no {
+		e.current, e.velocity = spring_step(e.current, e.velocity, target, stiffness, damping_ratio, eps, f32(ctx.dt_ms) / scale)
+		e.touched = ctx.frame_no
+	}
+	if e.current != target || e.velocity != 0 { wake_next_frame(ctx) }
+	return e.current
 }
 
 // Shared open-addressed keyed store helpers used by both anims and ix_state.
@@ -204,6 +300,7 @@ anim_entry :: proc(ctx: ^Context, key: u64) -> ^Anim_Entry_Ex {
 
 anim_sweep_forgotten :: proc(ctx: ^Context) {
 	store_sweep_forgotten(&ctx.anim_table, &ctx.anims, ctx.frame_no)
+	store_sweep_forgotten(&ctx.spring_table, &ctx.springs, ctx.frame_no)
 }
 
 // dt_ms is the frame delta in ms (0 on first frame and after idle

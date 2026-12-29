@@ -83,6 +83,7 @@ Menu_Style :: struct {
 	shadow_blur:   ui.Px,
 	shadow_dy:     ui.Px,
 	backdrop_blur: ui.Px,
+	backdrop_noise: f32,
 }
 
 // menu_style_themed returns the look derived from theme, lengths scaled
@@ -113,6 +114,7 @@ menu_style_themed :: proc(ctx: ^ui.Context, theme: ^Theme) -> Menu_Style {
 		shadow_blur = sh_blur,
 		shadow_dy = sh_dy,
 		backdrop_blur = blur_px,
+		backdrop_noise = overlay_surface_noise(theme),
 	}
 }
 
@@ -174,7 +176,7 @@ menu :: proc(ctx: ^ui.Context, key: u64, at: Menu_At, items: []Menu_Item, style:
 	fopts.width.min = st.min_width
 	ui.push_alpha(ctx, k)
 	menu_node := ui.column(ctx, fopts)
-	apply_overlay_backdrop(ctx, menu_node, st.body_bg, blur_k)
+	apply_overlay_backdrop(ctx, menu_node, st.body_bg, blur_k, st.backdrop_noise * k)
 	ui.debug_name_static(ctx, "menu", menu_node, loc)
 
 	chosen := i32(-1)

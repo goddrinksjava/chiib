@@ -1400,3 +1400,149 @@ return {
 	testing.expectf(t, rerr.kind == Error_Kind.None, "scope render error: %s", rerr.message)
 	testing.expect_value(t, g_scope_depth, 0)
 }
+
+@(test)
+test_luau_text_filter_and_material3_extra_widgets :: proc(t: ^testing.T) {
+	rt: Runtime
+	testing.expect(t, init(&rt))
+	defer destroy(&rt)
+
+	src := `
+return {
+	init = function()
+		return {
+			amt = "",
+			code = "",
+			m3_val = "",
+			sw = false,
+			cb = false,
+			cb3 = "indeterminate",
+			sl = 0.5,
+			lo = 20,
+			hi = 80,
+			tab = 1,
+			drawer = 1,
+			drawer_open = true,
+			menu_open = true,
+			dt = { year = 2026, month = 12, day = 29 },
+			tm = { hour = 14, minute = 30 },
+		}
+	end,
+	frame = function(st)
+		-- Direct checks on built-in filter functions exposed to Luau
+		assert(wdg.filter_digits("", "123") == true)
+		assert(wdg.filter_digits("", "12a") == false)
+		assert(wdg.filter_int("", "-42") == true)
+		assert(wdg.filter_decimal("", "12.34", 2) == true)
+		assert(wdg.filter_decimal("", "12.345", 2) == false)
+		assert(wdg.filter_uppercase("", "abC") == "ABC")
+
+		-- text_input with Luau on_filter (reject & transform)
+		st.amt = wdg.text_input(ui.key("amt"), st.amt, {
+			on_filter = function(old, proposed)
+				return wdg.filter_decimal(old, proposed, 2)
+			end,
+		})
+		st.code = wdg.text_input(ui.key("code"), st.code, {
+			on_filter = wdg.filter_uppercase,
+		})
+
+		-- Material 3 scopes, size class, composability & new widgets
+		assert(material3.window_size_class() == "expanded")
+		material3.motion_scope("expressive", function()
+			material3.shapes_scope({ medium = 18 }, function()
+				material3.typography_scope({ body_large = { font_size = 17 } }, function()
+					material3.top_bar_scope(ui.key("tb"), "Demo", { show_back = true }, function()
+						material3.badge_dot()
+						material3.badge_count(120)
+					end)
+					local ib_key = ui.key("ib1")
+					material3.card(ui.key("c1"), "elevated", { clickable = true }, function()
+						material3.button_scope(ui.key("bs1"), "tonal", {}, function()
+							material3.text("Custom")
+						end)
+						material3.icon_button(ib_key, "filled", { icon = "plus", label = "Add" })
+						st.m3_val = material3.text_field(ui.key("tf1"), st.m3_val, "outlined", {
+							label = "Price",
+							prefix = "$",
+							max_length = 8,
+							on_filter = function(old, proposed)
+								return material3.filter_decimal(old, proposed, 2)
+							end,
+						})
+					end)
+					material3.list_tile_scope(ui.key("lt1"), { show_divider = true }, function()
+						st.sw = material3.toggle(ui.key("tg1"), "Dark", st.sw)
+					end)
+					st.cb = material3.checkbox(ui.key("cb1"), "Agree", st.cb)
+					st.cb3 = material3.checkbox_tristate(ui.key("cb3"), "All", st.cb3)
+					material3.radio(ui.key("rd1"), "Opt A", true)
+					st.sl = material3.slider(ui.key("sl1"), st.sl, { min = 0, max = 1, steps = 4 })
+					st.lo, st.hi = material3.range_slider(ui.key("rs1"), st.lo, st.hi, { min = 0, max = 100 })
+					material3.progress_linear(ui.key("pl1"), 0.5)
+					material3.progress_linear(ui.key("pl2"))
+					material3.progress_circular(ui.key("pc1"), 0.75)
+					material3.progress_circular(ui.key("pc2"))
+					material3.assist_chip(ui.key("ac1"), "Assist", { icon = "star", elevated = true })
+					material3.suggestion_chip(ui.key("sc1"), "Try")
+					material3.input_chip(ui.key("ic1"), "Tag", true, true)
+					st.tab = material3.tabs(ui.key("tabs1"), { { label = "One", icon = "home" }, "Two" }, st.tab, "primary")
+					st.drawer, _, st.drawer_open = material3.nav_drawer(ui.key("nd1"), { { label = "Inbox", badge = "2" } }, st.drawer, { open = st.drawer_open, variant = "standard", header = "Mail" })
+					local _picked
+					_picked, st.menu_open = material3.menu(ui.key("mn1"), ib_key, st.menu_open, { "Copy", { label = "Delete", divider_after = true } })
+					material3.tooltip(ui.key("tt1"), ib_key, "Add item", "Action", "rich")
+					st.dt = material3.date_picker(ui.key("dp1"), st.dt)
+					st.tm = material3.time_picker(ui.key("tp1"), st.tm, false)
+				end)
+			end)
+		end)
+	end,
+}
+`
+	mod_id, err := load_module(&rt, "m3_extra_test.luau", src)
+	testing.expectf(t, err.kind == Error_Kind.None, "load error: %s", err.message)
+
+	ctx: ui.Context
+	ui.init(&ctx, context.allocator)
+	defer ui.destroy_context(&ctx)
+
+	ui.begin_frame(&ctx, {900, 1000}, 1, 0)
+	ui.column(&ctx, ui.Options{key = ui.key_from(0, "host"), width = ui.fill(), height = ui.fill()})
+	rerr := render(&rt, &ctx, mod_id)
+	ui.end(&ctx)
+	testing.expect(t, ui.end_frame(&ctx) == .None)
+	testing.expectf(t, rerr.kind == Error_Kind.None, "render error: %s", rerr.message)
+
+	// Focus the `amt` text_input and verify Luau on_filter accepts "12.34" and rejects "5"
+	amt_key := ui.key(&ctx, "amt")
+	if r, ok := ui.last_rect(&ctx, amt_key); ok {
+		cp := ui.Vec2{r.x + r.w * 0.5, r.y + r.h * 0.5}
+		ui.push_event(&ctx, ui.Event{kind = .Press, pos = cp, button = .Left})
+		ui.begin_frame(&ctx, {900, 1000}, 1, 16)
+		ui.column(&ctx, ui.Options{key = ui.key_from(0, "host"), width = ui.fill(), height = ui.fill()})
+		_ = render(&rt, &ctx, mod_id)
+		ui.end(&ctx)
+		_ = ui.end_frame(&ctx)
+
+		ui.push_event(&ctx, ui.Event{kind = .Release, pos = cp, button = .Left})
+		ui.push_event(&ctx, ui.Event{kind = .Text, text = "12.34"})
+		ui.begin_frame(&ctx, {900, 1000}, 1, 32)
+		ui.column(&ctx, ui.Options{key = ui.key_from(0, "host"), width = ui.fill(), height = ui.fill()})
+		rerr2 := render(&rt, &ctx, mod_id)
+		ui.end(&ctx)
+		_ = ui.end_frame(&ctx)
+		testing.expectf(t, rerr2.kind == Error_Kind.None, "edit1 error: %s", rerr2.message)
+
+		st_amt := bind.text_input_state(&rt.states, amt_key)
+		testing.expect(t, string(st_amt.text[:]) == "12.34", "Luau decimal filter accepted 12.34")
+
+		ui.push_event(&ctx, ui.Event{kind = .Text, text = "5"})
+		ui.begin_frame(&ctx, {900, 1000}, 1, 48)
+		ui.column(&ctx, ui.Options{key = ui.key_from(0, "host"), width = ui.fill(), height = ui.fill()})
+		rerr3 := render(&rt, &ctx, mod_id)
+		ui.end(&ctx)
+		_ = ui.end_frame(&ctx)
+		testing.expectf(t, rerr3.kind == Error_Kind.None, "edit2 error: %s", rerr3.message)
+		testing.expect(t, string(st_amt.text[:]) == "12.34", "Luau decimal filter rejected 3rd decimal digit")
+	}
+}

@@ -9,7 +9,7 @@ import wdg "chiib:widgets"
 import m3 "chiib:widgets/material3"
 import pm "chiib:platform/mobile"
 
-@(private = "file")
+@(private = "package")
 resolve_lucide_icon :: proc(name: string) -> (wdg.Icon_Draw_Proc, rawptr) {
 	if id, ok := ic.by_name(name); ok {
 		return ic.draw_user, rawptr(uintptr(id))
@@ -721,6 +721,7 @@ register_material3_bindings :: proc(rt: ^Runtime) {
 	register_fn(L, "pull_to_refresh", l_mob_pull_to_refresh)
 	register_fn(L, "snackbar_show", l_mob_snackbar_show)
 	register_fn(L, "snackbar", l_mob_snackbar)
+	register_material3_extra_bindings(rt)
 	setglobal(L, "material3")
 	register_platform_mobile_bindings(L)
 }

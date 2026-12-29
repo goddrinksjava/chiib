@@ -21,6 +21,7 @@ test_theme_presets_and_chart_palette :: proc(tst: ^testing.T) {
 	for th in presets {
 		testing.expect(tst, th.colors.background != 0 && th.colors.surface != 0 && th.colors.on_surface != 0)
 		testing.expect(tst, th.overlay.blur_radius > 0 && th.overlay.surface_alpha > 0 && th.overlay.surface_alpha < 255)
+		testing.expect(tst, th.overlay.noise > 0 && th.overlay.noise <= 0.1, "default theme includes subtle frosted glass noise")
 		for col in th.colors.chart_palette {
 			testing.expect(tst, (u32(col) >> 24) == 255, "chart palette colors are opaque sRGB8")
 		}
@@ -48,10 +49,12 @@ test_overlay_backdrop_blur_toggle :: proc(tst: ^testing.T) {
 	testing.expect(tst, ui.end_frame(&ctx) == .None)
 
 	blur_idx := -1
+	blur_noise: f32 = 0
 	border_after_blur := false
 	for cmd, ci in ctx.cmds.cmds {
 		if cmd.tag == .Effect && ctx.cmds.effects[cmd.payload].kind == .Backdrop_Blur {
 			blur_idx = ci
+			blur_noise = ctx.cmds.effects[cmd.payload].noise_amount
 		} else if blur_idx >= 0 && cmd.tag == .Rect {
 			p := ctx.cmds.rects[cmd.payload]
 			if p.fill.a == 0 && p.border_w > 0 {
@@ -60,7 +63,30 @@ test_overlay_backdrop_blur_toggle :: proc(tst: ^testing.T) {
 		}
 	}
 	testing.expect(tst, blur_idx >= 0, "default theme emits Backdrop_Blur for modal")
+	testing.expect(tst, blur_noise > 0, "default frosted overlay emits subtle noise")
 	testing.expect(tst, border_after_blur, "modal border renders after Backdrop_Blur")
+
+	// Theme with noise = 0 keeps blur but emits noise_amount == 0.
+	clean := theme_dark()
+	clean.overlay.noise = 0
+	ui.begin_frame(&ctx, ui.Vec2{800, 600}, 1, 8)
+	theme_scope(&ctx, &clean)
+	ui.column(&ctx, ui.Options{key = K_HOST, width = ui.sizing_fixed(800), height = ui.sizing_fixed(600)})
+	if modal_begin(&ctx, K_MODAL, &mst) {
+		ui.box(&ctx, ui.Options{width = ui.sizing_fixed(100), height = ui.sizing_fixed(20)})
+		_ = modal_end(&ctx, K_MODAL)
+	}
+	ui.end(&ctx)
+	theme_scope_end(&ctx, &clean)
+	ui.end_frame(&ctx)
+
+	clean_noise: f32 = -1
+	for cmd in ctx.cmds.cmds {
+		if cmd.tag == .Effect && ctx.cmds.effects[cmd.payload].kind == .Backdrop_Blur {
+			clean_noise = ctx.cmds.effects[cmd.payload].noise_amount
+		}
+	}
+	testing.expect(tst, clean_noise == 0, "theme.overlay.noise = 0 disables blur grain")
 
 	// Opaque theme (blur_radius == 0) emits zero Backdrop_Blur effects.
 	opaque := theme_dark()

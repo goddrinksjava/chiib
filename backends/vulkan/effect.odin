@@ -276,7 +276,9 @@ bake_effect :: proc(b: ^Backend, cl: ^r.CmdList, c: ^r.Cmd, bake: Clip_Bake, fwd
 		grad := effect_make_grad(p, stops)
 		gidx := i32(len(b.bake_grads))
 		append(&b.bake_grads, grad)
-		head := effect_make_head(c.rect, radii, bake, fwd, has_xf, {0, 0, 0, 0}, {0, 0, 0, 0}, {0, 0, 0, 0})
+		noise_p := V4{clamp(p.noise_amount, 0, 1), max(p.noise_scale, 0), p.noise_phase, 0}
+		if !vk_fin4(noise_p) { noise_p = {0, 0, 0, 0} }
+		head := effect_make_head(c.rect, radii, bake, fwd, has_xf, {0, 0, 0, 0}, noise_p, {0, 0, 0, 0})
 		hidx := i32(len(b.bake_effect_heads))
 		append(&b.bake_effect_heads, head)
 		ridx := i32(len(b.effect_runs))
@@ -302,8 +304,10 @@ bake_effect :: proc(b: ^Backend, cl: ^r.CmdList, c: ^r.Cmd, bake: Clip_Bake, fwd
 			{1, 0, radius, sigma}, {0, 0, 0, 0}, {0, 0, 0, 0})
 		h1 := i32(len(b.bake_effect_heads))
 		append(&b.bake_effect_heads, head1)
+		noise_p := V4{clamp(p.noise_amount, 0, 1), max(p.noise_scale, 0), p.noise_phase, 0}
+		if !vk_fin4(noise_p) { noise_p = {0, 0, 0, 0} }
 		head2 := effect_make_head(c.rect, radii, bake, fwd, has_xf,
-			{0, 1, radius, sigma}, {0, 0, 0, 0}, {p.tint.r, p.tint.g, p.tint.b, p.tint.a})
+			{0, 1, radius, sigma}, noise_p, {p.tint.r, p.tint.g, p.tint.b, p.tint.a})
 		h2 := i32(len(b.bake_effect_heads))
 		append(&b.bake_effect_heads, head2)
 		ridx := i32(len(b.effect_runs))

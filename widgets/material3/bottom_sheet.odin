@@ -78,21 +78,26 @@ bottom_sheet_scope :: proc(
 	half_f := opts.half_frac > 0 ? opts.half_frac : 0.5
 	full_f := opts.full_frac > 0 ? opts.full_frac : 0.9
 	base_h := f32(ctx.avail.y) * (st.snap == .Full ? full_f : half_f)
-	sheet_h := max(base_h - st.drag_dy, f32(ui.dp(ctx, 120)))
+	open_k := clamp(spring_from(ctx, key ~ u64(0x4D335F5348454554), 0.0, 1.0, .Spatial_Default, 0.005), 0, 1)
+	sheet_h := max((base_h - st.drag_dy) * open_k, f32(ui.dp(ctx, 48)))
 
 	// Full-viewport scrim + bottom-aligned sheet container.
 	ui.column(ctx, ui.Options{
 		key       = scrim_key,
 		width     = ui.fixed(ctx.avail.x),
 		height    = ui.fixed(ctx.avail.y),
-		bg        = ui.rgba(0, 0, 0, 140),
+		bg        = ui.rgba(0, 0, 0, u8(140.0 * open_k)),
 		layer     = .Modal,
 		justify   = .End,
 		clickable = true,
 	})
+	sh := elevation_shadow(ctx, th, .Level3)
 	ui.column(ctx, ui.Options{
-		key       = key,
-		width     = ui.fill(),
+		key         = key,
+		width       = ui.fill(),
+		shadow      = sh.color,
+		shadow_blur = sh.blur,
+		shadow_dy   = -sh.dy,
 		height    = ui.fixed(ui.Px(sheet_h)),
 		bg        = th.surface_container_high,
 		radius    = ui.dp(ctx, 24),

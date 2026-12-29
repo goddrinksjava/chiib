@@ -219,7 +219,9 @@ Context :: struct {
 	glyph_dropped:    u64, // watermark: glyphs skipped on atlas exhaustion
 	last_resolved_alpha: f32, // declaration-order alpha diff baseline
 	anims:            [dynamic]Anim_Entry_Ex,
-	anim_table:       []i32, // open-addressing anim index table (idx+1)
+	anim_table:       []i32,
+	springs:          [dynamic]Spring_Entry_Ex,
+	spring_table:     []i32, // open-addressing anim index table (idx+1)
 	ix_table:         []i32, // open-addressing ix index table (idx+1)
 	clipboard:        [dynamic]u8,
 	primary:          [dynamic]u8, // primary selection (process-local)
@@ -667,7 +669,7 @@ destroy_context :: proc(ctx: ^Context) {
 	delete(ctx.profile_stack)
 	delete(ctx.open); delete(ctx.open_last); delete(ctx.frame_stack); delete(ctx.key_saves); delete(ctx.extensions)
 	for i in 0..<len(ctx.events) { free_owned_event_text(ctx, &ctx.events[i]) }
-	delete(ctx.events); delete(ctx.pointer_history); delete(ctx.ix); delete(ctx.ix_table); delete(ctx.anims); delete(ctx.anim_table); delete(ctx.clipboard); delete(ctx.primary); delete(ctx.mask_buf); delete(ctx.scroll_panels); delete(ctx.ime_preedit_text)
+	delete(ctx.events); delete(ctx.pointer_history); delete(ctx.ix); delete(ctx.ix_table); delete(ctx.anims); delete(ctx.anim_table); delete(ctx.springs); delete(ctx.spring_table); delete(ctx.clipboard); delete(ctx.primary); delete(ctx.mask_buf); delete(ctx.scroll_panels); delete(ctx.ime_preedit_text)
 	delete(ctx.regions_prev); delete(ctx.regions_building)
 	delete(ctx.area_spans_rec); delete(ctx.area.text)
 	delete(ctx.walk_alpha); delete(ctx.walk_clip); delete(ctx.walk_outer_clip); delete(ctx.walk_xform); delete(ctx.walk_order); delete(ctx.walk_frames); delete(ctx.xform_intern)

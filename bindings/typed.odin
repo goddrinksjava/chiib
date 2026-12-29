@@ -5,8 +5,13 @@ package bindings
 // Odin's type-erased procedure values (0..8 parameters, 0..4 results); keep
 // this in sync with the parameter/result limits documented on add_proc_typed.
 // A leading `^Call`/`^ui.Context` parameter and a trailing
-// `runtime.Source_Code_Location` parameter are injected from `Call` and are not
-// exposed to scripts.
+// `runtime.Source_Code_Location`/`rawptr` parameter are injected from `Call`
+// and are not exposed to scripts.
+//
+// Generic in_out pointer parameters (`^bool`, `^i32`, `^f32`, `^Struct`,
+// `^[dynamic]u8`) are decoded from script values into frame-local slots, passed
+// by pointer to Odin, and their mutated values are prepended to the returned
+// script tuple (omitted/nil script args stay nil and are not returned).
 
 import "base:intrinsics"
 import "base:runtime"
@@ -48,6 +53,28 @@ decode_arg :: proc($T: typeid, call: ^Call, args: []plug.Value, idx: int) -> (ou
 decode_value :: proc($T: typeid, call: ^Call, v: plug.Value) -> (out: T, ok: bool) {
 	when T == plug.Value {
 		return v, true
+	} else when intrinsics.type_is_pointer(T) && T != ^Call && T != ^ui.Context && T != rawptr {
+		if v == nil { return nil, true }
+		Inner :: intrinsics.type_elem_type(T)
+		slot := new(Inner, call.allocator)
+		when Inner == [dynamic]u8 {
+			if s, sok := plug.value_as_string(v); sok {
+				slot^ = make([dynamic]u8, len(s), call.allocator)
+				copy(slot^[:], transmute([]u8)s)
+				return T(slot), true
+			}
+			if bs, bok := v.([]u8); bok {
+				slot^ = make([dynamic]u8, len(bs), call.allocator)
+				copy(slot^[:], bs)
+				return T(slot), true
+			}
+			return nil, false
+		} else {
+			iv, iok := decode_value(Inner, call, v)
+			if !iok { return nil, false }
+			slot^ = iv
+			return T(slot), true
+		}
 	} else when T == bool {
 		b, bok := plug.value_as_bool(v)
 		return b, bok
@@ -75,7 +102,7 @@ decode_value :: proc($T: typeid, call: ^Call, v: plug.Value) -> (out: T, ok: boo
 		return ui.Packed_Color(u32(iv)), true
 	} else when intrinsics.type_is_enum(T) {
 		raw, eok := decode_enum_raw(type_info_of(T), v)
-		if !eok { return 0, false }
+		if !eok { return {}, false }
 		return T(raw), true
 	} else when intrinsics.type_is_slice(T) {
 		Elem :: intrinsics.type_elem_type(T)
@@ -135,6 +162,29 @@ decode_value :: proc($T: typeid, call: ^Call, v: plug.Value) -> (out: T, ok: boo
 }
 
 @(private)
+inout_count :: proc(val: $T) -> int {
+	when intrinsics.type_is_pointer(T) && T != ^Call && T != ^ui.Context && T != rawptr {
+		return val != nil ? 1 : 0
+	} else {
+		return 0
+	}
+}
+
+@(private)
+inout_write :: proc(res: []plug.Value, idx: ^int, call: ^Call, val: $T) {
+	when intrinsics.type_is_pointer(T) && T != ^Call && T != ^ui.Context && T != rawptr {
+		if val == nil { return }
+		Inner :: intrinsics.type_elem_type(T)
+		when Inner == [dynamic]u8 {
+			res[idx^] = strings.clone(string(val^[:]), call.allocator)
+		} else {
+			res[idx^] = to_value(val^, call.allocator, call.ctx)
+		}
+		idx^ += 1
+	}
+}
+
+@(private)
 make_typed_handler :: proc(fn: $F, allocator: mem.Allocator) -> (handler: Handler, holder: rawptr) {
 	h := new(Typed_Holder(F), allocator)
 	h.fn = fn
@@ -142,6 +192,7 @@ make_typed_handler :: proc(fn: $F, allocator: mem.Allocator) -> (handler: Handle
 	p: P = typed_trampoline
 	return cast(Handler)p, rawptr(h)
 }
+
 @(private)
 typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder($F)) -> (results: []plug.Value, err: Error) {
     h := holder
@@ -150,7 +201,7 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
     when NPARAMS == 0 {
         when NRETS == 0 {
             h.fn()
-            return nil, {}
+                return nil, {}
         }
         else when NRETS == 1 {
             R0 :: intrinsics.type_proc_return_type(F, 0)
@@ -233,6352 +284,9725 @@ typed_trampoline :: proc(call: ^Call, args: []plug.Value, holder: ^Typed_Holder(
         T0 :: intrinsics.type_proc_parameter_type(F, 0)
         when T0 == ^Call || T0 == ^ui.Context {
             when T0 == ^Call {
-        when NRETS == 0 {
-            h.fn(call)
-            return nil, {}
-        }
-        else when NRETS == 1 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            when R0 == Error {
-                e := h.fn(call)
-                if e.message != "" { return nil, e }
-                return nil, {}
+                when NRETS == 0 {
+                    h.fn(call)
+                        return nil, {}
+                }
+                else when NRETS == 1 {
+                    R0 :: intrinsics.type_proc_return_type(F, 0)
+                    when R0 == Error {
+                        e := h.fn(call)
+                        if e.message != "" { return nil, e }
+                        return nil, {}
+                    } else {
+                        v0 := h.fn(call)
+                        res := result_list(call, 1)
+                        res[0] = to_value(v0, call.allocator, call.ctx)
+                        return res, {}
+                    }
+                }
+                else when NRETS == 2 {
+                    R0 :: intrinsics.type_proc_return_type(F, 0)
+                    R1 :: intrinsics.type_proc_return_type(F, 1)
+                    when R1 == Error {
+                        v0, e := h.fn(call)
+                        if e.message != "" { return nil, e }
+                        res := result_list(call, 1)
+                        res[0] = to_value(v0, call.allocator, call.ctx)
+                        return res, {}
+                    } else {
+                        v0, v1 := h.fn(call)
+                        res := result_list(call, 2)
+                        res[0] = to_value(v0, call.allocator, call.ctx)
+                        res[1] = to_value(v1, call.allocator, call.ctx)
+                        return res, {}
+                    }
+                }
+                else when NRETS == 3 {
+                    R0 :: intrinsics.type_proc_return_type(F, 0)
+                    R1 :: intrinsics.type_proc_return_type(F, 1)
+                    R2 :: intrinsics.type_proc_return_type(F, 2)
+                    when R2 == Error {
+                        v0, v1, e := h.fn(call)
+                        if e.message != "" { return nil, e }
+                        res := result_list(call, 2)
+                        res[0] = to_value(v0, call.allocator, call.ctx)
+                        res[1] = to_value(v1, call.allocator, call.ctx)
+                        return res, {}
+                    } else {
+                        v0, v1, v2 := h.fn(call)
+                        res := result_list(call, 3)
+                        res[0] = to_value(v0, call.allocator, call.ctx)
+                        res[1] = to_value(v1, call.allocator, call.ctx)
+                        res[2] = to_value(v2, call.allocator, call.ctx)
+                        return res, {}
+                    }
+                }
+                else when NRETS == 4 {
+                    R0 :: intrinsics.type_proc_return_type(F, 0)
+                    R1 :: intrinsics.type_proc_return_type(F, 1)
+                    R2 :: intrinsics.type_proc_return_type(F, 2)
+                    R3 :: intrinsics.type_proc_return_type(F, 3)
+                    when R3 == Error {
+                        v0, v1, v2, e := h.fn(call)
+                        if e.message != "" { return nil, e }
+                        res := result_list(call, 3)
+                        res[0] = to_value(v0, call.allocator, call.ctx)
+                        res[1] = to_value(v1, call.allocator, call.ctx)
+                        res[2] = to_value(v2, call.allocator, call.ctx)
+                        return res, {}
+                    } else {
+                        v0, v1, v2, v3 := h.fn(call)
+                        res := result_list(call, 4)
+                        res[0] = to_value(v0, call.allocator, call.ctx)
+                        res[1] = to_value(v1, call.allocator, call.ctx)
+                        res[2] = to_value(v2, call.allocator, call.ctx)
+                        res[3] = to_value(v3, call.allocator, call.ctx)
+                        return res, {}
+                    }
+                }
+                else {
+                    return nil, Error{message = "bindings: typed procedure returns more than 4 values"}
+                }
             } else {
-                v0 := h.fn(call)
-                res := result_list(call, 1)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 2 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            when R1 == Error {
-                v0, e := h.fn(call)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 1)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1 := h.fn(call)
-                res := result_list(call, 2)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 3 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            R2 :: intrinsics.type_proc_return_type(F, 2)
-            when R2 == Error {
-                v0, v1, e := h.fn(call)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 2)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1, v2 := h.fn(call)
-                res := result_list(call, 3)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 4 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            R2 :: intrinsics.type_proc_return_type(F, 2)
-            R3 :: intrinsics.type_proc_return_type(F, 3)
-            when R3 == Error {
-                v0, v1, v2, e := h.fn(call)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 3)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1, v2, v3 := h.fn(call)
-                res := result_list(call, 4)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                res[3] = to_value(v3, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else {
-            return nil, Error{message = "bindings: typed procedure returns more than 4 values"}
-        }
-            } else {
-        when NRETS == 0 {
-            h.fn(call.ctx)
-            return nil, {}
-        }
-        else when NRETS == 1 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            when R0 == Error {
-                e := h.fn(call.ctx)
-                if e.message != "" { return nil, e }
-                return nil, {}
-            } else {
-                v0 := h.fn(call.ctx)
-                res := result_list(call, 1)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 2 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            when R1 == Error {
-                v0, e := h.fn(call.ctx)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 1)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1 := h.fn(call.ctx)
-                res := result_list(call, 2)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 3 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            R2 :: intrinsics.type_proc_return_type(F, 2)
-            when R2 == Error {
-                v0, v1, e := h.fn(call.ctx)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 2)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1, v2 := h.fn(call.ctx)
-                res := result_list(call, 3)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 4 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            R2 :: intrinsics.type_proc_return_type(F, 2)
-            R3 :: intrinsics.type_proc_return_type(F, 3)
-            when R3 == Error {
-                v0, v1, v2, e := h.fn(call.ctx)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 3)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1, v2, v3 := h.fn(call.ctx)
-                res := result_list(call, 4)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                res[3] = to_value(v3, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else {
-            return nil, Error{message = "bindings: typed procedure returns more than 4 values"}
-        }
+                when NRETS == 0 {
+                    h.fn(call.ctx)
+                        return nil, {}
+                }
+                else when NRETS == 1 {
+                    R0 :: intrinsics.type_proc_return_type(F, 0)
+                    when R0 == Error {
+                        e := h.fn(call.ctx)
+                        if e.message != "" { return nil, e }
+                        return nil, {}
+                    } else {
+                        v0 := h.fn(call.ctx)
+                        res := result_list(call, 1)
+                        res[0] = to_value(v0, call.allocator, call.ctx)
+                        return res, {}
+                    }
+                }
+                else when NRETS == 2 {
+                    R0 :: intrinsics.type_proc_return_type(F, 0)
+                    R1 :: intrinsics.type_proc_return_type(F, 1)
+                    when R1 == Error {
+                        v0, e := h.fn(call.ctx)
+                        if e.message != "" { return nil, e }
+                        res := result_list(call, 1)
+                        res[0] = to_value(v0, call.allocator, call.ctx)
+                        return res, {}
+                    } else {
+                        v0, v1 := h.fn(call.ctx)
+                        res := result_list(call, 2)
+                        res[0] = to_value(v0, call.allocator, call.ctx)
+                        res[1] = to_value(v1, call.allocator, call.ctx)
+                        return res, {}
+                    }
+                }
+                else when NRETS == 3 {
+                    R0 :: intrinsics.type_proc_return_type(F, 0)
+                    R1 :: intrinsics.type_proc_return_type(F, 1)
+                    R2 :: intrinsics.type_proc_return_type(F, 2)
+                    when R2 == Error {
+                        v0, v1, e := h.fn(call.ctx)
+                        if e.message != "" { return nil, e }
+                        res := result_list(call, 2)
+                        res[0] = to_value(v0, call.allocator, call.ctx)
+                        res[1] = to_value(v1, call.allocator, call.ctx)
+                        return res, {}
+                    } else {
+                        v0, v1, v2 := h.fn(call.ctx)
+                        res := result_list(call, 3)
+                        res[0] = to_value(v0, call.allocator, call.ctx)
+                        res[1] = to_value(v1, call.allocator, call.ctx)
+                        res[2] = to_value(v2, call.allocator, call.ctx)
+                        return res, {}
+                    }
+                }
+                else when NRETS == 4 {
+                    R0 :: intrinsics.type_proc_return_type(F, 0)
+                    R1 :: intrinsics.type_proc_return_type(F, 1)
+                    R2 :: intrinsics.type_proc_return_type(F, 2)
+                    R3 :: intrinsics.type_proc_return_type(F, 3)
+                    when R3 == Error {
+                        v0, v1, v2, e := h.fn(call.ctx)
+                        if e.message != "" { return nil, e }
+                        res := result_list(call, 3)
+                        res[0] = to_value(v0, call.allocator, call.ctx)
+                        res[1] = to_value(v1, call.allocator, call.ctx)
+                        res[2] = to_value(v2, call.allocator, call.ctx)
+                        return res, {}
+                    } else {
+                        v0, v1, v2, v3 := h.fn(call.ctx)
+                        res := result_list(call, 4)
+                        res[0] = to_value(v0, call.allocator, call.ctx)
+                        res[1] = to_value(v1, call.allocator, call.ctx)
+                        res[2] = to_value(v2, call.allocator, call.ctx)
+                        res[3] = to_value(v3, call.allocator, call.ctx)
+                        return res, {}
+                    }
+                }
+                else {
+                    return nil, Error{message = "bindings: typed procedure returns more than 4 values"}
+                }
             }
         } else {
             TL :: intrinsics.type_proc_parameter_type(F, 0)
             when TL == runtime.Source_Code_Location {
-        when NRETS == 0 {
-            h.fn(call.loc)
-            return nil, {}
-        }
-        else when NRETS == 1 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            when R0 == Error {
-                e := h.fn(call.loc)
-                if e.message != "" { return nil, e }
-                return nil, {}
-            } else {
-                v0 := h.fn(call.loc)
-                res := result_list(call, 1)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 2 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            when R1 == Error {
-                v0, e := h.fn(call.loc)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 1)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1 := h.fn(call.loc)
-                res := result_list(call, 2)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 3 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            R2 :: intrinsics.type_proc_return_type(F, 2)
-            when R2 == Error {
-                v0, v1, e := h.fn(call.loc)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 2)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1, v2 := h.fn(call.loc)
-                res := result_list(call, 3)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 4 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            R2 :: intrinsics.type_proc_return_type(F, 2)
-            R3 :: intrinsics.type_proc_return_type(F, 3)
-            when R3 == Error {
-                v0, v1, v2, e := h.fn(call.loc)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 3)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1, v2, v3 := h.fn(call.loc)
-                res := result_list(call, 4)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                res[3] = to_value(v3, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else {
-            return nil, Error{message = "bindings: typed procedure returns more than 4 values"}
-        }
+                when NRETS == 0 {
+                    h.fn(call.loc)
+                        return nil, {}
+                }
+                else when NRETS == 1 {
+                    R0 :: intrinsics.type_proc_return_type(F, 0)
+                    when R0 == Error {
+                        e := h.fn(call.loc)
+                        if e.message != "" { return nil, e }
+                        return nil, {}
+                    } else {
+                        v0 := h.fn(call.loc)
+                        res := result_list(call, 1)
+                        res[0] = to_value(v0, call.allocator, call.ctx)
+                        return res, {}
+                    }
+                }
+                else when NRETS == 2 {
+                    R0 :: intrinsics.type_proc_return_type(F, 0)
+                    R1 :: intrinsics.type_proc_return_type(F, 1)
+                    when R1 == Error {
+                        v0, e := h.fn(call.loc)
+                        if e.message != "" { return nil, e }
+                        res := result_list(call, 1)
+                        res[0] = to_value(v0, call.allocator, call.ctx)
+                        return res, {}
+                    } else {
+                        v0, v1 := h.fn(call.loc)
+                        res := result_list(call, 2)
+                        res[0] = to_value(v0, call.allocator, call.ctx)
+                        res[1] = to_value(v1, call.allocator, call.ctx)
+                        return res, {}
+                    }
+                }
+                else when NRETS == 3 {
+                    R0 :: intrinsics.type_proc_return_type(F, 0)
+                    R1 :: intrinsics.type_proc_return_type(F, 1)
+                    R2 :: intrinsics.type_proc_return_type(F, 2)
+                    when R2 == Error {
+                        v0, v1, e := h.fn(call.loc)
+                        if e.message != "" { return nil, e }
+                        res := result_list(call, 2)
+                        res[0] = to_value(v0, call.allocator, call.ctx)
+                        res[1] = to_value(v1, call.allocator, call.ctx)
+                        return res, {}
+                    } else {
+                        v0, v1, v2 := h.fn(call.loc)
+                        res := result_list(call, 3)
+                        res[0] = to_value(v0, call.allocator, call.ctx)
+                        res[1] = to_value(v1, call.allocator, call.ctx)
+                        res[2] = to_value(v2, call.allocator, call.ctx)
+                        return res, {}
+                    }
+                }
+                else when NRETS == 4 {
+                    R0 :: intrinsics.type_proc_return_type(F, 0)
+                    R1 :: intrinsics.type_proc_return_type(F, 1)
+                    R2 :: intrinsics.type_proc_return_type(F, 2)
+                    R3 :: intrinsics.type_proc_return_type(F, 3)
+                    when R3 == Error {
+                        v0, v1, v2, e := h.fn(call.loc)
+                        if e.message != "" { return nil, e }
+                        res := result_list(call, 3)
+                        res[0] = to_value(v0, call.allocator, call.ctx)
+                        res[1] = to_value(v1, call.allocator, call.ctx)
+                        res[2] = to_value(v2, call.allocator, call.ctx)
+                        return res, {}
+                    } else {
+                        v0, v1, v2, v3 := h.fn(call.loc)
+                        res := result_list(call, 4)
+                        res[0] = to_value(v0, call.allocator, call.ctx)
+                        res[1] = to_value(v1, call.allocator, call.ctx)
+                        res[2] = to_value(v2, call.allocator, call.ctx)
+                        res[3] = to_value(v3, call.allocator, call.ctx)
+                        return res, {}
+                    }
+                }
+                else {
+                    return nil, Error{message = "bindings: typed procedure returns more than 4 values"}
+                }
             } else when TL == rawptr {
-        when NRETS == 0 {
-            h.fn(nil)
-            return nil, {}
-        }
-        else when NRETS == 1 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            when R0 == Error {
-                e := h.fn(nil)
-                if e.message != "" { return nil, e }
-                return nil, {}
+                when NRETS == 0 {
+                    h.fn(call.user)
+                        return nil, {}
+                }
+                else when NRETS == 1 {
+                    R0 :: intrinsics.type_proc_return_type(F, 0)
+                    when R0 == Error {
+                        e := h.fn(call.user)
+                        if e.message != "" { return nil, e }
+                        return nil, {}
+                    } else {
+                        v0 := h.fn(call.user)
+                        res := result_list(call, 1)
+                        res[0] = to_value(v0, call.allocator, call.ctx)
+                        return res, {}
+                    }
+                }
+                else when NRETS == 2 {
+                    R0 :: intrinsics.type_proc_return_type(F, 0)
+                    R1 :: intrinsics.type_proc_return_type(F, 1)
+                    when R1 == Error {
+                        v0, e := h.fn(call.user)
+                        if e.message != "" { return nil, e }
+                        res := result_list(call, 1)
+                        res[0] = to_value(v0, call.allocator, call.ctx)
+                        return res, {}
+                    } else {
+                        v0, v1 := h.fn(call.user)
+                        res := result_list(call, 2)
+                        res[0] = to_value(v0, call.allocator, call.ctx)
+                        res[1] = to_value(v1, call.allocator, call.ctx)
+                        return res, {}
+                    }
+                }
+                else when NRETS == 3 {
+                    R0 :: intrinsics.type_proc_return_type(F, 0)
+                    R1 :: intrinsics.type_proc_return_type(F, 1)
+                    R2 :: intrinsics.type_proc_return_type(F, 2)
+                    when R2 == Error {
+                        v0, v1, e := h.fn(call.user)
+                        if e.message != "" { return nil, e }
+                        res := result_list(call, 2)
+                        res[0] = to_value(v0, call.allocator, call.ctx)
+                        res[1] = to_value(v1, call.allocator, call.ctx)
+                        return res, {}
+                    } else {
+                        v0, v1, v2 := h.fn(call.user)
+                        res := result_list(call, 3)
+                        res[0] = to_value(v0, call.allocator, call.ctx)
+                        res[1] = to_value(v1, call.allocator, call.ctx)
+                        res[2] = to_value(v2, call.allocator, call.ctx)
+                        return res, {}
+                    }
+                }
+                else when NRETS == 4 {
+                    R0 :: intrinsics.type_proc_return_type(F, 0)
+                    R1 :: intrinsics.type_proc_return_type(F, 1)
+                    R2 :: intrinsics.type_proc_return_type(F, 2)
+                    R3 :: intrinsics.type_proc_return_type(F, 3)
+                    when R3 == Error {
+                        v0, v1, v2, e := h.fn(call.user)
+                        if e.message != "" { return nil, e }
+                        res := result_list(call, 3)
+                        res[0] = to_value(v0, call.allocator, call.ctx)
+                        res[1] = to_value(v1, call.allocator, call.ctx)
+                        res[2] = to_value(v2, call.allocator, call.ctx)
+                        return res, {}
+                    } else {
+                        v0, v1, v2, v3 := h.fn(call.user)
+                        res := result_list(call, 4)
+                        res[0] = to_value(v0, call.allocator, call.ctx)
+                        res[1] = to_value(v1, call.allocator, call.ctx)
+                        res[2] = to_value(v2, call.allocator, call.ctx)
+                        res[3] = to_value(v3, call.allocator, call.ctx)
+                        return res, {}
+                    }
+                }
+                else {
+                    return nil, Error{message = "bindings: typed procedure returns more than 4 values"}
+                }
             } else {
-                v0 := h.fn(nil)
-                res := result_list(call, 1)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 2 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            when R1 == Error {
-                v0, e := h.fn(nil)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 1)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1 := h.fn(nil)
-                res := result_list(call, 2)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 3 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            R2 :: intrinsics.type_proc_return_type(F, 2)
-            when R2 == Error {
-                v0, v1, e := h.fn(nil)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 2)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1, v2 := h.fn(nil)
-                res := result_list(call, 3)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 4 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            R2 :: intrinsics.type_proc_return_type(F, 2)
-            R3 :: intrinsics.type_proc_return_type(F, 3)
-            when R3 == Error {
-                v0, v1, v2, e := h.fn(nil)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 3)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1, v2, v3 := h.fn(nil)
-                res := result_list(call, 4)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                res[3] = to_value(v3, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else {
-            return nil, Error{message = "bindings: typed procedure returns more than 4 values"}
-        }
-            } else {
-                A0 :: T0
-                a0, ok0 := decode_arg(A0, call, args, 0)
+                P0 :: intrinsics.type_proc_parameter_type(F, 0)
+                a0, ok0 := decode_arg(P0, call, args, 0)
                 if !ok0 { return nil, arg_error(0) }
-        when NRETS == 0 {
-            h.fn(a0)
-            return nil, {}
-        }
-        else when NRETS == 1 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            when R0 == Error {
-                e := h.fn(a0)
-                if e.message != "" { return nil, e }
-                return nil, {}
-            } else {
-                v0 := h.fn(a0)
-                res := result_list(call, 1)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 2 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            when R1 == Error {
-                v0, e := h.fn(a0)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 1)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1 := h.fn(a0)
-                res := result_list(call, 2)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 3 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            R2 :: intrinsics.type_proc_return_type(F, 2)
-            when R2 == Error {
-                v0, v1, e := h.fn(a0)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 2)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1, v2 := h.fn(a0)
-                res := result_list(call, 3)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 4 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            R2 :: intrinsics.type_proc_return_type(F, 2)
-            R3 :: intrinsics.type_proc_return_type(F, 3)
-            when R3 == Error {
-                v0, v1, v2, e := h.fn(a0)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 3)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1, v2, v3 := h.fn(a0)
-                res := result_list(call, 4)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                res[3] = to_value(v3, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else {
-            return nil, Error{message = "bindings: typed procedure returns more than 4 values"}
-        }
+                when NRETS == 0 {
+                    h.fn(a0)
+                        io_n := inout_count(a0)
+                        if io_n == 0 { return nil, {} }
+                        res := result_list(call, io_n)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        return res, {}
+                }
+                else when NRETS == 1 {
+                    R0 :: intrinsics.type_proc_return_type(F, 0)
+                    when R0 == Error {
+                        e := h.fn(a0)
+                        if e.message != "" { return nil, e }
+                        io_n := inout_count(a0)
+                        if io_n == 0 { return nil, {} }
+                        res := result_list(call, io_n)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        return res, {}
+                    } else {
+                        v0 := h.fn(a0)
+                        io_n := inout_count(a0)
+                        res := result_list(call, io_n + 1)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    }
+                }
+                else when NRETS == 2 {
+                    R0 :: intrinsics.type_proc_return_type(F, 0)
+                    R1 :: intrinsics.type_proc_return_type(F, 1)
+                    when R1 == Error {
+                        v0, e := h.fn(a0)
+                        if e.message != "" { return nil, e }
+                        io_n := inout_count(a0)
+                        res := result_list(call, io_n + 1)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    } else {
+                        v0, v1 := h.fn(a0)
+                        io_n := inout_count(a0)
+                        res := result_list(call, io_n + 2)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    }
+                }
+                else when NRETS == 3 {
+                    R0 :: intrinsics.type_proc_return_type(F, 0)
+                    R1 :: intrinsics.type_proc_return_type(F, 1)
+                    R2 :: intrinsics.type_proc_return_type(F, 2)
+                    when R2 == Error {
+                        v0, v1, e := h.fn(a0)
+                        if e.message != "" { return nil, e }
+                        io_n := inout_count(a0)
+                        res := result_list(call, io_n + 2)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    } else {
+                        v0, v1, v2 := h.fn(a0)
+                        io_n := inout_count(a0)
+                        res := result_list(call, io_n + 3)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    }
+                }
+                else when NRETS == 4 {
+                    R0 :: intrinsics.type_proc_return_type(F, 0)
+                    R1 :: intrinsics.type_proc_return_type(F, 1)
+                    R2 :: intrinsics.type_proc_return_type(F, 2)
+                    R3 :: intrinsics.type_proc_return_type(F, 3)
+                    when R3 == Error {
+                        v0, v1, v2, e := h.fn(a0)
+                        if e.message != "" { return nil, e }
+                        io_n := inout_count(a0)
+                        res := result_list(call, io_n + 3)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    } else {
+                        v0, v1, v2, v3 := h.fn(a0)
+                        io_n := inout_count(a0)
+                        res := result_list(call, io_n + 4)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v3, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    }
+                }
+                else {
+                    return nil, Error{message = "bindings: typed procedure returns more than 4 values"}
+                }
             }
         }
     }
     else when NPARAMS == 2 {
         T0 :: intrinsics.type_proc_parameter_type(F, 0)
-        T1 :: intrinsics.type_proc_parameter_type(F, 1)
         when T0 == ^Call || T0 == ^ui.Context {
-            TL :: intrinsics.type_proc_parameter_type(F, 1)
-            when TL == runtime.Source_Code_Location {
-                when T0 == ^Call {
-        when NRETS == 0 {
-            h.fn(call, call.loc)
-            return nil, {}
-        }
-        else when NRETS == 1 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            when R0 == Error {
-                e := h.fn(call, call.loc)
-                if e.message != "" { return nil, e }
-                return nil, {}
-            } else {
-                v0 := h.fn(call, call.loc)
-                res := result_list(call, 1)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 2 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            when R1 == Error {
-                v0, e := h.fn(call, call.loc)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 1)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1 := h.fn(call, call.loc)
-                res := result_list(call, 2)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 3 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            R2 :: intrinsics.type_proc_return_type(F, 2)
-            when R2 == Error {
-                v0, v1, e := h.fn(call, call.loc)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 2)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1, v2 := h.fn(call, call.loc)
-                res := result_list(call, 3)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 4 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            R2 :: intrinsics.type_proc_return_type(F, 2)
-            R3 :: intrinsics.type_proc_return_type(F, 3)
-            when R3 == Error {
-                v0, v1, v2, e := h.fn(call, call.loc)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 3)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1, v2, v3 := h.fn(call, call.loc)
-                res := result_list(call, 4)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                res[3] = to_value(v3, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else {
-            return nil, Error{message = "bindings: typed procedure returns more than 4 values"}
-        }
+            when T0 == ^Call {
+                TL :: intrinsics.type_proc_parameter_type(F, 1)
+                when TL == runtime.Source_Code_Location {
+                    when NRETS == 0 {
+                        h.fn(call, call.loc)
+                            return nil, {}
+                    }
+                    else when NRETS == 1 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        when R0 == Error {
+                            e := h.fn(call, call.loc)
+                            if e.message != "" { return nil, e }
+                            return nil, {}
+                        } else {
+                            v0 := h.fn(call, call.loc)
+                            res := result_list(call, 1)
+                            res[0] = to_value(v0, call.allocator, call.ctx)
+                            return res, {}
+                        }
+                    }
+                    else when NRETS == 2 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        R1 :: intrinsics.type_proc_return_type(F, 1)
+                        when R1 == Error {
+                            v0, e := h.fn(call, call.loc)
+                            if e.message != "" { return nil, e }
+                            res := result_list(call, 1)
+                            res[0] = to_value(v0, call.allocator, call.ctx)
+                            return res, {}
+                        } else {
+                            v0, v1 := h.fn(call, call.loc)
+                            res := result_list(call, 2)
+                            res[0] = to_value(v0, call.allocator, call.ctx)
+                            res[1] = to_value(v1, call.allocator, call.ctx)
+                            return res, {}
+                        }
+                    }
+                    else when NRETS == 3 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        R1 :: intrinsics.type_proc_return_type(F, 1)
+                        R2 :: intrinsics.type_proc_return_type(F, 2)
+                        when R2 == Error {
+                            v0, v1, e := h.fn(call, call.loc)
+                            if e.message != "" { return nil, e }
+                            res := result_list(call, 2)
+                            res[0] = to_value(v0, call.allocator, call.ctx)
+                            res[1] = to_value(v1, call.allocator, call.ctx)
+                            return res, {}
+                        } else {
+                            v0, v1, v2 := h.fn(call, call.loc)
+                            res := result_list(call, 3)
+                            res[0] = to_value(v0, call.allocator, call.ctx)
+                            res[1] = to_value(v1, call.allocator, call.ctx)
+                            res[2] = to_value(v2, call.allocator, call.ctx)
+                            return res, {}
+                        }
+                    }
+                    else when NRETS == 4 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        R1 :: intrinsics.type_proc_return_type(F, 1)
+                        R2 :: intrinsics.type_proc_return_type(F, 2)
+                        R3 :: intrinsics.type_proc_return_type(F, 3)
+                        when R3 == Error {
+                            v0, v1, v2, e := h.fn(call, call.loc)
+                            if e.message != "" { return nil, e }
+                            res := result_list(call, 3)
+                            res[0] = to_value(v0, call.allocator, call.ctx)
+                            res[1] = to_value(v1, call.allocator, call.ctx)
+                            res[2] = to_value(v2, call.allocator, call.ctx)
+                            return res, {}
+                        } else {
+                            v0, v1, v2, v3 := h.fn(call, call.loc)
+                            res := result_list(call, 4)
+                            res[0] = to_value(v0, call.allocator, call.ctx)
+                            res[1] = to_value(v1, call.allocator, call.ctx)
+                            res[2] = to_value(v2, call.allocator, call.ctx)
+                            res[3] = to_value(v3, call.allocator, call.ctx)
+                            return res, {}
+                        }
+                    }
+                    else {
+                        return nil, Error{message = "bindings: typed procedure returns more than 4 values"}
+                    }
+                } else when TL == rawptr {
+                    when NRETS == 0 {
+                        h.fn(call, call.user)
+                            return nil, {}
+                    }
+                    else when NRETS == 1 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        when R0 == Error {
+                            e := h.fn(call, call.user)
+                            if e.message != "" { return nil, e }
+                            return nil, {}
+                        } else {
+                            v0 := h.fn(call, call.user)
+                            res := result_list(call, 1)
+                            res[0] = to_value(v0, call.allocator, call.ctx)
+                            return res, {}
+                        }
+                    }
+                    else when NRETS == 2 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        R1 :: intrinsics.type_proc_return_type(F, 1)
+                        when R1 == Error {
+                            v0, e := h.fn(call, call.user)
+                            if e.message != "" { return nil, e }
+                            res := result_list(call, 1)
+                            res[0] = to_value(v0, call.allocator, call.ctx)
+                            return res, {}
+                        } else {
+                            v0, v1 := h.fn(call, call.user)
+                            res := result_list(call, 2)
+                            res[0] = to_value(v0, call.allocator, call.ctx)
+                            res[1] = to_value(v1, call.allocator, call.ctx)
+                            return res, {}
+                        }
+                    }
+                    else when NRETS == 3 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        R1 :: intrinsics.type_proc_return_type(F, 1)
+                        R2 :: intrinsics.type_proc_return_type(F, 2)
+                        when R2 == Error {
+                            v0, v1, e := h.fn(call, call.user)
+                            if e.message != "" { return nil, e }
+                            res := result_list(call, 2)
+                            res[0] = to_value(v0, call.allocator, call.ctx)
+                            res[1] = to_value(v1, call.allocator, call.ctx)
+                            return res, {}
+                        } else {
+                            v0, v1, v2 := h.fn(call, call.user)
+                            res := result_list(call, 3)
+                            res[0] = to_value(v0, call.allocator, call.ctx)
+                            res[1] = to_value(v1, call.allocator, call.ctx)
+                            res[2] = to_value(v2, call.allocator, call.ctx)
+                            return res, {}
+                        }
+                    }
+                    else when NRETS == 4 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        R1 :: intrinsics.type_proc_return_type(F, 1)
+                        R2 :: intrinsics.type_proc_return_type(F, 2)
+                        R3 :: intrinsics.type_proc_return_type(F, 3)
+                        when R3 == Error {
+                            v0, v1, v2, e := h.fn(call, call.user)
+                            if e.message != "" { return nil, e }
+                            res := result_list(call, 3)
+                            res[0] = to_value(v0, call.allocator, call.ctx)
+                            res[1] = to_value(v1, call.allocator, call.ctx)
+                            res[2] = to_value(v2, call.allocator, call.ctx)
+                            return res, {}
+                        } else {
+                            v0, v1, v2, v3 := h.fn(call, call.user)
+                            res := result_list(call, 4)
+                            res[0] = to_value(v0, call.allocator, call.ctx)
+                            res[1] = to_value(v1, call.allocator, call.ctx)
+                            res[2] = to_value(v2, call.allocator, call.ctx)
+                            res[3] = to_value(v3, call.allocator, call.ctx)
+                            return res, {}
+                        }
+                    }
+                    else {
+                        return nil, Error{message = "bindings: typed procedure returns more than 4 values"}
+                    }
                 } else {
-        when NRETS == 0 {
-            h.fn(call.ctx, call.loc)
-            return nil, {}
-        }
-        else when NRETS == 1 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            when R0 == Error {
-                e := h.fn(call.ctx, call.loc)
-                if e.message != "" { return nil, e }
-                return nil, {}
-            } else {
-                v0 := h.fn(call.ctx, call.loc)
-                res := result_list(call, 1)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 2 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            when R1 == Error {
-                v0, e := h.fn(call.ctx, call.loc)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 1)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1 := h.fn(call.ctx, call.loc)
-                res := result_list(call, 2)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 3 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            R2 :: intrinsics.type_proc_return_type(F, 2)
-            when R2 == Error {
-                v0, v1, e := h.fn(call.ctx, call.loc)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 2)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1, v2 := h.fn(call.ctx, call.loc)
-                res := result_list(call, 3)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 4 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            R2 :: intrinsics.type_proc_return_type(F, 2)
-            R3 :: intrinsics.type_proc_return_type(F, 3)
-            when R3 == Error {
-                v0, v1, v2, e := h.fn(call.ctx, call.loc)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 3)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1, v2, v3 := h.fn(call.ctx, call.loc)
-                res := result_list(call, 4)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                res[3] = to_value(v3, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else {
-            return nil, Error{message = "bindings: typed procedure returns more than 4 values"}
-        }
-                }
-            } else when TL == rawptr {
-                when T0 == ^Call {
-        when NRETS == 0 {
-            h.fn(call, nil)
-            return nil, {}
-        }
-        else when NRETS == 1 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            when R0 == Error {
-                e := h.fn(call, nil)
-                if e.message != "" { return nil, e }
-                return nil, {}
-            } else {
-                v0 := h.fn(call, nil)
-                res := result_list(call, 1)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 2 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            when R1 == Error {
-                v0, e := h.fn(call, nil)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 1)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1 := h.fn(call, nil)
-                res := result_list(call, 2)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 3 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            R2 :: intrinsics.type_proc_return_type(F, 2)
-            when R2 == Error {
-                v0, v1, e := h.fn(call, nil)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 2)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1, v2 := h.fn(call, nil)
-                res := result_list(call, 3)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 4 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            R2 :: intrinsics.type_proc_return_type(F, 2)
-            R3 :: intrinsics.type_proc_return_type(F, 3)
-            when R3 == Error {
-                v0, v1, v2, e := h.fn(call, nil)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 3)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1, v2, v3 := h.fn(call, nil)
-                res := result_list(call, 4)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                res[3] = to_value(v3, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else {
-            return nil, Error{message = "bindings: typed procedure returns more than 4 values"}
-        }
-                } else {
-        when NRETS == 0 {
-            h.fn(call.ctx, nil)
-            return nil, {}
-        }
-        else when NRETS == 1 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            when R0 == Error {
-                e := h.fn(call.ctx, nil)
-                if e.message != "" { return nil, e }
-                return nil, {}
-            } else {
-                v0 := h.fn(call.ctx, nil)
-                res := result_list(call, 1)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 2 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            when R1 == Error {
-                v0, e := h.fn(call.ctx, nil)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 1)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1 := h.fn(call.ctx, nil)
-                res := result_list(call, 2)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 3 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            R2 :: intrinsics.type_proc_return_type(F, 2)
-            when R2 == Error {
-                v0, v1, e := h.fn(call.ctx, nil)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 2)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1, v2 := h.fn(call.ctx, nil)
-                res := result_list(call, 3)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 4 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            R2 :: intrinsics.type_proc_return_type(F, 2)
-            R3 :: intrinsics.type_proc_return_type(F, 3)
-            when R3 == Error {
-                v0, v1, v2, e := h.fn(call.ctx, nil)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 3)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1, v2, v3 := h.fn(call.ctx, nil)
-                res := result_list(call, 4)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                res[3] = to_value(v3, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else {
-            return nil, Error{message = "bindings: typed procedure returns more than 4 values"}
-        }
+                    P1 :: intrinsics.type_proc_parameter_type(F, 1)
+                    a1, ok1 := decode_arg(P1, call, args, 0)
+                    if !ok1 { return nil, arg_error(0) }
+                    when NRETS == 0 {
+                        h.fn(call, a1)
+                            io_n := inout_count(a1)
+                            if io_n == 0 { return nil, {} }
+                            res := result_list(call, io_n)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            return res, {}
+                    }
+                    else when NRETS == 1 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        when R0 == Error {
+                            e := h.fn(call, a1)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1)
+                            if io_n == 0 { return nil, {} }
+                            res := result_list(call, io_n)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            return res, {}
+                        } else {
+                            v0 := h.fn(call, a1)
+                            io_n := inout_count(a1)
+                            res := result_list(call, io_n + 1)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else when NRETS == 2 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        R1 :: intrinsics.type_proc_return_type(F, 1)
+                        when R1 == Error {
+                            v0, e := h.fn(call, a1)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1)
+                            res := result_list(call, io_n + 1)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        } else {
+                            v0, v1 := h.fn(call, a1)
+                            io_n := inout_count(a1)
+                            res := result_list(call, io_n + 2)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else when NRETS == 3 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        R1 :: intrinsics.type_proc_return_type(F, 1)
+                        R2 :: intrinsics.type_proc_return_type(F, 2)
+                        when R2 == Error {
+                            v0, v1, e := h.fn(call, a1)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1)
+                            res := result_list(call, io_n + 2)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        } else {
+                            v0, v1, v2 := h.fn(call, a1)
+                            io_n := inout_count(a1)
+                            res := result_list(call, io_n + 3)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else when NRETS == 4 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        R1 :: intrinsics.type_proc_return_type(F, 1)
+                        R2 :: intrinsics.type_proc_return_type(F, 2)
+                        R3 :: intrinsics.type_proc_return_type(F, 3)
+                        when R3 == Error {
+                            v0, v1, v2, e := h.fn(call, a1)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1)
+                            res := result_list(call, io_n + 3)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        } else {
+                            v0, v1, v2, v3 := h.fn(call, a1)
+                            io_n := inout_count(a1)
+                            res := result_list(call, io_n + 4)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v3, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else {
+                        return nil, Error{message = "bindings: typed procedure returns more than 4 values"}
+                    }
                 }
             } else {
-                when T0 == ^Call {
-                    A0 :: T1
-                    a0, ok0 := decode_arg(A0, call, args, 0)
-                    if !ok0 { return nil, arg_error(0) }
-        when NRETS == 0 {
-            h.fn(call, a0)
-            return nil, {}
-        }
-        else when NRETS == 1 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            when R0 == Error {
-                e := h.fn(call, a0)
-                if e.message != "" { return nil, e }
-                return nil, {}
-            } else {
-                v0 := h.fn(call, a0)
-                res := result_list(call, 1)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 2 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            when R1 == Error {
-                v0, e := h.fn(call, a0)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 1)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1 := h.fn(call, a0)
-                res := result_list(call, 2)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 3 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            R2 :: intrinsics.type_proc_return_type(F, 2)
-            when R2 == Error {
-                v0, v1, e := h.fn(call, a0)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 2)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1, v2 := h.fn(call, a0)
-                res := result_list(call, 3)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 4 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            R2 :: intrinsics.type_proc_return_type(F, 2)
-            R3 :: intrinsics.type_proc_return_type(F, 3)
-            when R3 == Error {
-                v0, v1, v2, e := h.fn(call, a0)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 3)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1, v2, v3 := h.fn(call, a0)
-                res := result_list(call, 4)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                res[3] = to_value(v3, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else {
-            return nil, Error{message = "bindings: typed procedure returns more than 4 values"}
-        }
+                TL :: intrinsics.type_proc_parameter_type(F, 1)
+                when TL == runtime.Source_Code_Location {
+                    when NRETS == 0 {
+                        h.fn(call.ctx, call.loc)
+                            return nil, {}
+                    }
+                    else when NRETS == 1 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        when R0 == Error {
+                            e := h.fn(call.ctx, call.loc)
+                            if e.message != "" { return nil, e }
+                            return nil, {}
+                        } else {
+                            v0 := h.fn(call.ctx, call.loc)
+                            res := result_list(call, 1)
+                            res[0] = to_value(v0, call.allocator, call.ctx)
+                            return res, {}
+                        }
+                    }
+                    else when NRETS == 2 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        R1 :: intrinsics.type_proc_return_type(F, 1)
+                        when R1 == Error {
+                            v0, e := h.fn(call.ctx, call.loc)
+                            if e.message != "" { return nil, e }
+                            res := result_list(call, 1)
+                            res[0] = to_value(v0, call.allocator, call.ctx)
+                            return res, {}
+                        } else {
+                            v0, v1 := h.fn(call.ctx, call.loc)
+                            res := result_list(call, 2)
+                            res[0] = to_value(v0, call.allocator, call.ctx)
+                            res[1] = to_value(v1, call.allocator, call.ctx)
+                            return res, {}
+                        }
+                    }
+                    else when NRETS == 3 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        R1 :: intrinsics.type_proc_return_type(F, 1)
+                        R2 :: intrinsics.type_proc_return_type(F, 2)
+                        when R2 == Error {
+                            v0, v1, e := h.fn(call.ctx, call.loc)
+                            if e.message != "" { return nil, e }
+                            res := result_list(call, 2)
+                            res[0] = to_value(v0, call.allocator, call.ctx)
+                            res[1] = to_value(v1, call.allocator, call.ctx)
+                            return res, {}
+                        } else {
+                            v0, v1, v2 := h.fn(call.ctx, call.loc)
+                            res := result_list(call, 3)
+                            res[0] = to_value(v0, call.allocator, call.ctx)
+                            res[1] = to_value(v1, call.allocator, call.ctx)
+                            res[2] = to_value(v2, call.allocator, call.ctx)
+                            return res, {}
+                        }
+                    }
+                    else when NRETS == 4 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        R1 :: intrinsics.type_proc_return_type(F, 1)
+                        R2 :: intrinsics.type_proc_return_type(F, 2)
+                        R3 :: intrinsics.type_proc_return_type(F, 3)
+                        when R3 == Error {
+                            v0, v1, v2, e := h.fn(call.ctx, call.loc)
+                            if e.message != "" { return nil, e }
+                            res := result_list(call, 3)
+                            res[0] = to_value(v0, call.allocator, call.ctx)
+                            res[1] = to_value(v1, call.allocator, call.ctx)
+                            res[2] = to_value(v2, call.allocator, call.ctx)
+                            return res, {}
+                        } else {
+                            v0, v1, v2, v3 := h.fn(call.ctx, call.loc)
+                            res := result_list(call, 4)
+                            res[0] = to_value(v0, call.allocator, call.ctx)
+                            res[1] = to_value(v1, call.allocator, call.ctx)
+                            res[2] = to_value(v2, call.allocator, call.ctx)
+                            res[3] = to_value(v3, call.allocator, call.ctx)
+                            return res, {}
+                        }
+                    }
+                    else {
+                        return nil, Error{message = "bindings: typed procedure returns more than 4 values"}
+                    }
+                } else when TL == rawptr {
+                    when NRETS == 0 {
+                        h.fn(call.ctx, call.user)
+                            return nil, {}
+                    }
+                    else when NRETS == 1 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        when R0 == Error {
+                            e := h.fn(call.ctx, call.user)
+                            if e.message != "" { return nil, e }
+                            return nil, {}
+                        } else {
+                            v0 := h.fn(call.ctx, call.user)
+                            res := result_list(call, 1)
+                            res[0] = to_value(v0, call.allocator, call.ctx)
+                            return res, {}
+                        }
+                    }
+                    else when NRETS == 2 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        R1 :: intrinsics.type_proc_return_type(F, 1)
+                        when R1 == Error {
+                            v0, e := h.fn(call.ctx, call.user)
+                            if e.message != "" { return nil, e }
+                            res := result_list(call, 1)
+                            res[0] = to_value(v0, call.allocator, call.ctx)
+                            return res, {}
+                        } else {
+                            v0, v1 := h.fn(call.ctx, call.user)
+                            res := result_list(call, 2)
+                            res[0] = to_value(v0, call.allocator, call.ctx)
+                            res[1] = to_value(v1, call.allocator, call.ctx)
+                            return res, {}
+                        }
+                    }
+                    else when NRETS == 3 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        R1 :: intrinsics.type_proc_return_type(F, 1)
+                        R2 :: intrinsics.type_proc_return_type(F, 2)
+                        when R2 == Error {
+                            v0, v1, e := h.fn(call.ctx, call.user)
+                            if e.message != "" { return nil, e }
+                            res := result_list(call, 2)
+                            res[0] = to_value(v0, call.allocator, call.ctx)
+                            res[1] = to_value(v1, call.allocator, call.ctx)
+                            return res, {}
+                        } else {
+                            v0, v1, v2 := h.fn(call.ctx, call.user)
+                            res := result_list(call, 3)
+                            res[0] = to_value(v0, call.allocator, call.ctx)
+                            res[1] = to_value(v1, call.allocator, call.ctx)
+                            res[2] = to_value(v2, call.allocator, call.ctx)
+                            return res, {}
+                        }
+                    }
+                    else when NRETS == 4 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        R1 :: intrinsics.type_proc_return_type(F, 1)
+                        R2 :: intrinsics.type_proc_return_type(F, 2)
+                        R3 :: intrinsics.type_proc_return_type(F, 3)
+                        when R3 == Error {
+                            v0, v1, v2, e := h.fn(call.ctx, call.user)
+                            if e.message != "" { return nil, e }
+                            res := result_list(call, 3)
+                            res[0] = to_value(v0, call.allocator, call.ctx)
+                            res[1] = to_value(v1, call.allocator, call.ctx)
+                            res[2] = to_value(v2, call.allocator, call.ctx)
+                            return res, {}
+                        } else {
+                            v0, v1, v2, v3 := h.fn(call.ctx, call.user)
+                            res := result_list(call, 4)
+                            res[0] = to_value(v0, call.allocator, call.ctx)
+                            res[1] = to_value(v1, call.allocator, call.ctx)
+                            res[2] = to_value(v2, call.allocator, call.ctx)
+                            res[3] = to_value(v3, call.allocator, call.ctx)
+                            return res, {}
+                        }
+                    }
+                    else {
+                        return nil, Error{message = "bindings: typed procedure returns more than 4 values"}
+                    }
                 } else {
-                    A0 :: T1
-                    a0, ok0 := decode_arg(A0, call, args, 0)
-                    if !ok0 { return nil, arg_error(0) }
-        when NRETS == 0 {
-            h.fn(call.ctx, a0)
-            return nil, {}
-        }
-        else when NRETS == 1 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            when R0 == Error {
-                e := h.fn(call.ctx, a0)
-                if e.message != "" { return nil, e }
-                return nil, {}
-            } else {
-                v0 := h.fn(call.ctx, a0)
-                res := result_list(call, 1)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 2 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            when R1 == Error {
-                v0, e := h.fn(call.ctx, a0)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 1)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1 := h.fn(call.ctx, a0)
-                res := result_list(call, 2)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 3 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            R2 :: intrinsics.type_proc_return_type(F, 2)
-            when R2 == Error {
-                v0, v1, e := h.fn(call.ctx, a0)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 2)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1, v2 := h.fn(call.ctx, a0)
-                res := result_list(call, 3)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 4 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            R2 :: intrinsics.type_proc_return_type(F, 2)
-            R3 :: intrinsics.type_proc_return_type(F, 3)
-            when R3 == Error {
-                v0, v1, v2, e := h.fn(call.ctx, a0)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 3)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1, v2, v3 := h.fn(call.ctx, a0)
-                res := result_list(call, 4)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                res[3] = to_value(v3, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else {
-            return nil, Error{message = "bindings: typed procedure returns more than 4 values"}
-        }
+                    P1 :: intrinsics.type_proc_parameter_type(F, 1)
+                    a1, ok1 := decode_arg(P1, call, args, 0)
+                    if !ok1 { return nil, arg_error(0) }
+                    when NRETS == 0 {
+                        h.fn(call.ctx, a1)
+                            io_n := inout_count(a1)
+                            if io_n == 0 { return nil, {} }
+                            res := result_list(call, io_n)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            return res, {}
+                    }
+                    else when NRETS == 1 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        when R0 == Error {
+                            e := h.fn(call.ctx, a1)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1)
+                            if io_n == 0 { return nil, {} }
+                            res := result_list(call, io_n)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            return res, {}
+                        } else {
+                            v0 := h.fn(call.ctx, a1)
+                            io_n := inout_count(a1)
+                            res := result_list(call, io_n + 1)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else when NRETS == 2 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        R1 :: intrinsics.type_proc_return_type(F, 1)
+                        when R1 == Error {
+                            v0, e := h.fn(call.ctx, a1)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1)
+                            res := result_list(call, io_n + 1)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        } else {
+                            v0, v1 := h.fn(call.ctx, a1)
+                            io_n := inout_count(a1)
+                            res := result_list(call, io_n + 2)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else when NRETS == 3 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        R1 :: intrinsics.type_proc_return_type(F, 1)
+                        R2 :: intrinsics.type_proc_return_type(F, 2)
+                        when R2 == Error {
+                            v0, v1, e := h.fn(call.ctx, a1)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1)
+                            res := result_list(call, io_n + 2)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        } else {
+                            v0, v1, v2 := h.fn(call.ctx, a1)
+                            io_n := inout_count(a1)
+                            res := result_list(call, io_n + 3)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else when NRETS == 4 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        R1 :: intrinsics.type_proc_return_type(F, 1)
+                        R2 :: intrinsics.type_proc_return_type(F, 2)
+                        R3 :: intrinsics.type_proc_return_type(F, 3)
+                        when R3 == Error {
+                            v0, v1, v2, e := h.fn(call.ctx, a1)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1)
+                            res := result_list(call, io_n + 3)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        } else {
+                            v0, v1, v2, v3 := h.fn(call.ctx, a1)
+                            io_n := inout_count(a1)
+                            res := result_list(call, io_n + 4)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v3, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else {
+                        return nil, Error{message = "bindings: typed procedure returns more than 4 values"}
+                    }
                 }
             }
         } else {
             TL :: intrinsics.type_proc_parameter_type(F, 1)
             when TL == runtime.Source_Code_Location {
-                A0 :: T0
-                a0, ok0 := decode_arg(A0, call, args, 0)
+                P0 :: intrinsics.type_proc_parameter_type(F, 0)
+                a0, ok0 := decode_arg(P0, call, args, 0)
                 if !ok0 { return nil, arg_error(0) }
-        when NRETS == 0 {
-            h.fn(a0, call.loc)
-            return nil, {}
-        }
-        else when NRETS == 1 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            when R0 == Error {
-                e := h.fn(a0, call.loc)
-                if e.message != "" { return nil, e }
-                return nil, {}
-            } else {
-                v0 := h.fn(a0, call.loc)
-                res := result_list(call, 1)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 2 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            when R1 == Error {
-                v0, e := h.fn(a0, call.loc)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 1)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1 := h.fn(a0, call.loc)
-                res := result_list(call, 2)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 3 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            R2 :: intrinsics.type_proc_return_type(F, 2)
-            when R2 == Error {
-                v0, v1, e := h.fn(a0, call.loc)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 2)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1, v2 := h.fn(a0, call.loc)
-                res := result_list(call, 3)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 4 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            R2 :: intrinsics.type_proc_return_type(F, 2)
-            R3 :: intrinsics.type_proc_return_type(F, 3)
-            when R3 == Error {
-                v0, v1, v2, e := h.fn(a0, call.loc)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 3)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1, v2, v3 := h.fn(a0, call.loc)
-                res := result_list(call, 4)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                res[3] = to_value(v3, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else {
-            return nil, Error{message = "bindings: typed procedure returns more than 4 values"}
-        }
+                when NRETS == 0 {
+                    h.fn(a0, call.loc)
+                        io_n := inout_count(a0)
+                        if io_n == 0 { return nil, {} }
+                        res := result_list(call, io_n)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        return res, {}
+                }
+                else when NRETS == 1 {
+                    R0 :: intrinsics.type_proc_return_type(F, 0)
+                    when R0 == Error {
+                        e := h.fn(a0, call.loc)
+                        if e.message != "" { return nil, e }
+                        io_n := inout_count(a0)
+                        if io_n == 0 { return nil, {} }
+                        res := result_list(call, io_n)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        return res, {}
+                    } else {
+                        v0 := h.fn(a0, call.loc)
+                        io_n := inout_count(a0)
+                        res := result_list(call, io_n + 1)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    }
+                }
+                else when NRETS == 2 {
+                    R0 :: intrinsics.type_proc_return_type(F, 0)
+                    R1 :: intrinsics.type_proc_return_type(F, 1)
+                    when R1 == Error {
+                        v0, e := h.fn(a0, call.loc)
+                        if e.message != "" { return nil, e }
+                        io_n := inout_count(a0)
+                        res := result_list(call, io_n + 1)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    } else {
+                        v0, v1 := h.fn(a0, call.loc)
+                        io_n := inout_count(a0)
+                        res := result_list(call, io_n + 2)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    }
+                }
+                else when NRETS == 3 {
+                    R0 :: intrinsics.type_proc_return_type(F, 0)
+                    R1 :: intrinsics.type_proc_return_type(F, 1)
+                    R2 :: intrinsics.type_proc_return_type(F, 2)
+                    when R2 == Error {
+                        v0, v1, e := h.fn(a0, call.loc)
+                        if e.message != "" { return nil, e }
+                        io_n := inout_count(a0)
+                        res := result_list(call, io_n + 2)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    } else {
+                        v0, v1, v2 := h.fn(a0, call.loc)
+                        io_n := inout_count(a0)
+                        res := result_list(call, io_n + 3)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    }
+                }
+                else when NRETS == 4 {
+                    R0 :: intrinsics.type_proc_return_type(F, 0)
+                    R1 :: intrinsics.type_proc_return_type(F, 1)
+                    R2 :: intrinsics.type_proc_return_type(F, 2)
+                    R3 :: intrinsics.type_proc_return_type(F, 3)
+                    when R3 == Error {
+                        v0, v1, v2, e := h.fn(a0, call.loc)
+                        if e.message != "" { return nil, e }
+                        io_n := inout_count(a0)
+                        res := result_list(call, io_n + 3)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    } else {
+                        v0, v1, v2, v3 := h.fn(a0, call.loc)
+                        io_n := inout_count(a0)
+                        res := result_list(call, io_n + 4)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v3, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    }
+                }
+                else {
+                    return nil, Error{message = "bindings: typed procedure returns more than 4 values"}
+                }
             } else when TL == rawptr {
-                A0 :: T0
-                a0, ok0 := decode_arg(A0, call, args, 0)
+                P0 :: intrinsics.type_proc_parameter_type(F, 0)
+                a0, ok0 := decode_arg(P0, call, args, 0)
                 if !ok0 { return nil, arg_error(0) }
-        when NRETS == 0 {
-            h.fn(a0, nil)
-            return nil, {}
-        }
-        else when NRETS == 1 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            when R0 == Error {
-                e := h.fn(a0, nil)
-                if e.message != "" { return nil, e }
-                return nil, {}
+                when NRETS == 0 {
+                    h.fn(a0, call.user)
+                        io_n := inout_count(a0)
+                        if io_n == 0 { return nil, {} }
+                        res := result_list(call, io_n)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        return res, {}
+                }
+                else when NRETS == 1 {
+                    R0 :: intrinsics.type_proc_return_type(F, 0)
+                    when R0 == Error {
+                        e := h.fn(a0, call.user)
+                        if e.message != "" { return nil, e }
+                        io_n := inout_count(a0)
+                        if io_n == 0 { return nil, {} }
+                        res := result_list(call, io_n)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        return res, {}
+                    } else {
+                        v0 := h.fn(a0, call.user)
+                        io_n := inout_count(a0)
+                        res := result_list(call, io_n + 1)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    }
+                }
+                else when NRETS == 2 {
+                    R0 :: intrinsics.type_proc_return_type(F, 0)
+                    R1 :: intrinsics.type_proc_return_type(F, 1)
+                    when R1 == Error {
+                        v0, e := h.fn(a0, call.user)
+                        if e.message != "" { return nil, e }
+                        io_n := inout_count(a0)
+                        res := result_list(call, io_n + 1)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    } else {
+                        v0, v1 := h.fn(a0, call.user)
+                        io_n := inout_count(a0)
+                        res := result_list(call, io_n + 2)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    }
+                }
+                else when NRETS == 3 {
+                    R0 :: intrinsics.type_proc_return_type(F, 0)
+                    R1 :: intrinsics.type_proc_return_type(F, 1)
+                    R2 :: intrinsics.type_proc_return_type(F, 2)
+                    when R2 == Error {
+                        v0, v1, e := h.fn(a0, call.user)
+                        if e.message != "" { return nil, e }
+                        io_n := inout_count(a0)
+                        res := result_list(call, io_n + 2)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    } else {
+                        v0, v1, v2 := h.fn(a0, call.user)
+                        io_n := inout_count(a0)
+                        res := result_list(call, io_n + 3)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    }
+                }
+                else when NRETS == 4 {
+                    R0 :: intrinsics.type_proc_return_type(F, 0)
+                    R1 :: intrinsics.type_proc_return_type(F, 1)
+                    R2 :: intrinsics.type_proc_return_type(F, 2)
+                    R3 :: intrinsics.type_proc_return_type(F, 3)
+                    when R3 == Error {
+                        v0, v1, v2, e := h.fn(a0, call.user)
+                        if e.message != "" { return nil, e }
+                        io_n := inout_count(a0)
+                        res := result_list(call, io_n + 3)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    } else {
+                        v0, v1, v2, v3 := h.fn(a0, call.user)
+                        io_n := inout_count(a0)
+                        res := result_list(call, io_n + 4)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v3, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    }
+                }
+                else {
+                    return nil, Error{message = "bindings: typed procedure returns more than 4 values"}
+                }
             } else {
-                v0 := h.fn(a0, nil)
-                res := result_list(call, 1)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 2 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            when R1 == Error {
-                v0, e := h.fn(a0, nil)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 1)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1 := h.fn(a0, nil)
-                res := result_list(call, 2)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 3 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            R2 :: intrinsics.type_proc_return_type(F, 2)
-            when R2 == Error {
-                v0, v1, e := h.fn(a0, nil)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 2)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1, v2 := h.fn(a0, nil)
-                res := result_list(call, 3)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 4 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            R2 :: intrinsics.type_proc_return_type(F, 2)
-            R3 :: intrinsics.type_proc_return_type(F, 3)
-            when R3 == Error {
-                v0, v1, v2, e := h.fn(a0, nil)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 3)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1, v2, v3 := h.fn(a0, nil)
-                res := result_list(call, 4)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                res[3] = to_value(v3, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else {
-            return nil, Error{message = "bindings: typed procedure returns more than 4 values"}
-        }
-            } else {
-                A0 :: T0
-                a0, ok0 := decode_arg(A0, call, args, 0)
+                P0 :: intrinsics.type_proc_parameter_type(F, 0)
+                a0, ok0 := decode_arg(P0, call, args, 0)
                 if !ok0 { return nil, arg_error(0) }
-                A1 :: T1
-                a1, ok1 := decode_arg(A1, call, args, 1)
+                P1 :: intrinsics.type_proc_parameter_type(F, 1)
+                a1, ok1 := decode_arg(P1, call, args, 1)
                 if !ok1 { return nil, arg_error(1) }
-        when NRETS == 0 {
-            h.fn(a0, a1)
-            return nil, {}
-        }
-        else when NRETS == 1 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            when R0 == Error {
-                e := h.fn(a0, a1)
-                if e.message != "" { return nil, e }
-                return nil, {}
-            } else {
-                v0 := h.fn(a0, a1)
-                res := result_list(call, 1)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 2 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            when R1 == Error {
-                v0, e := h.fn(a0, a1)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 1)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1 := h.fn(a0, a1)
-                res := result_list(call, 2)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 3 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            R2 :: intrinsics.type_proc_return_type(F, 2)
-            when R2 == Error {
-                v0, v1, e := h.fn(a0, a1)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 2)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1, v2 := h.fn(a0, a1)
-                res := result_list(call, 3)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 4 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            R2 :: intrinsics.type_proc_return_type(F, 2)
-            R3 :: intrinsics.type_proc_return_type(F, 3)
-            when R3 == Error {
-                v0, v1, v2, e := h.fn(a0, a1)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 3)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1, v2, v3 := h.fn(a0, a1)
-                res := result_list(call, 4)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                res[3] = to_value(v3, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else {
-            return nil, Error{message = "bindings: typed procedure returns more than 4 values"}
-        }
+                when NRETS == 0 {
+                    h.fn(a0, a1)
+                        io_n := inout_count(a0) + inout_count(a1)
+                        if io_n == 0 { return nil, {} }
+                        res := result_list(call, io_n)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        return res, {}
+                }
+                else when NRETS == 1 {
+                    R0 :: intrinsics.type_proc_return_type(F, 0)
+                    when R0 == Error {
+                        e := h.fn(a0, a1)
+                        if e.message != "" { return nil, e }
+                        io_n := inout_count(a0) + inout_count(a1)
+                        if io_n == 0 { return nil, {} }
+                        res := result_list(call, io_n)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        return res, {}
+                    } else {
+                        v0 := h.fn(a0, a1)
+                        io_n := inout_count(a0) + inout_count(a1)
+                        res := result_list(call, io_n + 1)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    }
+                }
+                else when NRETS == 2 {
+                    R0 :: intrinsics.type_proc_return_type(F, 0)
+                    R1 :: intrinsics.type_proc_return_type(F, 1)
+                    when R1 == Error {
+                        v0, e := h.fn(a0, a1)
+                        if e.message != "" { return nil, e }
+                        io_n := inout_count(a0) + inout_count(a1)
+                        res := result_list(call, io_n + 1)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    } else {
+                        v0, v1 := h.fn(a0, a1)
+                        io_n := inout_count(a0) + inout_count(a1)
+                        res := result_list(call, io_n + 2)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    }
+                }
+                else when NRETS == 3 {
+                    R0 :: intrinsics.type_proc_return_type(F, 0)
+                    R1 :: intrinsics.type_proc_return_type(F, 1)
+                    R2 :: intrinsics.type_proc_return_type(F, 2)
+                    when R2 == Error {
+                        v0, v1, e := h.fn(a0, a1)
+                        if e.message != "" { return nil, e }
+                        io_n := inout_count(a0) + inout_count(a1)
+                        res := result_list(call, io_n + 2)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    } else {
+                        v0, v1, v2 := h.fn(a0, a1)
+                        io_n := inout_count(a0) + inout_count(a1)
+                        res := result_list(call, io_n + 3)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    }
+                }
+                else when NRETS == 4 {
+                    R0 :: intrinsics.type_proc_return_type(F, 0)
+                    R1 :: intrinsics.type_proc_return_type(F, 1)
+                    R2 :: intrinsics.type_proc_return_type(F, 2)
+                    R3 :: intrinsics.type_proc_return_type(F, 3)
+                    when R3 == Error {
+                        v0, v1, v2, e := h.fn(a0, a1)
+                        if e.message != "" { return nil, e }
+                        io_n := inout_count(a0) + inout_count(a1)
+                        res := result_list(call, io_n + 3)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    } else {
+                        v0, v1, v2, v3 := h.fn(a0, a1)
+                        io_n := inout_count(a0) + inout_count(a1)
+                        res := result_list(call, io_n + 4)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v3, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    }
+                }
+                else {
+                    return nil, Error{message = "bindings: typed procedure returns more than 4 values"}
+                }
             }
         }
     }
     else when NPARAMS == 3 {
         T0 :: intrinsics.type_proc_parameter_type(F, 0)
-        T1 :: intrinsics.type_proc_parameter_type(F, 1)
-        T2 :: intrinsics.type_proc_parameter_type(F, 2)
         when T0 == ^Call || T0 == ^ui.Context {
-            TL :: intrinsics.type_proc_parameter_type(F, 2)
-            when TL == runtime.Source_Code_Location {
-                when T0 == ^Call {
-                    A0 :: T1
-                    a0, ok0 := decode_arg(A0, call, args, 0)
-                    if !ok0 { return nil, arg_error(0) }
-        when NRETS == 0 {
-            h.fn(call, a0, call.loc)
-            return nil, {}
-        }
-        else when NRETS == 1 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            when R0 == Error {
-                e := h.fn(call, a0, call.loc)
-                if e.message != "" { return nil, e }
-                return nil, {}
-            } else {
-                v0 := h.fn(call, a0, call.loc)
-                res := result_list(call, 1)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 2 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            when R1 == Error {
-                v0, e := h.fn(call, a0, call.loc)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 1)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1 := h.fn(call, a0, call.loc)
-                res := result_list(call, 2)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 3 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            R2 :: intrinsics.type_proc_return_type(F, 2)
-            when R2 == Error {
-                v0, v1, e := h.fn(call, a0, call.loc)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 2)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1, v2 := h.fn(call, a0, call.loc)
-                res := result_list(call, 3)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 4 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            R2 :: intrinsics.type_proc_return_type(F, 2)
-            R3 :: intrinsics.type_proc_return_type(F, 3)
-            when R3 == Error {
-                v0, v1, v2, e := h.fn(call, a0, call.loc)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 3)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1, v2, v3 := h.fn(call, a0, call.loc)
-                res := result_list(call, 4)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                res[3] = to_value(v3, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else {
-            return nil, Error{message = "bindings: typed procedure returns more than 4 values"}
-        }
+            when T0 == ^Call {
+                TL :: intrinsics.type_proc_parameter_type(F, 2)
+                when TL == runtime.Source_Code_Location {
+                    P1 :: intrinsics.type_proc_parameter_type(F, 1)
+                    a1, ok1 := decode_arg(P1, call, args, 0)
+                    if !ok1 { return nil, arg_error(0) }
+                    when NRETS == 0 {
+                        h.fn(call, a1, call.loc)
+                            io_n := inout_count(a1)
+                            if io_n == 0 { return nil, {} }
+                            res := result_list(call, io_n)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            return res, {}
+                    }
+                    else when NRETS == 1 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        when R0 == Error {
+                            e := h.fn(call, a1, call.loc)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1)
+                            if io_n == 0 { return nil, {} }
+                            res := result_list(call, io_n)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            return res, {}
+                        } else {
+                            v0 := h.fn(call, a1, call.loc)
+                            io_n := inout_count(a1)
+                            res := result_list(call, io_n + 1)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else when NRETS == 2 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        R1 :: intrinsics.type_proc_return_type(F, 1)
+                        when R1 == Error {
+                            v0, e := h.fn(call, a1, call.loc)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1)
+                            res := result_list(call, io_n + 1)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        } else {
+                            v0, v1 := h.fn(call, a1, call.loc)
+                            io_n := inout_count(a1)
+                            res := result_list(call, io_n + 2)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else when NRETS == 3 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        R1 :: intrinsics.type_proc_return_type(F, 1)
+                        R2 :: intrinsics.type_proc_return_type(F, 2)
+                        when R2 == Error {
+                            v0, v1, e := h.fn(call, a1, call.loc)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1)
+                            res := result_list(call, io_n + 2)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        } else {
+                            v0, v1, v2 := h.fn(call, a1, call.loc)
+                            io_n := inout_count(a1)
+                            res := result_list(call, io_n + 3)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else when NRETS == 4 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        R1 :: intrinsics.type_proc_return_type(F, 1)
+                        R2 :: intrinsics.type_proc_return_type(F, 2)
+                        R3 :: intrinsics.type_proc_return_type(F, 3)
+                        when R3 == Error {
+                            v0, v1, v2, e := h.fn(call, a1, call.loc)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1)
+                            res := result_list(call, io_n + 3)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        } else {
+                            v0, v1, v2, v3 := h.fn(call, a1, call.loc)
+                            io_n := inout_count(a1)
+                            res := result_list(call, io_n + 4)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v3, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else {
+                        return nil, Error{message = "bindings: typed procedure returns more than 4 values"}
+                    }
+                } else when TL == rawptr {
+                    P1 :: intrinsics.type_proc_parameter_type(F, 1)
+                    a1, ok1 := decode_arg(P1, call, args, 0)
+                    if !ok1 { return nil, arg_error(0) }
+                    when NRETS == 0 {
+                        h.fn(call, a1, call.user)
+                            io_n := inout_count(a1)
+                            if io_n == 0 { return nil, {} }
+                            res := result_list(call, io_n)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            return res, {}
+                    }
+                    else when NRETS == 1 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        when R0 == Error {
+                            e := h.fn(call, a1, call.user)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1)
+                            if io_n == 0 { return nil, {} }
+                            res := result_list(call, io_n)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            return res, {}
+                        } else {
+                            v0 := h.fn(call, a1, call.user)
+                            io_n := inout_count(a1)
+                            res := result_list(call, io_n + 1)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else when NRETS == 2 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        R1 :: intrinsics.type_proc_return_type(F, 1)
+                        when R1 == Error {
+                            v0, e := h.fn(call, a1, call.user)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1)
+                            res := result_list(call, io_n + 1)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        } else {
+                            v0, v1 := h.fn(call, a1, call.user)
+                            io_n := inout_count(a1)
+                            res := result_list(call, io_n + 2)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else when NRETS == 3 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        R1 :: intrinsics.type_proc_return_type(F, 1)
+                        R2 :: intrinsics.type_proc_return_type(F, 2)
+                        when R2 == Error {
+                            v0, v1, e := h.fn(call, a1, call.user)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1)
+                            res := result_list(call, io_n + 2)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        } else {
+                            v0, v1, v2 := h.fn(call, a1, call.user)
+                            io_n := inout_count(a1)
+                            res := result_list(call, io_n + 3)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else when NRETS == 4 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        R1 :: intrinsics.type_proc_return_type(F, 1)
+                        R2 :: intrinsics.type_proc_return_type(F, 2)
+                        R3 :: intrinsics.type_proc_return_type(F, 3)
+                        when R3 == Error {
+                            v0, v1, v2, e := h.fn(call, a1, call.user)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1)
+                            res := result_list(call, io_n + 3)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        } else {
+                            v0, v1, v2, v3 := h.fn(call, a1, call.user)
+                            io_n := inout_count(a1)
+                            res := result_list(call, io_n + 4)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v3, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else {
+                        return nil, Error{message = "bindings: typed procedure returns more than 4 values"}
+                    }
                 } else {
-                    A0 :: T1
-                    a0, ok0 := decode_arg(A0, call, args, 0)
-                    if !ok0 { return nil, arg_error(0) }
-        when NRETS == 0 {
-            h.fn(call.ctx, a0, call.loc)
-            return nil, {}
-        }
-        else when NRETS == 1 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            when R0 == Error {
-                e := h.fn(call.ctx, a0, call.loc)
-                if e.message != "" { return nil, e }
-                return nil, {}
-            } else {
-                v0 := h.fn(call.ctx, a0, call.loc)
-                res := result_list(call, 1)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 2 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            when R1 == Error {
-                v0, e := h.fn(call.ctx, a0, call.loc)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 1)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1 := h.fn(call.ctx, a0, call.loc)
-                res := result_list(call, 2)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 3 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            R2 :: intrinsics.type_proc_return_type(F, 2)
-            when R2 == Error {
-                v0, v1, e := h.fn(call.ctx, a0, call.loc)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 2)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1, v2 := h.fn(call.ctx, a0, call.loc)
-                res := result_list(call, 3)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 4 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            R2 :: intrinsics.type_proc_return_type(F, 2)
-            R3 :: intrinsics.type_proc_return_type(F, 3)
-            when R3 == Error {
-                v0, v1, v2, e := h.fn(call.ctx, a0, call.loc)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 3)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1, v2, v3 := h.fn(call.ctx, a0, call.loc)
-                res := result_list(call, 4)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                res[3] = to_value(v3, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else {
-            return nil, Error{message = "bindings: typed procedure returns more than 4 values"}
-        }
+                    P1 :: intrinsics.type_proc_parameter_type(F, 1)
+                    a1, ok1 := decode_arg(P1, call, args, 0)
+                    if !ok1 { return nil, arg_error(0) }
+                    P2 :: intrinsics.type_proc_parameter_type(F, 2)
+                    a2, ok2 := decode_arg(P2, call, args, 1)
+                    if !ok2 { return nil, arg_error(1) }
+                    when NRETS == 0 {
+                        h.fn(call, a1, a2)
+                            io_n := inout_count(a1) + inout_count(a2)
+                            if io_n == 0 { return nil, {} }
+                            res := result_list(call, io_n)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            return res, {}
+                    }
+                    else when NRETS == 1 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        when R0 == Error {
+                            e := h.fn(call, a1, a2)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1) + inout_count(a2)
+                            if io_n == 0 { return nil, {} }
+                            res := result_list(call, io_n)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            return res, {}
+                        } else {
+                            v0 := h.fn(call, a1, a2)
+                            io_n := inout_count(a1) + inout_count(a2)
+                            res := result_list(call, io_n + 1)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else when NRETS == 2 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        R1 :: intrinsics.type_proc_return_type(F, 1)
+                        when R1 == Error {
+                            v0, e := h.fn(call, a1, a2)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1) + inout_count(a2)
+                            res := result_list(call, io_n + 1)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        } else {
+                            v0, v1 := h.fn(call, a1, a2)
+                            io_n := inout_count(a1) + inout_count(a2)
+                            res := result_list(call, io_n + 2)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else when NRETS == 3 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        R1 :: intrinsics.type_proc_return_type(F, 1)
+                        R2 :: intrinsics.type_proc_return_type(F, 2)
+                        when R2 == Error {
+                            v0, v1, e := h.fn(call, a1, a2)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1) + inout_count(a2)
+                            res := result_list(call, io_n + 2)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        } else {
+                            v0, v1, v2 := h.fn(call, a1, a2)
+                            io_n := inout_count(a1) + inout_count(a2)
+                            res := result_list(call, io_n + 3)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else when NRETS == 4 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        R1 :: intrinsics.type_proc_return_type(F, 1)
+                        R2 :: intrinsics.type_proc_return_type(F, 2)
+                        R3 :: intrinsics.type_proc_return_type(F, 3)
+                        when R3 == Error {
+                            v0, v1, v2, e := h.fn(call, a1, a2)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1) + inout_count(a2)
+                            res := result_list(call, io_n + 3)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        } else {
+                            v0, v1, v2, v3 := h.fn(call, a1, a2)
+                            io_n := inout_count(a1) + inout_count(a2)
+                            res := result_list(call, io_n + 4)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v3, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else {
+                        return nil, Error{message = "bindings: typed procedure returns more than 4 values"}
+                    }
                 }
-            } else when TL == rawptr {
-                when T0 == ^Call {
-                    A0 :: T1
-                    a0, ok0 := decode_arg(A0, call, args, 0)
-                    if !ok0 { return nil, arg_error(0) }
-        when NRETS == 0 {
-            h.fn(call, a0, nil)
-            return nil, {}
-        }
-        else when NRETS == 1 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            when R0 == Error {
-                e := h.fn(call, a0, nil)
-                if e.message != "" { return nil, e }
-                return nil, {}
             } else {
-                v0 := h.fn(call, a0, nil)
-                res := result_list(call, 1)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 2 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            when R1 == Error {
-                v0, e := h.fn(call, a0, nil)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 1)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1 := h.fn(call, a0, nil)
-                res := result_list(call, 2)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 3 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            R2 :: intrinsics.type_proc_return_type(F, 2)
-            when R2 == Error {
-                v0, v1, e := h.fn(call, a0, nil)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 2)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1, v2 := h.fn(call, a0, nil)
-                res := result_list(call, 3)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 4 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            R2 :: intrinsics.type_proc_return_type(F, 2)
-            R3 :: intrinsics.type_proc_return_type(F, 3)
-            when R3 == Error {
-                v0, v1, v2, e := h.fn(call, a0, nil)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 3)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1, v2, v3 := h.fn(call, a0, nil)
-                res := result_list(call, 4)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                res[3] = to_value(v3, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else {
-            return nil, Error{message = "bindings: typed procedure returns more than 4 values"}
-        }
+                TL :: intrinsics.type_proc_parameter_type(F, 2)
+                when TL == runtime.Source_Code_Location {
+                    P1 :: intrinsics.type_proc_parameter_type(F, 1)
+                    a1, ok1 := decode_arg(P1, call, args, 0)
+                    if !ok1 { return nil, arg_error(0) }
+                    when NRETS == 0 {
+                        h.fn(call.ctx, a1, call.loc)
+                            io_n := inout_count(a1)
+                            if io_n == 0 { return nil, {} }
+                            res := result_list(call, io_n)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            return res, {}
+                    }
+                    else when NRETS == 1 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        when R0 == Error {
+                            e := h.fn(call.ctx, a1, call.loc)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1)
+                            if io_n == 0 { return nil, {} }
+                            res := result_list(call, io_n)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            return res, {}
+                        } else {
+                            v0 := h.fn(call.ctx, a1, call.loc)
+                            io_n := inout_count(a1)
+                            res := result_list(call, io_n + 1)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else when NRETS == 2 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        R1 :: intrinsics.type_proc_return_type(F, 1)
+                        when R1 == Error {
+                            v0, e := h.fn(call.ctx, a1, call.loc)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1)
+                            res := result_list(call, io_n + 1)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        } else {
+                            v0, v1 := h.fn(call.ctx, a1, call.loc)
+                            io_n := inout_count(a1)
+                            res := result_list(call, io_n + 2)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else when NRETS == 3 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        R1 :: intrinsics.type_proc_return_type(F, 1)
+                        R2 :: intrinsics.type_proc_return_type(F, 2)
+                        when R2 == Error {
+                            v0, v1, e := h.fn(call.ctx, a1, call.loc)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1)
+                            res := result_list(call, io_n + 2)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        } else {
+                            v0, v1, v2 := h.fn(call.ctx, a1, call.loc)
+                            io_n := inout_count(a1)
+                            res := result_list(call, io_n + 3)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else when NRETS == 4 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        R1 :: intrinsics.type_proc_return_type(F, 1)
+                        R2 :: intrinsics.type_proc_return_type(F, 2)
+                        R3 :: intrinsics.type_proc_return_type(F, 3)
+                        when R3 == Error {
+                            v0, v1, v2, e := h.fn(call.ctx, a1, call.loc)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1)
+                            res := result_list(call, io_n + 3)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        } else {
+                            v0, v1, v2, v3 := h.fn(call.ctx, a1, call.loc)
+                            io_n := inout_count(a1)
+                            res := result_list(call, io_n + 4)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v3, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else {
+                        return nil, Error{message = "bindings: typed procedure returns more than 4 values"}
+                    }
+                } else when TL == rawptr {
+                    P1 :: intrinsics.type_proc_parameter_type(F, 1)
+                    a1, ok1 := decode_arg(P1, call, args, 0)
+                    if !ok1 { return nil, arg_error(0) }
+                    when NRETS == 0 {
+                        h.fn(call.ctx, a1, call.user)
+                            io_n := inout_count(a1)
+                            if io_n == 0 { return nil, {} }
+                            res := result_list(call, io_n)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            return res, {}
+                    }
+                    else when NRETS == 1 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        when R0 == Error {
+                            e := h.fn(call.ctx, a1, call.user)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1)
+                            if io_n == 0 { return nil, {} }
+                            res := result_list(call, io_n)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            return res, {}
+                        } else {
+                            v0 := h.fn(call.ctx, a1, call.user)
+                            io_n := inout_count(a1)
+                            res := result_list(call, io_n + 1)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else when NRETS == 2 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        R1 :: intrinsics.type_proc_return_type(F, 1)
+                        when R1 == Error {
+                            v0, e := h.fn(call.ctx, a1, call.user)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1)
+                            res := result_list(call, io_n + 1)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        } else {
+                            v0, v1 := h.fn(call.ctx, a1, call.user)
+                            io_n := inout_count(a1)
+                            res := result_list(call, io_n + 2)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else when NRETS == 3 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        R1 :: intrinsics.type_proc_return_type(F, 1)
+                        R2 :: intrinsics.type_proc_return_type(F, 2)
+                        when R2 == Error {
+                            v0, v1, e := h.fn(call.ctx, a1, call.user)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1)
+                            res := result_list(call, io_n + 2)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        } else {
+                            v0, v1, v2 := h.fn(call.ctx, a1, call.user)
+                            io_n := inout_count(a1)
+                            res := result_list(call, io_n + 3)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else when NRETS == 4 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        R1 :: intrinsics.type_proc_return_type(F, 1)
+                        R2 :: intrinsics.type_proc_return_type(F, 2)
+                        R3 :: intrinsics.type_proc_return_type(F, 3)
+                        when R3 == Error {
+                            v0, v1, v2, e := h.fn(call.ctx, a1, call.user)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1)
+                            res := result_list(call, io_n + 3)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        } else {
+                            v0, v1, v2, v3 := h.fn(call.ctx, a1, call.user)
+                            io_n := inout_count(a1)
+                            res := result_list(call, io_n + 4)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v3, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else {
+                        return nil, Error{message = "bindings: typed procedure returns more than 4 values"}
+                    }
                 } else {
-                    A0 :: T1
-                    a0, ok0 := decode_arg(A0, call, args, 0)
-                    if !ok0 { return nil, arg_error(0) }
-        when NRETS == 0 {
-            h.fn(call.ctx, a0, nil)
-            return nil, {}
-        }
-        else when NRETS == 1 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            when R0 == Error {
-                e := h.fn(call.ctx, a0, nil)
-                if e.message != "" { return nil, e }
-                return nil, {}
-            } else {
-                v0 := h.fn(call.ctx, a0, nil)
-                res := result_list(call, 1)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 2 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            when R1 == Error {
-                v0, e := h.fn(call.ctx, a0, nil)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 1)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1 := h.fn(call.ctx, a0, nil)
-                res := result_list(call, 2)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 3 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            R2 :: intrinsics.type_proc_return_type(F, 2)
-            when R2 == Error {
-                v0, v1, e := h.fn(call.ctx, a0, nil)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 2)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1, v2 := h.fn(call.ctx, a0, nil)
-                res := result_list(call, 3)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 4 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            R2 :: intrinsics.type_proc_return_type(F, 2)
-            R3 :: intrinsics.type_proc_return_type(F, 3)
-            when R3 == Error {
-                v0, v1, v2, e := h.fn(call.ctx, a0, nil)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 3)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1, v2, v3 := h.fn(call.ctx, a0, nil)
-                res := result_list(call, 4)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                res[3] = to_value(v3, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else {
-            return nil, Error{message = "bindings: typed procedure returns more than 4 values"}
-        }
-                }
-            } else {
-                when T0 == ^Call {
-                    A0 :: T1
-                    a0, ok0 := decode_arg(A0, call, args, 0)
-                    if !ok0 { return nil, arg_error(0) }
-                    A1 :: T2
-                    a1, ok1 := decode_arg(A1, call, args, 1)
-                    if !ok1 { return nil, arg_error(1) }
-        when NRETS == 0 {
-            h.fn(call, a0, a1)
-            return nil, {}
-        }
-        else when NRETS == 1 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            when R0 == Error {
-                e := h.fn(call, a0, a1)
-                if e.message != "" { return nil, e }
-                return nil, {}
-            } else {
-                v0 := h.fn(call, a0, a1)
-                res := result_list(call, 1)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 2 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            when R1 == Error {
-                v0, e := h.fn(call, a0, a1)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 1)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1 := h.fn(call, a0, a1)
-                res := result_list(call, 2)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 3 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            R2 :: intrinsics.type_proc_return_type(F, 2)
-            when R2 == Error {
-                v0, v1, e := h.fn(call, a0, a1)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 2)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1, v2 := h.fn(call, a0, a1)
-                res := result_list(call, 3)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 4 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            R2 :: intrinsics.type_proc_return_type(F, 2)
-            R3 :: intrinsics.type_proc_return_type(F, 3)
-            when R3 == Error {
-                v0, v1, v2, e := h.fn(call, a0, a1)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 3)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1, v2, v3 := h.fn(call, a0, a1)
-                res := result_list(call, 4)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                res[3] = to_value(v3, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else {
-            return nil, Error{message = "bindings: typed procedure returns more than 4 values"}
-        }
-                } else {
-                    A0 :: T1
-                    a0, ok0 := decode_arg(A0, call, args, 0)
-                    if !ok0 { return nil, arg_error(0) }
-                    A1 :: T2
-                    a1, ok1 := decode_arg(A1, call, args, 1)
-                    if !ok1 { return nil, arg_error(1) }
-        when NRETS == 0 {
-            h.fn(call.ctx, a0, a1)
-            return nil, {}
-        }
-        else when NRETS == 1 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            when R0 == Error {
-                e := h.fn(call.ctx, a0, a1)
-                if e.message != "" { return nil, e }
-                return nil, {}
-            } else {
-                v0 := h.fn(call.ctx, a0, a1)
-                res := result_list(call, 1)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 2 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            when R1 == Error {
-                v0, e := h.fn(call.ctx, a0, a1)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 1)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1 := h.fn(call.ctx, a0, a1)
-                res := result_list(call, 2)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 3 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            R2 :: intrinsics.type_proc_return_type(F, 2)
-            when R2 == Error {
-                v0, v1, e := h.fn(call.ctx, a0, a1)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 2)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1, v2 := h.fn(call.ctx, a0, a1)
-                res := result_list(call, 3)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 4 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            R2 :: intrinsics.type_proc_return_type(F, 2)
-            R3 :: intrinsics.type_proc_return_type(F, 3)
-            when R3 == Error {
-                v0, v1, v2, e := h.fn(call.ctx, a0, a1)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 3)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1, v2, v3 := h.fn(call.ctx, a0, a1)
-                res := result_list(call, 4)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                res[3] = to_value(v3, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else {
-            return nil, Error{message = "bindings: typed procedure returns more than 4 values"}
-        }
+                    P1 :: intrinsics.type_proc_parameter_type(F, 1)
+                    a1, ok1 := decode_arg(P1, call, args, 0)
+                    if !ok1 { return nil, arg_error(0) }
+                    P2 :: intrinsics.type_proc_parameter_type(F, 2)
+                    a2, ok2 := decode_arg(P2, call, args, 1)
+                    if !ok2 { return nil, arg_error(1) }
+                    when NRETS == 0 {
+                        h.fn(call.ctx, a1, a2)
+                            io_n := inout_count(a1) + inout_count(a2)
+                            if io_n == 0 { return nil, {} }
+                            res := result_list(call, io_n)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            return res, {}
+                    }
+                    else when NRETS == 1 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        when R0 == Error {
+                            e := h.fn(call.ctx, a1, a2)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1) + inout_count(a2)
+                            if io_n == 0 { return nil, {} }
+                            res := result_list(call, io_n)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            return res, {}
+                        } else {
+                            v0 := h.fn(call.ctx, a1, a2)
+                            io_n := inout_count(a1) + inout_count(a2)
+                            res := result_list(call, io_n + 1)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else when NRETS == 2 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        R1 :: intrinsics.type_proc_return_type(F, 1)
+                        when R1 == Error {
+                            v0, e := h.fn(call.ctx, a1, a2)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1) + inout_count(a2)
+                            res := result_list(call, io_n + 1)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        } else {
+                            v0, v1 := h.fn(call.ctx, a1, a2)
+                            io_n := inout_count(a1) + inout_count(a2)
+                            res := result_list(call, io_n + 2)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else when NRETS == 3 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        R1 :: intrinsics.type_proc_return_type(F, 1)
+                        R2 :: intrinsics.type_proc_return_type(F, 2)
+                        when R2 == Error {
+                            v0, v1, e := h.fn(call.ctx, a1, a2)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1) + inout_count(a2)
+                            res := result_list(call, io_n + 2)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        } else {
+                            v0, v1, v2 := h.fn(call.ctx, a1, a2)
+                            io_n := inout_count(a1) + inout_count(a2)
+                            res := result_list(call, io_n + 3)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else when NRETS == 4 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        R1 :: intrinsics.type_proc_return_type(F, 1)
+                        R2 :: intrinsics.type_proc_return_type(F, 2)
+                        R3 :: intrinsics.type_proc_return_type(F, 3)
+                        when R3 == Error {
+                            v0, v1, v2, e := h.fn(call.ctx, a1, a2)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1) + inout_count(a2)
+                            res := result_list(call, io_n + 3)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        } else {
+                            v0, v1, v2, v3 := h.fn(call.ctx, a1, a2)
+                            io_n := inout_count(a1) + inout_count(a2)
+                            res := result_list(call, io_n + 4)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v3, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else {
+                        return nil, Error{message = "bindings: typed procedure returns more than 4 values"}
+                    }
                 }
             }
         } else {
             TL :: intrinsics.type_proc_parameter_type(F, 2)
             when TL == runtime.Source_Code_Location {
-                A0 :: T0
-                a0, ok0 := decode_arg(A0, call, args, 0)
+                P0 :: intrinsics.type_proc_parameter_type(F, 0)
+                a0, ok0 := decode_arg(P0, call, args, 0)
                 if !ok0 { return nil, arg_error(0) }
-                A1 :: T1
-                a1, ok1 := decode_arg(A1, call, args, 1)
+                P1 :: intrinsics.type_proc_parameter_type(F, 1)
+                a1, ok1 := decode_arg(P1, call, args, 1)
                 if !ok1 { return nil, arg_error(1) }
-        when NRETS == 0 {
-            h.fn(a0, a1, call.loc)
-            return nil, {}
-        }
-        else when NRETS == 1 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            when R0 == Error {
-                e := h.fn(a0, a1, call.loc)
-                if e.message != "" { return nil, e }
-                return nil, {}
-            } else {
-                v0 := h.fn(a0, a1, call.loc)
-                res := result_list(call, 1)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 2 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            when R1 == Error {
-                v0, e := h.fn(a0, a1, call.loc)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 1)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1 := h.fn(a0, a1, call.loc)
-                res := result_list(call, 2)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 3 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            R2 :: intrinsics.type_proc_return_type(F, 2)
-            when R2 == Error {
-                v0, v1, e := h.fn(a0, a1, call.loc)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 2)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1, v2 := h.fn(a0, a1, call.loc)
-                res := result_list(call, 3)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 4 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            R2 :: intrinsics.type_proc_return_type(F, 2)
-            R3 :: intrinsics.type_proc_return_type(F, 3)
-            when R3 == Error {
-                v0, v1, v2, e := h.fn(a0, a1, call.loc)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 3)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1, v2, v3 := h.fn(a0, a1, call.loc)
-                res := result_list(call, 4)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                res[3] = to_value(v3, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else {
-            return nil, Error{message = "bindings: typed procedure returns more than 4 values"}
-        }
+                when NRETS == 0 {
+                    h.fn(a0, a1, call.loc)
+                        io_n := inout_count(a0) + inout_count(a1)
+                        if io_n == 0 { return nil, {} }
+                        res := result_list(call, io_n)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        return res, {}
+                }
+                else when NRETS == 1 {
+                    R0 :: intrinsics.type_proc_return_type(F, 0)
+                    when R0 == Error {
+                        e := h.fn(a0, a1, call.loc)
+                        if e.message != "" { return nil, e }
+                        io_n := inout_count(a0) + inout_count(a1)
+                        if io_n == 0 { return nil, {} }
+                        res := result_list(call, io_n)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        return res, {}
+                    } else {
+                        v0 := h.fn(a0, a1, call.loc)
+                        io_n := inout_count(a0) + inout_count(a1)
+                        res := result_list(call, io_n + 1)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    }
+                }
+                else when NRETS == 2 {
+                    R0 :: intrinsics.type_proc_return_type(F, 0)
+                    R1 :: intrinsics.type_proc_return_type(F, 1)
+                    when R1 == Error {
+                        v0, e := h.fn(a0, a1, call.loc)
+                        if e.message != "" { return nil, e }
+                        io_n := inout_count(a0) + inout_count(a1)
+                        res := result_list(call, io_n + 1)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    } else {
+                        v0, v1 := h.fn(a0, a1, call.loc)
+                        io_n := inout_count(a0) + inout_count(a1)
+                        res := result_list(call, io_n + 2)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    }
+                }
+                else when NRETS == 3 {
+                    R0 :: intrinsics.type_proc_return_type(F, 0)
+                    R1 :: intrinsics.type_proc_return_type(F, 1)
+                    R2 :: intrinsics.type_proc_return_type(F, 2)
+                    when R2 == Error {
+                        v0, v1, e := h.fn(a0, a1, call.loc)
+                        if e.message != "" { return nil, e }
+                        io_n := inout_count(a0) + inout_count(a1)
+                        res := result_list(call, io_n + 2)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    } else {
+                        v0, v1, v2 := h.fn(a0, a1, call.loc)
+                        io_n := inout_count(a0) + inout_count(a1)
+                        res := result_list(call, io_n + 3)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    }
+                }
+                else when NRETS == 4 {
+                    R0 :: intrinsics.type_proc_return_type(F, 0)
+                    R1 :: intrinsics.type_proc_return_type(F, 1)
+                    R2 :: intrinsics.type_proc_return_type(F, 2)
+                    R3 :: intrinsics.type_proc_return_type(F, 3)
+                    when R3 == Error {
+                        v0, v1, v2, e := h.fn(a0, a1, call.loc)
+                        if e.message != "" { return nil, e }
+                        io_n := inout_count(a0) + inout_count(a1)
+                        res := result_list(call, io_n + 3)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    } else {
+                        v0, v1, v2, v3 := h.fn(a0, a1, call.loc)
+                        io_n := inout_count(a0) + inout_count(a1)
+                        res := result_list(call, io_n + 4)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v3, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    }
+                }
+                else {
+                    return nil, Error{message = "bindings: typed procedure returns more than 4 values"}
+                }
             } else when TL == rawptr {
-                A0 :: T0
-                a0, ok0 := decode_arg(A0, call, args, 0)
+                P0 :: intrinsics.type_proc_parameter_type(F, 0)
+                a0, ok0 := decode_arg(P0, call, args, 0)
                 if !ok0 { return nil, arg_error(0) }
-                A1 :: T1
-                a1, ok1 := decode_arg(A1, call, args, 1)
+                P1 :: intrinsics.type_proc_parameter_type(F, 1)
+                a1, ok1 := decode_arg(P1, call, args, 1)
                 if !ok1 { return nil, arg_error(1) }
-        when NRETS == 0 {
-            h.fn(a0, a1, nil)
-            return nil, {}
-        }
-        else when NRETS == 1 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            when R0 == Error {
-                e := h.fn(a0, a1, nil)
-                if e.message != "" { return nil, e }
-                return nil, {}
+                when NRETS == 0 {
+                    h.fn(a0, a1, call.user)
+                        io_n := inout_count(a0) + inout_count(a1)
+                        if io_n == 0 { return nil, {} }
+                        res := result_list(call, io_n)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        return res, {}
+                }
+                else when NRETS == 1 {
+                    R0 :: intrinsics.type_proc_return_type(F, 0)
+                    when R0 == Error {
+                        e := h.fn(a0, a1, call.user)
+                        if e.message != "" { return nil, e }
+                        io_n := inout_count(a0) + inout_count(a1)
+                        if io_n == 0 { return nil, {} }
+                        res := result_list(call, io_n)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        return res, {}
+                    } else {
+                        v0 := h.fn(a0, a1, call.user)
+                        io_n := inout_count(a0) + inout_count(a1)
+                        res := result_list(call, io_n + 1)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    }
+                }
+                else when NRETS == 2 {
+                    R0 :: intrinsics.type_proc_return_type(F, 0)
+                    R1 :: intrinsics.type_proc_return_type(F, 1)
+                    when R1 == Error {
+                        v0, e := h.fn(a0, a1, call.user)
+                        if e.message != "" { return nil, e }
+                        io_n := inout_count(a0) + inout_count(a1)
+                        res := result_list(call, io_n + 1)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    } else {
+                        v0, v1 := h.fn(a0, a1, call.user)
+                        io_n := inout_count(a0) + inout_count(a1)
+                        res := result_list(call, io_n + 2)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    }
+                }
+                else when NRETS == 3 {
+                    R0 :: intrinsics.type_proc_return_type(F, 0)
+                    R1 :: intrinsics.type_proc_return_type(F, 1)
+                    R2 :: intrinsics.type_proc_return_type(F, 2)
+                    when R2 == Error {
+                        v0, v1, e := h.fn(a0, a1, call.user)
+                        if e.message != "" { return nil, e }
+                        io_n := inout_count(a0) + inout_count(a1)
+                        res := result_list(call, io_n + 2)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    } else {
+                        v0, v1, v2 := h.fn(a0, a1, call.user)
+                        io_n := inout_count(a0) + inout_count(a1)
+                        res := result_list(call, io_n + 3)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    }
+                }
+                else when NRETS == 4 {
+                    R0 :: intrinsics.type_proc_return_type(F, 0)
+                    R1 :: intrinsics.type_proc_return_type(F, 1)
+                    R2 :: intrinsics.type_proc_return_type(F, 2)
+                    R3 :: intrinsics.type_proc_return_type(F, 3)
+                    when R3 == Error {
+                        v0, v1, v2, e := h.fn(a0, a1, call.user)
+                        if e.message != "" { return nil, e }
+                        io_n := inout_count(a0) + inout_count(a1)
+                        res := result_list(call, io_n + 3)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    } else {
+                        v0, v1, v2, v3 := h.fn(a0, a1, call.user)
+                        io_n := inout_count(a0) + inout_count(a1)
+                        res := result_list(call, io_n + 4)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v3, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    }
+                }
+                else {
+                    return nil, Error{message = "bindings: typed procedure returns more than 4 values"}
+                }
             } else {
-                v0 := h.fn(a0, a1, nil)
-                res := result_list(call, 1)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 2 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            when R1 == Error {
-                v0, e := h.fn(a0, a1, nil)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 1)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1 := h.fn(a0, a1, nil)
-                res := result_list(call, 2)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 3 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            R2 :: intrinsics.type_proc_return_type(F, 2)
-            when R2 == Error {
-                v0, v1, e := h.fn(a0, a1, nil)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 2)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1, v2 := h.fn(a0, a1, nil)
-                res := result_list(call, 3)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 4 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            R2 :: intrinsics.type_proc_return_type(F, 2)
-            R3 :: intrinsics.type_proc_return_type(F, 3)
-            when R3 == Error {
-                v0, v1, v2, e := h.fn(a0, a1, nil)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 3)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1, v2, v3 := h.fn(a0, a1, nil)
-                res := result_list(call, 4)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                res[3] = to_value(v3, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else {
-            return nil, Error{message = "bindings: typed procedure returns more than 4 values"}
-        }
-            } else {
-                A0 :: T0
-                a0, ok0 := decode_arg(A0, call, args, 0)
+                P0 :: intrinsics.type_proc_parameter_type(F, 0)
+                a0, ok0 := decode_arg(P0, call, args, 0)
                 if !ok0 { return nil, arg_error(0) }
-                A1 :: T1
-                a1, ok1 := decode_arg(A1, call, args, 1)
+                P1 :: intrinsics.type_proc_parameter_type(F, 1)
+                a1, ok1 := decode_arg(P1, call, args, 1)
                 if !ok1 { return nil, arg_error(1) }
-                A2 :: T2
-                a2, ok2 := decode_arg(A2, call, args, 2)
+                P2 :: intrinsics.type_proc_parameter_type(F, 2)
+                a2, ok2 := decode_arg(P2, call, args, 2)
                 if !ok2 { return nil, arg_error(2) }
-        when NRETS == 0 {
-            h.fn(a0, a1, a2)
-            return nil, {}
-        }
-        else when NRETS == 1 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            when R0 == Error {
-                e := h.fn(a0, a1, a2)
-                if e.message != "" { return nil, e }
-                return nil, {}
-            } else {
-                v0 := h.fn(a0, a1, a2)
-                res := result_list(call, 1)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 2 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            when R1 == Error {
-                v0, e := h.fn(a0, a1, a2)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 1)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1 := h.fn(a0, a1, a2)
-                res := result_list(call, 2)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 3 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            R2 :: intrinsics.type_proc_return_type(F, 2)
-            when R2 == Error {
-                v0, v1, e := h.fn(a0, a1, a2)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 2)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1, v2 := h.fn(a0, a1, a2)
-                res := result_list(call, 3)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 4 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            R2 :: intrinsics.type_proc_return_type(F, 2)
-            R3 :: intrinsics.type_proc_return_type(F, 3)
-            when R3 == Error {
-                v0, v1, v2, e := h.fn(a0, a1, a2)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 3)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1, v2, v3 := h.fn(a0, a1, a2)
-                res := result_list(call, 4)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                res[3] = to_value(v3, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else {
-            return nil, Error{message = "bindings: typed procedure returns more than 4 values"}
-        }
+                when NRETS == 0 {
+                    h.fn(a0, a1, a2)
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2)
+                        if io_n == 0 { return nil, {} }
+                        res := result_list(call, io_n)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        return res, {}
+                }
+                else when NRETS == 1 {
+                    R0 :: intrinsics.type_proc_return_type(F, 0)
+                    when R0 == Error {
+                        e := h.fn(a0, a1, a2)
+                        if e.message != "" { return nil, e }
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2)
+                        if io_n == 0 { return nil, {} }
+                        res := result_list(call, io_n)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        return res, {}
+                    } else {
+                        v0 := h.fn(a0, a1, a2)
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2)
+                        res := result_list(call, io_n + 1)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    }
+                }
+                else when NRETS == 2 {
+                    R0 :: intrinsics.type_proc_return_type(F, 0)
+                    R1 :: intrinsics.type_proc_return_type(F, 1)
+                    when R1 == Error {
+                        v0, e := h.fn(a0, a1, a2)
+                        if e.message != "" { return nil, e }
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2)
+                        res := result_list(call, io_n + 1)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    } else {
+                        v0, v1 := h.fn(a0, a1, a2)
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2)
+                        res := result_list(call, io_n + 2)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    }
+                }
+                else when NRETS == 3 {
+                    R0 :: intrinsics.type_proc_return_type(F, 0)
+                    R1 :: intrinsics.type_proc_return_type(F, 1)
+                    R2 :: intrinsics.type_proc_return_type(F, 2)
+                    when R2 == Error {
+                        v0, v1, e := h.fn(a0, a1, a2)
+                        if e.message != "" { return nil, e }
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2)
+                        res := result_list(call, io_n + 2)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    } else {
+                        v0, v1, v2 := h.fn(a0, a1, a2)
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2)
+                        res := result_list(call, io_n + 3)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    }
+                }
+                else when NRETS == 4 {
+                    R0 :: intrinsics.type_proc_return_type(F, 0)
+                    R1 :: intrinsics.type_proc_return_type(F, 1)
+                    R2 :: intrinsics.type_proc_return_type(F, 2)
+                    R3 :: intrinsics.type_proc_return_type(F, 3)
+                    when R3 == Error {
+                        v0, v1, v2, e := h.fn(a0, a1, a2)
+                        if e.message != "" { return nil, e }
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2)
+                        res := result_list(call, io_n + 3)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    } else {
+                        v0, v1, v2, v3 := h.fn(a0, a1, a2)
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2)
+                        res := result_list(call, io_n + 4)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v3, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    }
+                }
+                else {
+                    return nil, Error{message = "bindings: typed procedure returns more than 4 values"}
+                }
             }
         }
     }
     else when NPARAMS == 4 {
         T0 :: intrinsics.type_proc_parameter_type(F, 0)
-        T1 :: intrinsics.type_proc_parameter_type(F, 1)
-        T2 :: intrinsics.type_proc_parameter_type(F, 2)
-        T3 :: intrinsics.type_proc_parameter_type(F, 3)
         when T0 == ^Call || T0 == ^ui.Context {
-            TL :: intrinsics.type_proc_parameter_type(F, 3)
-            when TL == runtime.Source_Code_Location {
-                when T0 == ^Call {
-                    A0 :: T1
-                    a0, ok0 := decode_arg(A0, call, args, 0)
-                    if !ok0 { return nil, arg_error(0) }
-                    A1 :: T2
-                    a1, ok1 := decode_arg(A1, call, args, 1)
-                    if !ok1 { return nil, arg_error(1) }
-        when NRETS == 0 {
-            h.fn(call, a0, a1, call.loc)
-            return nil, {}
-        }
-        else when NRETS == 1 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            when R0 == Error {
-                e := h.fn(call, a0, a1, call.loc)
-                if e.message != "" { return nil, e }
-                return nil, {}
-            } else {
-                v0 := h.fn(call, a0, a1, call.loc)
-                res := result_list(call, 1)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 2 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            when R1 == Error {
-                v0, e := h.fn(call, a0, a1, call.loc)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 1)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1 := h.fn(call, a0, a1, call.loc)
-                res := result_list(call, 2)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 3 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            R2 :: intrinsics.type_proc_return_type(F, 2)
-            when R2 == Error {
-                v0, v1, e := h.fn(call, a0, a1, call.loc)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 2)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1, v2 := h.fn(call, a0, a1, call.loc)
-                res := result_list(call, 3)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 4 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            R2 :: intrinsics.type_proc_return_type(F, 2)
-            R3 :: intrinsics.type_proc_return_type(F, 3)
-            when R3 == Error {
-                v0, v1, v2, e := h.fn(call, a0, a1, call.loc)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 3)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1, v2, v3 := h.fn(call, a0, a1, call.loc)
-                res := result_list(call, 4)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                res[3] = to_value(v3, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else {
-            return nil, Error{message = "bindings: typed procedure returns more than 4 values"}
-        }
+            when T0 == ^Call {
+                TL :: intrinsics.type_proc_parameter_type(F, 3)
+                when TL == runtime.Source_Code_Location {
+                    P1 :: intrinsics.type_proc_parameter_type(F, 1)
+                    a1, ok1 := decode_arg(P1, call, args, 0)
+                    if !ok1 { return nil, arg_error(0) }
+                    P2 :: intrinsics.type_proc_parameter_type(F, 2)
+                    a2, ok2 := decode_arg(P2, call, args, 1)
+                    if !ok2 { return nil, arg_error(1) }
+                    when NRETS == 0 {
+                        h.fn(call, a1, a2, call.loc)
+                            io_n := inout_count(a1) + inout_count(a2)
+                            if io_n == 0 { return nil, {} }
+                            res := result_list(call, io_n)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            return res, {}
+                    }
+                    else when NRETS == 1 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        when R0 == Error {
+                            e := h.fn(call, a1, a2, call.loc)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1) + inout_count(a2)
+                            if io_n == 0 { return nil, {} }
+                            res := result_list(call, io_n)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            return res, {}
+                        } else {
+                            v0 := h.fn(call, a1, a2, call.loc)
+                            io_n := inout_count(a1) + inout_count(a2)
+                            res := result_list(call, io_n + 1)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else when NRETS == 2 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        R1 :: intrinsics.type_proc_return_type(F, 1)
+                        when R1 == Error {
+                            v0, e := h.fn(call, a1, a2, call.loc)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1) + inout_count(a2)
+                            res := result_list(call, io_n + 1)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        } else {
+                            v0, v1 := h.fn(call, a1, a2, call.loc)
+                            io_n := inout_count(a1) + inout_count(a2)
+                            res := result_list(call, io_n + 2)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else when NRETS == 3 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        R1 :: intrinsics.type_proc_return_type(F, 1)
+                        R2 :: intrinsics.type_proc_return_type(F, 2)
+                        when R2 == Error {
+                            v0, v1, e := h.fn(call, a1, a2, call.loc)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1) + inout_count(a2)
+                            res := result_list(call, io_n + 2)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        } else {
+                            v0, v1, v2 := h.fn(call, a1, a2, call.loc)
+                            io_n := inout_count(a1) + inout_count(a2)
+                            res := result_list(call, io_n + 3)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else when NRETS == 4 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        R1 :: intrinsics.type_proc_return_type(F, 1)
+                        R2 :: intrinsics.type_proc_return_type(F, 2)
+                        R3 :: intrinsics.type_proc_return_type(F, 3)
+                        when R3 == Error {
+                            v0, v1, v2, e := h.fn(call, a1, a2, call.loc)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1) + inout_count(a2)
+                            res := result_list(call, io_n + 3)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        } else {
+                            v0, v1, v2, v3 := h.fn(call, a1, a2, call.loc)
+                            io_n := inout_count(a1) + inout_count(a2)
+                            res := result_list(call, io_n + 4)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v3, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else {
+                        return nil, Error{message = "bindings: typed procedure returns more than 4 values"}
+                    }
+                } else when TL == rawptr {
+                    P1 :: intrinsics.type_proc_parameter_type(F, 1)
+                    a1, ok1 := decode_arg(P1, call, args, 0)
+                    if !ok1 { return nil, arg_error(0) }
+                    P2 :: intrinsics.type_proc_parameter_type(F, 2)
+                    a2, ok2 := decode_arg(P2, call, args, 1)
+                    if !ok2 { return nil, arg_error(1) }
+                    when NRETS == 0 {
+                        h.fn(call, a1, a2, call.user)
+                            io_n := inout_count(a1) + inout_count(a2)
+                            if io_n == 0 { return nil, {} }
+                            res := result_list(call, io_n)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            return res, {}
+                    }
+                    else when NRETS == 1 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        when R0 == Error {
+                            e := h.fn(call, a1, a2, call.user)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1) + inout_count(a2)
+                            if io_n == 0 { return nil, {} }
+                            res := result_list(call, io_n)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            return res, {}
+                        } else {
+                            v0 := h.fn(call, a1, a2, call.user)
+                            io_n := inout_count(a1) + inout_count(a2)
+                            res := result_list(call, io_n + 1)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else when NRETS == 2 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        R1 :: intrinsics.type_proc_return_type(F, 1)
+                        when R1 == Error {
+                            v0, e := h.fn(call, a1, a2, call.user)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1) + inout_count(a2)
+                            res := result_list(call, io_n + 1)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        } else {
+                            v0, v1 := h.fn(call, a1, a2, call.user)
+                            io_n := inout_count(a1) + inout_count(a2)
+                            res := result_list(call, io_n + 2)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else when NRETS == 3 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        R1 :: intrinsics.type_proc_return_type(F, 1)
+                        R2 :: intrinsics.type_proc_return_type(F, 2)
+                        when R2 == Error {
+                            v0, v1, e := h.fn(call, a1, a2, call.user)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1) + inout_count(a2)
+                            res := result_list(call, io_n + 2)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        } else {
+                            v0, v1, v2 := h.fn(call, a1, a2, call.user)
+                            io_n := inout_count(a1) + inout_count(a2)
+                            res := result_list(call, io_n + 3)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else when NRETS == 4 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        R1 :: intrinsics.type_proc_return_type(F, 1)
+                        R2 :: intrinsics.type_proc_return_type(F, 2)
+                        R3 :: intrinsics.type_proc_return_type(F, 3)
+                        when R3 == Error {
+                            v0, v1, v2, e := h.fn(call, a1, a2, call.user)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1) + inout_count(a2)
+                            res := result_list(call, io_n + 3)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        } else {
+                            v0, v1, v2, v3 := h.fn(call, a1, a2, call.user)
+                            io_n := inout_count(a1) + inout_count(a2)
+                            res := result_list(call, io_n + 4)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v3, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else {
+                        return nil, Error{message = "bindings: typed procedure returns more than 4 values"}
+                    }
                 } else {
-                    A0 :: T1
-                    a0, ok0 := decode_arg(A0, call, args, 0)
-                    if !ok0 { return nil, arg_error(0) }
-                    A1 :: T2
-                    a1, ok1 := decode_arg(A1, call, args, 1)
-                    if !ok1 { return nil, arg_error(1) }
-        when NRETS == 0 {
-            h.fn(call.ctx, a0, a1, call.loc)
-            return nil, {}
-        }
-        else when NRETS == 1 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            when R0 == Error {
-                e := h.fn(call.ctx, a0, a1, call.loc)
-                if e.message != "" { return nil, e }
-                return nil, {}
-            } else {
-                v0 := h.fn(call.ctx, a0, a1, call.loc)
-                res := result_list(call, 1)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 2 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            when R1 == Error {
-                v0, e := h.fn(call.ctx, a0, a1, call.loc)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 1)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1 := h.fn(call.ctx, a0, a1, call.loc)
-                res := result_list(call, 2)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 3 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            R2 :: intrinsics.type_proc_return_type(F, 2)
-            when R2 == Error {
-                v0, v1, e := h.fn(call.ctx, a0, a1, call.loc)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 2)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1, v2 := h.fn(call.ctx, a0, a1, call.loc)
-                res := result_list(call, 3)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 4 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            R2 :: intrinsics.type_proc_return_type(F, 2)
-            R3 :: intrinsics.type_proc_return_type(F, 3)
-            when R3 == Error {
-                v0, v1, v2, e := h.fn(call.ctx, a0, a1, call.loc)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 3)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1, v2, v3 := h.fn(call.ctx, a0, a1, call.loc)
-                res := result_list(call, 4)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                res[3] = to_value(v3, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else {
-            return nil, Error{message = "bindings: typed procedure returns more than 4 values"}
-        }
+                    P1 :: intrinsics.type_proc_parameter_type(F, 1)
+                    a1, ok1 := decode_arg(P1, call, args, 0)
+                    if !ok1 { return nil, arg_error(0) }
+                    P2 :: intrinsics.type_proc_parameter_type(F, 2)
+                    a2, ok2 := decode_arg(P2, call, args, 1)
+                    if !ok2 { return nil, arg_error(1) }
+                    P3 :: intrinsics.type_proc_parameter_type(F, 3)
+                    a3, ok3 := decode_arg(P3, call, args, 2)
+                    if !ok3 { return nil, arg_error(2) }
+                    when NRETS == 0 {
+                        h.fn(call, a1, a2, a3)
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3)
+                            if io_n == 0 { return nil, {} }
+                            res := result_list(call, io_n)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            return res, {}
+                    }
+                    else when NRETS == 1 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        when R0 == Error {
+                            e := h.fn(call, a1, a2, a3)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3)
+                            if io_n == 0 { return nil, {} }
+                            res := result_list(call, io_n)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            return res, {}
+                        } else {
+                            v0 := h.fn(call, a1, a2, a3)
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3)
+                            res := result_list(call, io_n + 1)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else when NRETS == 2 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        R1 :: intrinsics.type_proc_return_type(F, 1)
+                        when R1 == Error {
+                            v0, e := h.fn(call, a1, a2, a3)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3)
+                            res := result_list(call, io_n + 1)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        } else {
+                            v0, v1 := h.fn(call, a1, a2, a3)
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3)
+                            res := result_list(call, io_n + 2)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else when NRETS == 3 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        R1 :: intrinsics.type_proc_return_type(F, 1)
+                        R2 :: intrinsics.type_proc_return_type(F, 2)
+                        when R2 == Error {
+                            v0, v1, e := h.fn(call, a1, a2, a3)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3)
+                            res := result_list(call, io_n + 2)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        } else {
+                            v0, v1, v2 := h.fn(call, a1, a2, a3)
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3)
+                            res := result_list(call, io_n + 3)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else when NRETS == 4 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        R1 :: intrinsics.type_proc_return_type(F, 1)
+                        R2 :: intrinsics.type_proc_return_type(F, 2)
+                        R3 :: intrinsics.type_proc_return_type(F, 3)
+                        when R3 == Error {
+                            v0, v1, v2, e := h.fn(call, a1, a2, a3)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3)
+                            res := result_list(call, io_n + 3)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        } else {
+                            v0, v1, v2, v3 := h.fn(call, a1, a2, a3)
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3)
+                            res := result_list(call, io_n + 4)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v3, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else {
+                        return nil, Error{message = "bindings: typed procedure returns more than 4 values"}
+                    }
                 }
-            } else when TL == rawptr {
-                when T0 == ^Call {
-                    A0 :: T1
-                    a0, ok0 := decode_arg(A0, call, args, 0)
-                    if !ok0 { return nil, arg_error(0) }
-                    A1 :: T2
-                    a1, ok1 := decode_arg(A1, call, args, 1)
-                    if !ok1 { return nil, arg_error(1) }
-        when NRETS == 0 {
-            h.fn(call, a0, a1, nil)
-            return nil, {}
-        }
-        else when NRETS == 1 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            when R0 == Error {
-                e := h.fn(call, a0, a1, nil)
-                if e.message != "" { return nil, e }
-                return nil, {}
             } else {
-                v0 := h.fn(call, a0, a1, nil)
-                res := result_list(call, 1)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 2 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            when R1 == Error {
-                v0, e := h.fn(call, a0, a1, nil)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 1)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1 := h.fn(call, a0, a1, nil)
-                res := result_list(call, 2)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 3 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            R2 :: intrinsics.type_proc_return_type(F, 2)
-            when R2 == Error {
-                v0, v1, e := h.fn(call, a0, a1, nil)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 2)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1, v2 := h.fn(call, a0, a1, nil)
-                res := result_list(call, 3)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 4 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            R2 :: intrinsics.type_proc_return_type(F, 2)
-            R3 :: intrinsics.type_proc_return_type(F, 3)
-            when R3 == Error {
-                v0, v1, v2, e := h.fn(call, a0, a1, nil)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 3)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1, v2, v3 := h.fn(call, a0, a1, nil)
-                res := result_list(call, 4)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                res[3] = to_value(v3, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else {
-            return nil, Error{message = "bindings: typed procedure returns more than 4 values"}
-        }
+                TL :: intrinsics.type_proc_parameter_type(F, 3)
+                when TL == runtime.Source_Code_Location {
+                    P1 :: intrinsics.type_proc_parameter_type(F, 1)
+                    a1, ok1 := decode_arg(P1, call, args, 0)
+                    if !ok1 { return nil, arg_error(0) }
+                    P2 :: intrinsics.type_proc_parameter_type(F, 2)
+                    a2, ok2 := decode_arg(P2, call, args, 1)
+                    if !ok2 { return nil, arg_error(1) }
+                    when NRETS == 0 {
+                        h.fn(call.ctx, a1, a2, call.loc)
+                            io_n := inout_count(a1) + inout_count(a2)
+                            if io_n == 0 { return nil, {} }
+                            res := result_list(call, io_n)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            return res, {}
+                    }
+                    else when NRETS == 1 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        when R0 == Error {
+                            e := h.fn(call.ctx, a1, a2, call.loc)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1) + inout_count(a2)
+                            if io_n == 0 { return nil, {} }
+                            res := result_list(call, io_n)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            return res, {}
+                        } else {
+                            v0 := h.fn(call.ctx, a1, a2, call.loc)
+                            io_n := inout_count(a1) + inout_count(a2)
+                            res := result_list(call, io_n + 1)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else when NRETS == 2 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        R1 :: intrinsics.type_proc_return_type(F, 1)
+                        when R1 == Error {
+                            v0, e := h.fn(call.ctx, a1, a2, call.loc)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1) + inout_count(a2)
+                            res := result_list(call, io_n + 1)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        } else {
+                            v0, v1 := h.fn(call.ctx, a1, a2, call.loc)
+                            io_n := inout_count(a1) + inout_count(a2)
+                            res := result_list(call, io_n + 2)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else when NRETS == 3 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        R1 :: intrinsics.type_proc_return_type(F, 1)
+                        R2 :: intrinsics.type_proc_return_type(F, 2)
+                        when R2 == Error {
+                            v0, v1, e := h.fn(call.ctx, a1, a2, call.loc)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1) + inout_count(a2)
+                            res := result_list(call, io_n + 2)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        } else {
+                            v0, v1, v2 := h.fn(call.ctx, a1, a2, call.loc)
+                            io_n := inout_count(a1) + inout_count(a2)
+                            res := result_list(call, io_n + 3)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else when NRETS == 4 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        R1 :: intrinsics.type_proc_return_type(F, 1)
+                        R2 :: intrinsics.type_proc_return_type(F, 2)
+                        R3 :: intrinsics.type_proc_return_type(F, 3)
+                        when R3 == Error {
+                            v0, v1, v2, e := h.fn(call.ctx, a1, a2, call.loc)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1) + inout_count(a2)
+                            res := result_list(call, io_n + 3)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        } else {
+                            v0, v1, v2, v3 := h.fn(call.ctx, a1, a2, call.loc)
+                            io_n := inout_count(a1) + inout_count(a2)
+                            res := result_list(call, io_n + 4)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v3, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else {
+                        return nil, Error{message = "bindings: typed procedure returns more than 4 values"}
+                    }
+                } else when TL == rawptr {
+                    P1 :: intrinsics.type_proc_parameter_type(F, 1)
+                    a1, ok1 := decode_arg(P1, call, args, 0)
+                    if !ok1 { return nil, arg_error(0) }
+                    P2 :: intrinsics.type_proc_parameter_type(F, 2)
+                    a2, ok2 := decode_arg(P2, call, args, 1)
+                    if !ok2 { return nil, arg_error(1) }
+                    when NRETS == 0 {
+                        h.fn(call.ctx, a1, a2, call.user)
+                            io_n := inout_count(a1) + inout_count(a2)
+                            if io_n == 0 { return nil, {} }
+                            res := result_list(call, io_n)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            return res, {}
+                    }
+                    else when NRETS == 1 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        when R0 == Error {
+                            e := h.fn(call.ctx, a1, a2, call.user)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1) + inout_count(a2)
+                            if io_n == 0 { return nil, {} }
+                            res := result_list(call, io_n)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            return res, {}
+                        } else {
+                            v0 := h.fn(call.ctx, a1, a2, call.user)
+                            io_n := inout_count(a1) + inout_count(a2)
+                            res := result_list(call, io_n + 1)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else when NRETS == 2 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        R1 :: intrinsics.type_proc_return_type(F, 1)
+                        when R1 == Error {
+                            v0, e := h.fn(call.ctx, a1, a2, call.user)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1) + inout_count(a2)
+                            res := result_list(call, io_n + 1)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        } else {
+                            v0, v1 := h.fn(call.ctx, a1, a2, call.user)
+                            io_n := inout_count(a1) + inout_count(a2)
+                            res := result_list(call, io_n + 2)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else when NRETS == 3 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        R1 :: intrinsics.type_proc_return_type(F, 1)
+                        R2 :: intrinsics.type_proc_return_type(F, 2)
+                        when R2 == Error {
+                            v0, v1, e := h.fn(call.ctx, a1, a2, call.user)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1) + inout_count(a2)
+                            res := result_list(call, io_n + 2)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        } else {
+                            v0, v1, v2 := h.fn(call.ctx, a1, a2, call.user)
+                            io_n := inout_count(a1) + inout_count(a2)
+                            res := result_list(call, io_n + 3)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else when NRETS == 4 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        R1 :: intrinsics.type_proc_return_type(F, 1)
+                        R2 :: intrinsics.type_proc_return_type(F, 2)
+                        R3 :: intrinsics.type_proc_return_type(F, 3)
+                        when R3 == Error {
+                            v0, v1, v2, e := h.fn(call.ctx, a1, a2, call.user)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1) + inout_count(a2)
+                            res := result_list(call, io_n + 3)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        } else {
+                            v0, v1, v2, v3 := h.fn(call.ctx, a1, a2, call.user)
+                            io_n := inout_count(a1) + inout_count(a2)
+                            res := result_list(call, io_n + 4)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v3, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else {
+                        return nil, Error{message = "bindings: typed procedure returns more than 4 values"}
+                    }
                 } else {
-                    A0 :: T1
-                    a0, ok0 := decode_arg(A0, call, args, 0)
-                    if !ok0 { return nil, arg_error(0) }
-                    A1 :: T2
-                    a1, ok1 := decode_arg(A1, call, args, 1)
-                    if !ok1 { return nil, arg_error(1) }
-        when NRETS == 0 {
-            h.fn(call.ctx, a0, a1, nil)
-            return nil, {}
-        }
-        else when NRETS == 1 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            when R0 == Error {
-                e := h.fn(call.ctx, a0, a1, nil)
-                if e.message != "" { return nil, e }
-                return nil, {}
-            } else {
-                v0 := h.fn(call.ctx, a0, a1, nil)
-                res := result_list(call, 1)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 2 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            when R1 == Error {
-                v0, e := h.fn(call.ctx, a0, a1, nil)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 1)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1 := h.fn(call.ctx, a0, a1, nil)
-                res := result_list(call, 2)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 3 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            R2 :: intrinsics.type_proc_return_type(F, 2)
-            when R2 == Error {
-                v0, v1, e := h.fn(call.ctx, a0, a1, nil)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 2)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1, v2 := h.fn(call.ctx, a0, a1, nil)
-                res := result_list(call, 3)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 4 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            R2 :: intrinsics.type_proc_return_type(F, 2)
-            R3 :: intrinsics.type_proc_return_type(F, 3)
-            when R3 == Error {
-                v0, v1, v2, e := h.fn(call.ctx, a0, a1, nil)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 3)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1, v2, v3 := h.fn(call.ctx, a0, a1, nil)
-                res := result_list(call, 4)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                res[3] = to_value(v3, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else {
-            return nil, Error{message = "bindings: typed procedure returns more than 4 values"}
-        }
-                }
-            } else {
-                when T0 == ^Call {
-                    A0 :: T1
-                    a0, ok0 := decode_arg(A0, call, args, 0)
-                    if !ok0 { return nil, arg_error(0) }
-                    A1 :: T2
-                    a1, ok1 := decode_arg(A1, call, args, 1)
-                    if !ok1 { return nil, arg_error(1) }
-                    A2 :: T3
-                    a2, ok2 := decode_arg(A2, call, args, 2)
-                    if !ok2 { return nil, arg_error(2) }
-        when NRETS == 0 {
-            h.fn(call, a0, a1, a2)
-            return nil, {}
-        }
-        else when NRETS == 1 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            when R0 == Error {
-                e := h.fn(call, a0, a1, a2)
-                if e.message != "" { return nil, e }
-                return nil, {}
-            } else {
-                v0 := h.fn(call, a0, a1, a2)
-                res := result_list(call, 1)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 2 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            when R1 == Error {
-                v0, e := h.fn(call, a0, a1, a2)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 1)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1 := h.fn(call, a0, a1, a2)
-                res := result_list(call, 2)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 3 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            R2 :: intrinsics.type_proc_return_type(F, 2)
-            when R2 == Error {
-                v0, v1, e := h.fn(call, a0, a1, a2)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 2)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1, v2 := h.fn(call, a0, a1, a2)
-                res := result_list(call, 3)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 4 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            R2 :: intrinsics.type_proc_return_type(F, 2)
-            R3 :: intrinsics.type_proc_return_type(F, 3)
-            when R3 == Error {
-                v0, v1, v2, e := h.fn(call, a0, a1, a2)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 3)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1, v2, v3 := h.fn(call, a0, a1, a2)
-                res := result_list(call, 4)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                res[3] = to_value(v3, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else {
-            return nil, Error{message = "bindings: typed procedure returns more than 4 values"}
-        }
-                } else {
-                    A0 :: T1
-                    a0, ok0 := decode_arg(A0, call, args, 0)
-                    if !ok0 { return nil, arg_error(0) }
-                    A1 :: T2
-                    a1, ok1 := decode_arg(A1, call, args, 1)
-                    if !ok1 { return nil, arg_error(1) }
-                    A2 :: T3
-                    a2, ok2 := decode_arg(A2, call, args, 2)
-                    if !ok2 { return nil, arg_error(2) }
-        when NRETS == 0 {
-            h.fn(call.ctx, a0, a1, a2)
-            return nil, {}
-        }
-        else when NRETS == 1 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            when R0 == Error {
-                e := h.fn(call.ctx, a0, a1, a2)
-                if e.message != "" { return nil, e }
-                return nil, {}
-            } else {
-                v0 := h.fn(call.ctx, a0, a1, a2)
-                res := result_list(call, 1)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 2 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            when R1 == Error {
-                v0, e := h.fn(call.ctx, a0, a1, a2)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 1)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1 := h.fn(call.ctx, a0, a1, a2)
-                res := result_list(call, 2)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 3 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            R2 :: intrinsics.type_proc_return_type(F, 2)
-            when R2 == Error {
-                v0, v1, e := h.fn(call.ctx, a0, a1, a2)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 2)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1, v2 := h.fn(call.ctx, a0, a1, a2)
-                res := result_list(call, 3)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 4 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            R2 :: intrinsics.type_proc_return_type(F, 2)
-            R3 :: intrinsics.type_proc_return_type(F, 3)
-            when R3 == Error {
-                v0, v1, v2, e := h.fn(call.ctx, a0, a1, a2)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 3)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1, v2, v3 := h.fn(call.ctx, a0, a1, a2)
-                res := result_list(call, 4)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                res[3] = to_value(v3, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else {
-            return nil, Error{message = "bindings: typed procedure returns more than 4 values"}
-        }
+                    P1 :: intrinsics.type_proc_parameter_type(F, 1)
+                    a1, ok1 := decode_arg(P1, call, args, 0)
+                    if !ok1 { return nil, arg_error(0) }
+                    P2 :: intrinsics.type_proc_parameter_type(F, 2)
+                    a2, ok2 := decode_arg(P2, call, args, 1)
+                    if !ok2 { return nil, arg_error(1) }
+                    P3 :: intrinsics.type_proc_parameter_type(F, 3)
+                    a3, ok3 := decode_arg(P3, call, args, 2)
+                    if !ok3 { return nil, arg_error(2) }
+                    when NRETS == 0 {
+                        h.fn(call.ctx, a1, a2, a3)
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3)
+                            if io_n == 0 { return nil, {} }
+                            res := result_list(call, io_n)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            return res, {}
+                    }
+                    else when NRETS == 1 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        when R0 == Error {
+                            e := h.fn(call.ctx, a1, a2, a3)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3)
+                            if io_n == 0 { return nil, {} }
+                            res := result_list(call, io_n)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            return res, {}
+                        } else {
+                            v0 := h.fn(call.ctx, a1, a2, a3)
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3)
+                            res := result_list(call, io_n + 1)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else when NRETS == 2 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        R1 :: intrinsics.type_proc_return_type(F, 1)
+                        when R1 == Error {
+                            v0, e := h.fn(call.ctx, a1, a2, a3)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3)
+                            res := result_list(call, io_n + 1)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        } else {
+                            v0, v1 := h.fn(call.ctx, a1, a2, a3)
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3)
+                            res := result_list(call, io_n + 2)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else when NRETS == 3 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        R1 :: intrinsics.type_proc_return_type(F, 1)
+                        R2 :: intrinsics.type_proc_return_type(F, 2)
+                        when R2 == Error {
+                            v0, v1, e := h.fn(call.ctx, a1, a2, a3)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3)
+                            res := result_list(call, io_n + 2)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        } else {
+                            v0, v1, v2 := h.fn(call.ctx, a1, a2, a3)
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3)
+                            res := result_list(call, io_n + 3)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else when NRETS == 4 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        R1 :: intrinsics.type_proc_return_type(F, 1)
+                        R2 :: intrinsics.type_proc_return_type(F, 2)
+                        R3 :: intrinsics.type_proc_return_type(F, 3)
+                        when R3 == Error {
+                            v0, v1, v2, e := h.fn(call.ctx, a1, a2, a3)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3)
+                            res := result_list(call, io_n + 3)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        } else {
+                            v0, v1, v2, v3 := h.fn(call.ctx, a1, a2, a3)
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3)
+                            res := result_list(call, io_n + 4)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v3, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else {
+                        return nil, Error{message = "bindings: typed procedure returns more than 4 values"}
+                    }
                 }
             }
         } else {
             TL :: intrinsics.type_proc_parameter_type(F, 3)
             when TL == runtime.Source_Code_Location {
-                A0 :: T0
-                a0, ok0 := decode_arg(A0, call, args, 0)
+                P0 :: intrinsics.type_proc_parameter_type(F, 0)
+                a0, ok0 := decode_arg(P0, call, args, 0)
                 if !ok0 { return nil, arg_error(0) }
-                A1 :: T1
-                a1, ok1 := decode_arg(A1, call, args, 1)
+                P1 :: intrinsics.type_proc_parameter_type(F, 1)
+                a1, ok1 := decode_arg(P1, call, args, 1)
                 if !ok1 { return nil, arg_error(1) }
-                A2 :: T2
-                a2, ok2 := decode_arg(A2, call, args, 2)
+                P2 :: intrinsics.type_proc_parameter_type(F, 2)
+                a2, ok2 := decode_arg(P2, call, args, 2)
                 if !ok2 { return nil, arg_error(2) }
-        when NRETS == 0 {
-            h.fn(a0, a1, a2, call.loc)
-            return nil, {}
-        }
-        else when NRETS == 1 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            when R0 == Error {
-                e := h.fn(a0, a1, a2, call.loc)
-                if e.message != "" { return nil, e }
-                return nil, {}
-            } else {
-                v0 := h.fn(a0, a1, a2, call.loc)
-                res := result_list(call, 1)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 2 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            when R1 == Error {
-                v0, e := h.fn(a0, a1, a2, call.loc)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 1)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1 := h.fn(a0, a1, a2, call.loc)
-                res := result_list(call, 2)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 3 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            R2 :: intrinsics.type_proc_return_type(F, 2)
-            when R2 == Error {
-                v0, v1, e := h.fn(a0, a1, a2, call.loc)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 2)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1, v2 := h.fn(a0, a1, a2, call.loc)
-                res := result_list(call, 3)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 4 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            R2 :: intrinsics.type_proc_return_type(F, 2)
-            R3 :: intrinsics.type_proc_return_type(F, 3)
-            when R3 == Error {
-                v0, v1, v2, e := h.fn(a0, a1, a2, call.loc)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 3)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1, v2, v3 := h.fn(a0, a1, a2, call.loc)
-                res := result_list(call, 4)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                res[3] = to_value(v3, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else {
-            return nil, Error{message = "bindings: typed procedure returns more than 4 values"}
-        }
+                when NRETS == 0 {
+                    h.fn(a0, a1, a2, call.loc)
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2)
+                        if io_n == 0 { return nil, {} }
+                        res := result_list(call, io_n)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        return res, {}
+                }
+                else when NRETS == 1 {
+                    R0 :: intrinsics.type_proc_return_type(F, 0)
+                    when R0 == Error {
+                        e := h.fn(a0, a1, a2, call.loc)
+                        if e.message != "" { return nil, e }
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2)
+                        if io_n == 0 { return nil, {} }
+                        res := result_list(call, io_n)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        return res, {}
+                    } else {
+                        v0 := h.fn(a0, a1, a2, call.loc)
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2)
+                        res := result_list(call, io_n + 1)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    }
+                }
+                else when NRETS == 2 {
+                    R0 :: intrinsics.type_proc_return_type(F, 0)
+                    R1 :: intrinsics.type_proc_return_type(F, 1)
+                    when R1 == Error {
+                        v0, e := h.fn(a0, a1, a2, call.loc)
+                        if e.message != "" { return nil, e }
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2)
+                        res := result_list(call, io_n + 1)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    } else {
+                        v0, v1 := h.fn(a0, a1, a2, call.loc)
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2)
+                        res := result_list(call, io_n + 2)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    }
+                }
+                else when NRETS == 3 {
+                    R0 :: intrinsics.type_proc_return_type(F, 0)
+                    R1 :: intrinsics.type_proc_return_type(F, 1)
+                    R2 :: intrinsics.type_proc_return_type(F, 2)
+                    when R2 == Error {
+                        v0, v1, e := h.fn(a0, a1, a2, call.loc)
+                        if e.message != "" { return nil, e }
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2)
+                        res := result_list(call, io_n + 2)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    } else {
+                        v0, v1, v2 := h.fn(a0, a1, a2, call.loc)
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2)
+                        res := result_list(call, io_n + 3)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    }
+                }
+                else when NRETS == 4 {
+                    R0 :: intrinsics.type_proc_return_type(F, 0)
+                    R1 :: intrinsics.type_proc_return_type(F, 1)
+                    R2 :: intrinsics.type_proc_return_type(F, 2)
+                    R3 :: intrinsics.type_proc_return_type(F, 3)
+                    when R3 == Error {
+                        v0, v1, v2, e := h.fn(a0, a1, a2, call.loc)
+                        if e.message != "" { return nil, e }
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2)
+                        res := result_list(call, io_n + 3)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    } else {
+                        v0, v1, v2, v3 := h.fn(a0, a1, a2, call.loc)
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2)
+                        res := result_list(call, io_n + 4)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v3, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    }
+                }
+                else {
+                    return nil, Error{message = "bindings: typed procedure returns more than 4 values"}
+                }
             } else when TL == rawptr {
-                A0 :: T0
-                a0, ok0 := decode_arg(A0, call, args, 0)
+                P0 :: intrinsics.type_proc_parameter_type(F, 0)
+                a0, ok0 := decode_arg(P0, call, args, 0)
                 if !ok0 { return nil, arg_error(0) }
-                A1 :: T1
-                a1, ok1 := decode_arg(A1, call, args, 1)
+                P1 :: intrinsics.type_proc_parameter_type(F, 1)
+                a1, ok1 := decode_arg(P1, call, args, 1)
                 if !ok1 { return nil, arg_error(1) }
-                A2 :: T2
-                a2, ok2 := decode_arg(A2, call, args, 2)
+                P2 :: intrinsics.type_proc_parameter_type(F, 2)
+                a2, ok2 := decode_arg(P2, call, args, 2)
                 if !ok2 { return nil, arg_error(2) }
-        when NRETS == 0 {
-            h.fn(a0, a1, a2, nil)
-            return nil, {}
-        }
-        else when NRETS == 1 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            when R0 == Error {
-                e := h.fn(a0, a1, a2, nil)
-                if e.message != "" { return nil, e }
-                return nil, {}
+                when NRETS == 0 {
+                    h.fn(a0, a1, a2, call.user)
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2)
+                        if io_n == 0 { return nil, {} }
+                        res := result_list(call, io_n)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        return res, {}
+                }
+                else when NRETS == 1 {
+                    R0 :: intrinsics.type_proc_return_type(F, 0)
+                    when R0 == Error {
+                        e := h.fn(a0, a1, a2, call.user)
+                        if e.message != "" { return nil, e }
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2)
+                        if io_n == 0 { return nil, {} }
+                        res := result_list(call, io_n)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        return res, {}
+                    } else {
+                        v0 := h.fn(a0, a1, a2, call.user)
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2)
+                        res := result_list(call, io_n + 1)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    }
+                }
+                else when NRETS == 2 {
+                    R0 :: intrinsics.type_proc_return_type(F, 0)
+                    R1 :: intrinsics.type_proc_return_type(F, 1)
+                    when R1 == Error {
+                        v0, e := h.fn(a0, a1, a2, call.user)
+                        if e.message != "" { return nil, e }
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2)
+                        res := result_list(call, io_n + 1)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    } else {
+                        v0, v1 := h.fn(a0, a1, a2, call.user)
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2)
+                        res := result_list(call, io_n + 2)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    }
+                }
+                else when NRETS == 3 {
+                    R0 :: intrinsics.type_proc_return_type(F, 0)
+                    R1 :: intrinsics.type_proc_return_type(F, 1)
+                    R2 :: intrinsics.type_proc_return_type(F, 2)
+                    when R2 == Error {
+                        v0, v1, e := h.fn(a0, a1, a2, call.user)
+                        if e.message != "" { return nil, e }
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2)
+                        res := result_list(call, io_n + 2)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    } else {
+                        v0, v1, v2 := h.fn(a0, a1, a2, call.user)
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2)
+                        res := result_list(call, io_n + 3)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    }
+                }
+                else when NRETS == 4 {
+                    R0 :: intrinsics.type_proc_return_type(F, 0)
+                    R1 :: intrinsics.type_proc_return_type(F, 1)
+                    R2 :: intrinsics.type_proc_return_type(F, 2)
+                    R3 :: intrinsics.type_proc_return_type(F, 3)
+                    when R3 == Error {
+                        v0, v1, v2, e := h.fn(a0, a1, a2, call.user)
+                        if e.message != "" { return nil, e }
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2)
+                        res := result_list(call, io_n + 3)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    } else {
+                        v0, v1, v2, v3 := h.fn(a0, a1, a2, call.user)
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2)
+                        res := result_list(call, io_n + 4)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v3, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    }
+                }
+                else {
+                    return nil, Error{message = "bindings: typed procedure returns more than 4 values"}
+                }
             } else {
-                v0 := h.fn(a0, a1, a2, nil)
-                res := result_list(call, 1)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 2 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            when R1 == Error {
-                v0, e := h.fn(a0, a1, a2, nil)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 1)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1 := h.fn(a0, a1, a2, nil)
-                res := result_list(call, 2)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 3 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            R2 :: intrinsics.type_proc_return_type(F, 2)
-            when R2 == Error {
-                v0, v1, e := h.fn(a0, a1, a2, nil)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 2)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1, v2 := h.fn(a0, a1, a2, nil)
-                res := result_list(call, 3)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 4 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            R2 :: intrinsics.type_proc_return_type(F, 2)
-            R3 :: intrinsics.type_proc_return_type(F, 3)
-            when R3 == Error {
-                v0, v1, v2, e := h.fn(a0, a1, a2, nil)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 3)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1, v2, v3 := h.fn(a0, a1, a2, nil)
-                res := result_list(call, 4)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                res[3] = to_value(v3, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else {
-            return nil, Error{message = "bindings: typed procedure returns more than 4 values"}
-        }
-            } else {
-                A0 :: T0
-                a0, ok0 := decode_arg(A0, call, args, 0)
+                P0 :: intrinsics.type_proc_parameter_type(F, 0)
+                a0, ok0 := decode_arg(P0, call, args, 0)
                 if !ok0 { return nil, arg_error(0) }
-                A1 :: T1
-                a1, ok1 := decode_arg(A1, call, args, 1)
+                P1 :: intrinsics.type_proc_parameter_type(F, 1)
+                a1, ok1 := decode_arg(P1, call, args, 1)
                 if !ok1 { return nil, arg_error(1) }
-                A2 :: T2
-                a2, ok2 := decode_arg(A2, call, args, 2)
+                P2 :: intrinsics.type_proc_parameter_type(F, 2)
+                a2, ok2 := decode_arg(P2, call, args, 2)
                 if !ok2 { return nil, arg_error(2) }
-                A3 :: T3
-                a3, ok3 := decode_arg(A3, call, args, 3)
+                P3 :: intrinsics.type_proc_parameter_type(F, 3)
+                a3, ok3 := decode_arg(P3, call, args, 3)
                 if !ok3 { return nil, arg_error(3) }
-        when NRETS == 0 {
-            h.fn(a0, a1, a2, a3)
-            return nil, {}
-        }
-        else when NRETS == 1 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            when R0 == Error {
-                e := h.fn(a0, a1, a2, a3)
-                if e.message != "" { return nil, e }
-                return nil, {}
-            } else {
-                v0 := h.fn(a0, a1, a2, a3)
-                res := result_list(call, 1)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 2 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            when R1 == Error {
-                v0, e := h.fn(a0, a1, a2, a3)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 1)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1 := h.fn(a0, a1, a2, a3)
-                res := result_list(call, 2)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 3 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            R2 :: intrinsics.type_proc_return_type(F, 2)
-            when R2 == Error {
-                v0, v1, e := h.fn(a0, a1, a2, a3)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 2)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1, v2 := h.fn(a0, a1, a2, a3)
-                res := result_list(call, 3)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 4 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            R2 :: intrinsics.type_proc_return_type(F, 2)
-            R3 :: intrinsics.type_proc_return_type(F, 3)
-            when R3 == Error {
-                v0, v1, v2, e := h.fn(a0, a1, a2, a3)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 3)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1, v2, v3 := h.fn(a0, a1, a2, a3)
-                res := result_list(call, 4)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                res[3] = to_value(v3, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else {
-            return nil, Error{message = "bindings: typed procedure returns more than 4 values"}
-        }
+                when NRETS == 0 {
+                    h.fn(a0, a1, a2, a3)
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3)
+                        if io_n == 0 { return nil, {} }
+                        res := result_list(call, io_n)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        inout_write(res, &ri, call, a3)
+                        return res, {}
+                }
+                else when NRETS == 1 {
+                    R0 :: intrinsics.type_proc_return_type(F, 0)
+                    when R0 == Error {
+                        e := h.fn(a0, a1, a2, a3)
+                        if e.message != "" { return nil, e }
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3)
+                        if io_n == 0 { return nil, {} }
+                        res := result_list(call, io_n)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        inout_write(res, &ri, call, a3)
+                        return res, {}
+                    } else {
+                        v0 := h.fn(a0, a1, a2, a3)
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3)
+                        res := result_list(call, io_n + 1)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        inout_write(res, &ri, call, a3)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    }
+                }
+                else when NRETS == 2 {
+                    R0 :: intrinsics.type_proc_return_type(F, 0)
+                    R1 :: intrinsics.type_proc_return_type(F, 1)
+                    when R1 == Error {
+                        v0, e := h.fn(a0, a1, a2, a3)
+                        if e.message != "" { return nil, e }
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3)
+                        res := result_list(call, io_n + 1)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        inout_write(res, &ri, call, a3)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    } else {
+                        v0, v1 := h.fn(a0, a1, a2, a3)
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3)
+                        res := result_list(call, io_n + 2)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        inout_write(res, &ri, call, a3)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    }
+                }
+                else when NRETS == 3 {
+                    R0 :: intrinsics.type_proc_return_type(F, 0)
+                    R1 :: intrinsics.type_proc_return_type(F, 1)
+                    R2 :: intrinsics.type_proc_return_type(F, 2)
+                    when R2 == Error {
+                        v0, v1, e := h.fn(a0, a1, a2, a3)
+                        if e.message != "" { return nil, e }
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3)
+                        res := result_list(call, io_n + 2)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        inout_write(res, &ri, call, a3)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    } else {
+                        v0, v1, v2 := h.fn(a0, a1, a2, a3)
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3)
+                        res := result_list(call, io_n + 3)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        inout_write(res, &ri, call, a3)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    }
+                }
+                else when NRETS == 4 {
+                    R0 :: intrinsics.type_proc_return_type(F, 0)
+                    R1 :: intrinsics.type_proc_return_type(F, 1)
+                    R2 :: intrinsics.type_proc_return_type(F, 2)
+                    R3 :: intrinsics.type_proc_return_type(F, 3)
+                    when R3 == Error {
+                        v0, v1, v2, e := h.fn(a0, a1, a2, a3)
+                        if e.message != "" { return nil, e }
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3)
+                        res := result_list(call, io_n + 3)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        inout_write(res, &ri, call, a3)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    } else {
+                        v0, v1, v2, v3 := h.fn(a0, a1, a2, a3)
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3)
+                        res := result_list(call, io_n + 4)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        inout_write(res, &ri, call, a3)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v3, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    }
+                }
+                else {
+                    return nil, Error{message = "bindings: typed procedure returns more than 4 values"}
+                }
             }
         }
     }
     else when NPARAMS == 5 {
         T0 :: intrinsics.type_proc_parameter_type(F, 0)
-        T1 :: intrinsics.type_proc_parameter_type(F, 1)
-        T2 :: intrinsics.type_proc_parameter_type(F, 2)
-        T3 :: intrinsics.type_proc_parameter_type(F, 3)
-        T4 :: intrinsics.type_proc_parameter_type(F, 4)
         when T0 == ^Call || T0 == ^ui.Context {
-            TL :: intrinsics.type_proc_parameter_type(F, 4)
-            when TL == runtime.Source_Code_Location {
-                when T0 == ^Call {
-                    A0 :: T1
-                    a0, ok0 := decode_arg(A0, call, args, 0)
-                    if !ok0 { return nil, arg_error(0) }
-                    A1 :: T2
-                    a1, ok1 := decode_arg(A1, call, args, 1)
-                    if !ok1 { return nil, arg_error(1) }
-                    A2 :: T3
-                    a2, ok2 := decode_arg(A2, call, args, 2)
-                    if !ok2 { return nil, arg_error(2) }
-        when NRETS == 0 {
-            h.fn(call, a0, a1, a2, call.loc)
-            return nil, {}
-        }
-        else when NRETS == 1 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            when R0 == Error {
-                e := h.fn(call, a0, a1, a2, call.loc)
-                if e.message != "" { return nil, e }
-                return nil, {}
-            } else {
-                v0 := h.fn(call, a0, a1, a2, call.loc)
-                res := result_list(call, 1)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 2 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            when R1 == Error {
-                v0, e := h.fn(call, a0, a1, a2, call.loc)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 1)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1 := h.fn(call, a0, a1, a2, call.loc)
-                res := result_list(call, 2)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 3 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            R2 :: intrinsics.type_proc_return_type(F, 2)
-            when R2 == Error {
-                v0, v1, e := h.fn(call, a0, a1, a2, call.loc)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 2)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1, v2 := h.fn(call, a0, a1, a2, call.loc)
-                res := result_list(call, 3)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 4 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            R2 :: intrinsics.type_proc_return_type(F, 2)
-            R3 :: intrinsics.type_proc_return_type(F, 3)
-            when R3 == Error {
-                v0, v1, v2, e := h.fn(call, a0, a1, a2, call.loc)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 3)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1, v2, v3 := h.fn(call, a0, a1, a2, call.loc)
-                res := result_list(call, 4)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                res[3] = to_value(v3, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else {
-            return nil, Error{message = "bindings: typed procedure returns more than 4 values"}
-        }
+            when T0 == ^Call {
+                TL :: intrinsics.type_proc_parameter_type(F, 4)
+                when TL == runtime.Source_Code_Location {
+                    P1 :: intrinsics.type_proc_parameter_type(F, 1)
+                    a1, ok1 := decode_arg(P1, call, args, 0)
+                    if !ok1 { return nil, arg_error(0) }
+                    P2 :: intrinsics.type_proc_parameter_type(F, 2)
+                    a2, ok2 := decode_arg(P2, call, args, 1)
+                    if !ok2 { return nil, arg_error(1) }
+                    P3 :: intrinsics.type_proc_parameter_type(F, 3)
+                    a3, ok3 := decode_arg(P3, call, args, 2)
+                    if !ok3 { return nil, arg_error(2) }
+                    when NRETS == 0 {
+                        h.fn(call, a1, a2, a3, call.loc)
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3)
+                            if io_n == 0 { return nil, {} }
+                            res := result_list(call, io_n)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            return res, {}
+                    }
+                    else when NRETS == 1 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        when R0 == Error {
+                            e := h.fn(call, a1, a2, a3, call.loc)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3)
+                            if io_n == 0 { return nil, {} }
+                            res := result_list(call, io_n)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            return res, {}
+                        } else {
+                            v0 := h.fn(call, a1, a2, a3, call.loc)
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3)
+                            res := result_list(call, io_n + 1)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else when NRETS == 2 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        R1 :: intrinsics.type_proc_return_type(F, 1)
+                        when R1 == Error {
+                            v0, e := h.fn(call, a1, a2, a3, call.loc)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3)
+                            res := result_list(call, io_n + 1)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        } else {
+                            v0, v1 := h.fn(call, a1, a2, a3, call.loc)
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3)
+                            res := result_list(call, io_n + 2)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else when NRETS == 3 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        R1 :: intrinsics.type_proc_return_type(F, 1)
+                        R2 :: intrinsics.type_proc_return_type(F, 2)
+                        when R2 == Error {
+                            v0, v1, e := h.fn(call, a1, a2, a3, call.loc)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3)
+                            res := result_list(call, io_n + 2)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        } else {
+                            v0, v1, v2 := h.fn(call, a1, a2, a3, call.loc)
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3)
+                            res := result_list(call, io_n + 3)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else when NRETS == 4 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        R1 :: intrinsics.type_proc_return_type(F, 1)
+                        R2 :: intrinsics.type_proc_return_type(F, 2)
+                        R3 :: intrinsics.type_proc_return_type(F, 3)
+                        when R3 == Error {
+                            v0, v1, v2, e := h.fn(call, a1, a2, a3, call.loc)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3)
+                            res := result_list(call, io_n + 3)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        } else {
+                            v0, v1, v2, v3 := h.fn(call, a1, a2, a3, call.loc)
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3)
+                            res := result_list(call, io_n + 4)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v3, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else {
+                        return nil, Error{message = "bindings: typed procedure returns more than 4 values"}
+                    }
+                } else when TL == rawptr {
+                    P1 :: intrinsics.type_proc_parameter_type(F, 1)
+                    a1, ok1 := decode_arg(P1, call, args, 0)
+                    if !ok1 { return nil, arg_error(0) }
+                    P2 :: intrinsics.type_proc_parameter_type(F, 2)
+                    a2, ok2 := decode_arg(P2, call, args, 1)
+                    if !ok2 { return nil, arg_error(1) }
+                    P3 :: intrinsics.type_proc_parameter_type(F, 3)
+                    a3, ok3 := decode_arg(P3, call, args, 2)
+                    if !ok3 { return nil, arg_error(2) }
+                    when NRETS == 0 {
+                        h.fn(call, a1, a2, a3, call.user)
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3)
+                            if io_n == 0 { return nil, {} }
+                            res := result_list(call, io_n)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            return res, {}
+                    }
+                    else when NRETS == 1 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        when R0 == Error {
+                            e := h.fn(call, a1, a2, a3, call.user)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3)
+                            if io_n == 0 { return nil, {} }
+                            res := result_list(call, io_n)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            return res, {}
+                        } else {
+                            v0 := h.fn(call, a1, a2, a3, call.user)
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3)
+                            res := result_list(call, io_n + 1)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else when NRETS == 2 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        R1 :: intrinsics.type_proc_return_type(F, 1)
+                        when R1 == Error {
+                            v0, e := h.fn(call, a1, a2, a3, call.user)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3)
+                            res := result_list(call, io_n + 1)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        } else {
+                            v0, v1 := h.fn(call, a1, a2, a3, call.user)
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3)
+                            res := result_list(call, io_n + 2)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else when NRETS == 3 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        R1 :: intrinsics.type_proc_return_type(F, 1)
+                        R2 :: intrinsics.type_proc_return_type(F, 2)
+                        when R2 == Error {
+                            v0, v1, e := h.fn(call, a1, a2, a3, call.user)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3)
+                            res := result_list(call, io_n + 2)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        } else {
+                            v0, v1, v2 := h.fn(call, a1, a2, a3, call.user)
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3)
+                            res := result_list(call, io_n + 3)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else when NRETS == 4 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        R1 :: intrinsics.type_proc_return_type(F, 1)
+                        R2 :: intrinsics.type_proc_return_type(F, 2)
+                        R3 :: intrinsics.type_proc_return_type(F, 3)
+                        when R3 == Error {
+                            v0, v1, v2, e := h.fn(call, a1, a2, a3, call.user)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3)
+                            res := result_list(call, io_n + 3)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        } else {
+                            v0, v1, v2, v3 := h.fn(call, a1, a2, a3, call.user)
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3)
+                            res := result_list(call, io_n + 4)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v3, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else {
+                        return nil, Error{message = "bindings: typed procedure returns more than 4 values"}
+                    }
                 } else {
-                    A0 :: T1
-                    a0, ok0 := decode_arg(A0, call, args, 0)
-                    if !ok0 { return nil, arg_error(0) }
-                    A1 :: T2
-                    a1, ok1 := decode_arg(A1, call, args, 1)
-                    if !ok1 { return nil, arg_error(1) }
-                    A2 :: T3
-                    a2, ok2 := decode_arg(A2, call, args, 2)
-                    if !ok2 { return nil, arg_error(2) }
-        when NRETS == 0 {
-            h.fn(call.ctx, a0, a1, a2, call.loc)
-            return nil, {}
-        }
-        else when NRETS == 1 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            when R0 == Error {
-                e := h.fn(call.ctx, a0, a1, a2, call.loc)
-                if e.message != "" { return nil, e }
-                return nil, {}
-            } else {
-                v0 := h.fn(call.ctx, a0, a1, a2, call.loc)
-                res := result_list(call, 1)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 2 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            when R1 == Error {
-                v0, e := h.fn(call.ctx, a0, a1, a2, call.loc)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 1)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1 := h.fn(call.ctx, a0, a1, a2, call.loc)
-                res := result_list(call, 2)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 3 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            R2 :: intrinsics.type_proc_return_type(F, 2)
-            when R2 == Error {
-                v0, v1, e := h.fn(call.ctx, a0, a1, a2, call.loc)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 2)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1, v2 := h.fn(call.ctx, a0, a1, a2, call.loc)
-                res := result_list(call, 3)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 4 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            R2 :: intrinsics.type_proc_return_type(F, 2)
-            R3 :: intrinsics.type_proc_return_type(F, 3)
-            when R3 == Error {
-                v0, v1, v2, e := h.fn(call.ctx, a0, a1, a2, call.loc)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 3)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1, v2, v3 := h.fn(call.ctx, a0, a1, a2, call.loc)
-                res := result_list(call, 4)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                res[3] = to_value(v3, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else {
-            return nil, Error{message = "bindings: typed procedure returns more than 4 values"}
-        }
+                    P1 :: intrinsics.type_proc_parameter_type(F, 1)
+                    a1, ok1 := decode_arg(P1, call, args, 0)
+                    if !ok1 { return nil, arg_error(0) }
+                    P2 :: intrinsics.type_proc_parameter_type(F, 2)
+                    a2, ok2 := decode_arg(P2, call, args, 1)
+                    if !ok2 { return nil, arg_error(1) }
+                    P3 :: intrinsics.type_proc_parameter_type(F, 3)
+                    a3, ok3 := decode_arg(P3, call, args, 2)
+                    if !ok3 { return nil, arg_error(2) }
+                    P4 :: intrinsics.type_proc_parameter_type(F, 4)
+                    a4, ok4 := decode_arg(P4, call, args, 3)
+                    if !ok4 { return nil, arg_error(3) }
+                    when NRETS == 0 {
+                        h.fn(call, a1, a2, a3, a4)
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
+                            if io_n == 0 { return nil, {} }
+                            res := result_list(call, io_n)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            return res, {}
+                    }
+                    else when NRETS == 1 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        when R0 == Error {
+                            e := h.fn(call, a1, a2, a3, a4)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
+                            if io_n == 0 { return nil, {} }
+                            res := result_list(call, io_n)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            return res, {}
+                        } else {
+                            v0 := h.fn(call, a1, a2, a3, a4)
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
+                            res := result_list(call, io_n + 1)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else when NRETS == 2 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        R1 :: intrinsics.type_proc_return_type(F, 1)
+                        when R1 == Error {
+                            v0, e := h.fn(call, a1, a2, a3, a4)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
+                            res := result_list(call, io_n + 1)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        } else {
+                            v0, v1 := h.fn(call, a1, a2, a3, a4)
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
+                            res := result_list(call, io_n + 2)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else when NRETS == 3 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        R1 :: intrinsics.type_proc_return_type(F, 1)
+                        R2 :: intrinsics.type_proc_return_type(F, 2)
+                        when R2 == Error {
+                            v0, v1, e := h.fn(call, a1, a2, a3, a4)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
+                            res := result_list(call, io_n + 2)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        } else {
+                            v0, v1, v2 := h.fn(call, a1, a2, a3, a4)
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
+                            res := result_list(call, io_n + 3)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else when NRETS == 4 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        R1 :: intrinsics.type_proc_return_type(F, 1)
+                        R2 :: intrinsics.type_proc_return_type(F, 2)
+                        R3 :: intrinsics.type_proc_return_type(F, 3)
+                        when R3 == Error {
+                            v0, v1, v2, e := h.fn(call, a1, a2, a3, a4)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
+                            res := result_list(call, io_n + 3)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        } else {
+                            v0, v1, v2, v3 := h.fn(call, a1, a2, a3, a4)
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
+                            res := result_list(call, io_n + 4)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v3, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else {
+                        return nil, Error{message = "bindings: typed procedure returns more than 4 values"}
+                    }
                 }
-            } else when TL == rawptr {
-                when T0 == ^Call {
-                    A0 :: T1
-                    a0, ok0 := decode_arg(A0, call, args, 0)
-                    if !ok0 { return nil, arg_error(0) }
-                    A1 :: T2
-                    a1, ok1 := decode_arg(A1, call, args, 1)
-                    if !ok1 { return nil, arg_error(1) }
-                    A2 :: T3
-                    a2, ok2 := decode_arg(A2, call, args, 2)
-                    if !ok2 { return nil, arg_error(2) }
-        when NRETS == 0 {
-            h.fn(call, a0, a1, a2, nil)
-            return nil, {}
-        }
-        else when NRETS == 1 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            when R0 == Error {
-                e := h.fn(call, a0, a1, a2, nil)
-                if e.message != "" { return nil, e }
-                return nil, {}
             } else {
-                v0 := h.fn(call, a0, a1, a2, nil)
-                res := result_list(call, 1)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 2 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            when R1 == Error {
-                v0, e := h.fn(call, a0, a1, a2, nil)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 1)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1 := h.fn(call, a0, a1, a2, nil)
-                res := result_list(call, 2)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 3 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            R2 :: intrinsics.type_proc_return_type(F, 2)
-            when R2 == Error {
-                v0, v1, e := h.fn(call, a0, a1, a2, nil)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 2)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1, v2 := h.fn(call, a0, a1, a2, nil)
-                res := result_list(call, 3)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 4 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            R2 :: intrinsics.type_proc_return_type(F, 2)
-            R3 :: intrinsics.type_proc_return_type(F, 3)
-            when R3 == Error {
-                v0, v1, v2, e := h.fn(call, a0, a1, a2, nil)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 3)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1, v2, v3 := h.fn(call, a0, a1, a2, nil)
-                res := result_list(call, 4)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                res[3] = to_value(v3, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else {
-            return nil, Error{message = "bindings: typed procedure returns more than 4 values"}
-        }
+                TL :: intrinsics.type_proc_parameter_type(F, 4)
+                when TL == runtime.Source_Code_Location {
+                    P1 :: intrinsics.type_proc_parameter_type(F, 1)
+                    a1, ok1 := decode_arg(P1, call, args, 0)
+                    if !ok1 { return nil, arg_error(0) }
+                    P2 :: intrinsics.type_proc_parameter_type(F, 2)
+                    a2, ok2 := decode_arg(P2, call, args, 1)
+                    if !ok2 { return nil, arg_error(1) }
+                    P3 :: intrinsics.type_proc_parameter_type(F, 3)
+                    a3, ok3 := decode_arg(P3, call, args, 2)
+                    if !ok3 { return nil, arg_error(2) }
+                    when NRETS == 0 {
+                        h.fn(call.ctx, a1, a2, a3, call.loc)
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3)
+                            if io_n == 0 { return nil, {} }
+                            res := result_list(call, io_n)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            return res, {}
+                    }
+                    else when NRETS == 1 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        when R0 == Error {
+                            e := h.fn(call.ctx, a1, a2, a3, call.loc)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3)
+                            if io_n == 0 { return nil, {} }
+                            res := result_list(call, io_n)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            return res, {}
+                        } else {
+                            v0 := h.fn(call.ctx, a1, a2, a3, call.loc)
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3)
+                            res := result_list(call, io_n + 1)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else when NRETS == 2 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        R1 :: intrinsics.type_proc_return_type(F, 1)
+                        when R1 == Error {
+                            v0, e := h.fn(call.ctx, a1, a2, a3, call.loc)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3)
+                            res := result_list(call, io_n + 1)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        } else {
+                            v0, v1 := h.fn(call.ctx, a1, a2, a3, call.loc)
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3)
+                            res := result_list(call, io_n + 2)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else when NRETS == 3 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        R1 :: intrinsics.type_proc_return_type(F, 1)
+                        R2 :: intrinsics.type_proc_return_type(F, 2)
+                        when R2 == Error {
+                            v0, v1, e := h.fn(call.ctx, a1, a2, a3, call.loc)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3)
+                            res := result_list(call, io_n + 2)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        } else {
+                            v0, v1, v2 := h.fn(call.ctx, a1, a2, a3, call.loc)
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3)
+                            res := result_list(call, io_n + 3)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else when NRETS == 4 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        R1 :: intrinsics.type_proc_return_type(F, 1)
+                        R2 :: intrinsics.type_proc_return_type(F, 2)
+                        R3 :: intrinsics.type_proc_return_type(F, 3)
+                        when R3 == Error {
+                            v0, v1, v2, e := h.fn(call.ctx, a1, a2, a3, call.loc)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3)
+                            res := result_list(call, io_n + 3)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        } else {
+                            v0, v1, v2, v3 := h.fn(call.ctx, a1, a2, a3, call.loc)
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3)
+                            res := result_list(call, io_n + 4)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v3, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else {
+                        return nil, Error{message = "bindings: typed procedure returns more than 4 values"}
+                    }
+                } else when TL == rawptr {
+                    P1 :: intrinsics.type_proc_parameter_type(F, 1)
+                    a1, ok1 := decode_arg(P1, call, args, 0)
+                    if !ok1 { return nil, arg_error(0) }
+                    P2 :: intrinsics.type_proc_parameter_type(F, 2)
+                    a2, ok2 := decode_arg(P2, call, args, 1)
+                    if !ok2 { return nil, arg_error(1) }
+                    P3 :: intrinsics.type_proc_parameter_type(F, 3)
+                    a3, ok3 := decode_arg(P3, call, args, 2)
+                    if !ok3 { return nil, arg_error(2) }
+                    when NRETS == 0 {
+                        h.fn(call.ctx, a1, a2, a3, call.user)
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3)
+                            if io_n == 0 { return nil, {} }
+                            res := result_list(call, io_n)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            return res, {}
+                    }
+                    else when NRETS == 1 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        when R0 == Error {
+                            e := h.fn(call.ctx, a1, a2, a3, call.user)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3)
+                            if io_n == 0 { return nil, {} }
+                            res := result_list(call, io_n)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            return res, {}
+                        } else {
+                            v0 := h.fn(call.ctx, a1, a2, a3, call.user)
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3)
+                            res := result_list(call, io_n + 1)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else when NRETS == 2 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        R1 :: intrinsics.type_proc_return_type(F, 1)
+                        when R1 == Error {
+                            v0, e := h.fn(call.ctx, a1, a2, a3, call.user)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3)
+                            res := result_list(call, io_n + 1)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        } else {
+                            v0, v1 := h.fn(call.ctx, a1, a2, a3, call.user)
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3)
+                            res := result_list(call, io_n + 2)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else when NRETS == 3 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        R1 :: intrinsics.type_proc_return_type(F, 1)
+                        R2 :: intrinsics.type_proc_return_type(F, 2)
+                        when R2 == Error {
+                            v0, v1, e := h.fn(call.ctx, a1, a2, a3, call.user)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3)
+                            res := result_list(call, io_n + 2)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        } else {
+                            v0, v1, v2 := h.fn(call.ctx, a1, a2, a3, call.user)
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3)
+                            res := result_list(call, io_n + 3)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else when NRETS == 4 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        R1 :: intrinsics.type_proc_return_type(F, 1)
+                        R2 :: intrinsics.type_proc_return_type(F, 2)
+                        R3 :: intrinsics.type_proc_return_type(F, 3)
+                        when R3 == Error {
+                            v0, v1, v2, e := h.fn(call.ctx, a1, a2, a3, call.user)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3)
+                            res := result_list(call, io_n + 3)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        } else {
+                            v0, v1, v2, v3 := h.fn(call.ctx, a1, a2, a3, call.user)
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3)
+                            res := result_list(call, io_n + 4)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v3, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else {
+                        return nil, Error{message = "bindings: typed procedure returns more than 4 values"}
+                    }
                 } else {
-                    A0 :: T1
-                    a0, ok0 := decode_arg(A0, call, args, 0)
-                    if !ok0 { return nil, arg_error(0) }
-                    A1 :: T2
-                    a1, ok1 := decode_arg(A1, call, args, 1)
-                    if !ok1 { return nil, arg_error(1) }
-                    A2 :: T3
-                    a2, ok2 := decode_arg(A2, call, args, 2)
-                    if !ok2 { return nil, arg_error(2) }
-        when NRETS == 0 {
-            h.fn(call.ctx, a0, a1, a2, nil)
-            return nil, {}
-        }
-        else when NRETS == 1 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            when R0 == Error {
-                e := h.fn(call.ctx, a0, a1, a2, nil)
-                if e.message != "" { return nil, e }
-                return nil, {}
-            } else {
-                v0 := h.fn(call.ctx, a0, a1, a2, nil)
-                res := result_list(call, 1)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 2 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            when R1 == Error {
-                v0, e := h.fn(call.ctx, a0, a1, a2, nil)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 1)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1 := h.fn(call.ctx, a0, a1, a2, nil)
-                res := result_list(call, 2)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 3 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            R2 :: intrinsics.type_proc_return_type(F, 2)
-            when R2 == Error {
-                v0, v1, e := h.fn(call.ctx, a0, a1, a2, nil)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 2)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1, v2 := h.fn(call.ctx, a0, a1, a2, nil)
-                res := result_list(call, 3)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 4 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            R2 :: intrinsics.type_proc_return_type(F, 2)
-            R3 :: intrinsics.type_proc_return_type(F, 3)
-            when R3 == Error {
-                v0, v1, v2, e := h.fn(call.ctx, a0, a1, a2, nil)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 3)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1, v2, v3 := h.fn(call.ctx, a0, a1, a2, nil)
-                res := result_list(call, 4)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                res[3] = to_value(v3, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else {
-            return nil, Error{message = "bindings: typed procedure returns more than 4 values"}
-        }
-                }
-            } else {
-                when T0 == ^Call {
-                    A0 :: T1
-                    a0, ok0 := decode_arg(A0, call, args, 0)
-                    if !ok0 { return nil, arg_error(0) }
-                    A1 :: T2
-                    a1, ok1 := decode_arg(A1, call, args, 1)
-                    if !ok1 { return nil, arg_error(1) }
-                    A2 :: T3
-                    a2, ok2 := decode_arg(A2, call, args, 2)
-                    if !ok2 { return nil, arg_error(2) }
-                    A3 :: T4
-                    a3, ok3 := decode_arg(A3, call, args, 3)
-                    if !ok3 { return nil, arg_error(3) }
-        when NRETS == 0 {
-            h.fn(call, a0, a1, a2, a3)
-            return nil, {}
-        }
-        else when NRETS == 1 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            when R0 == Error {
-                e := h.fn(call, a0, a1, a2, a3)
-                if e.message != "" { return nil, e }
-                return nil, {}
-            } else {
-                v0 := h.fn(call, a0, a1, a2, a3)
-                res := result_list(call, 1)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 2 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            when R1 == Error {
-                v0, e := h.fn(call, a0, a1, a2, a3)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 1)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1 := h.fn(call, a0, a1, a2, a3)
-                res := result_list(call, 2)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 3 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            R2 :: intrinsics.type_proc_return_type(F, 2)
-            when R2 == Error {
-                v0, v1, e := h.fn(call, a0, a1, a2, a3)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 2)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1, v2 := h.fn(call, a0, a1, a2, a3)
-                res := result_list(call, 3)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 4 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            R2 :: intrinsics.type_proc_return_type(F, 2)
-            R3 :: intrinsics.type_proc_return_type(F, 3)
-            when R3 == Error {
-                v0, v1, v2, e := h.fn(call, a0, a1, a2, a3)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 3)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1, v2, v3 := h.fn(call, a0, a1, a2, a3)
-                res := result_list(call, 4)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                res[3] = to_value(v3, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else {
-            return nil, Error{message = "bindings: typed procedure returns more than 4 values"}
-        }
-                } else {
-                    A0 :: T1
-                    a0, ok0 := decode_arg(A0, call, args, 0)
-                    if !ok0 { return nil, arg_error(0) }
-                    A1 :: T2
-                    a1, ok1 := decode_arg(A1, call, args, 1)
-                    if !ok1 { return nil, arg_error(1) }
-                    A2 :: T3
-                    a2, ok2 := decode_arg(A2, call, args, 2)
-                    if !ok2 { return nil, arg_error(2) }
-                    A3 :: T4
-                    a3, ok3 := decode_arg(A3, call, args, 3)
-                    if !ok3 { return nil, arg_error(3) }
-        when NRETS == 0 {
-            h.fn(call.ctx, a0, a1, a2, a3)
-            return nil, {}
-        }
-        else when NRETS == 1 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            when R0 == Error {
-                e := h.fn(call.ctx, a0, a1, a2, a3)
-                if e.message != "" { return nil, e }
-                return nil, {}
-            } else {
-                v0 := h.fn(call.ctx, a0, a1, a2, a3)
-                res := result_list(call, 1)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 2 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            when R1 == Error {
-                v0, e := h.fn(call.ctx, a0, a1, a2, a3)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 1)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1 := h.fn(call.ctx, a0, a1, a2, a3)
-                res := result_list(call, 2)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 3 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            R2 :: intrinsics.type_proc_return_type(F, 2)
-            when R2 == Error {
-                v0, v1, e := h.fn(call.ctx, a0, a1, a2, a3)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 2)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1, v2 := h.fn(call.ctx, a0, a1, a2, a3)
-                res := result_list(call, 3)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 4 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            R2 :: intrinsics.type_proc_return_type(F, 2)
-            R3 :: intrinsics.type_proc_return_type(F, 3)
-            when R3 == Error {
-                v0, v1, v2, e := h.fn(call.ctx, a0, a1, a2, a3)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 3)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1, v2, v3 := h.fn(call.ctx, a0, a1, a2, a3)
-                res := result_list(call, 4)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                res[3] = to_value(v3, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else {
-            return nil, Error{message = "bindings: typed procedure returns more than 4 values"}
-        }
+                    P1 :: intrinsics.type_proc_parameter_type(F, 1)
+                    a1, ok1 := decode_arg(P1, call, args, 0)
+                    if !ok1 { return nil, arg_error(0) }
+                    P2 :: intrinsics.type_proc_parameter_type(F, 2)
+                    a2, ok2 := decode_arg(P2, call, args, 1)
+                    if !ok2 { return nil, arg_error(1) }
+                    P3 :: intrinsics.type_proc_parameter_type(F, 3)
+                    a3, ok3 := decode_arg(P3, call, args, 2)
+                    if !ok3 { return nil, arg_error(2) }
+                    P4 :: intrinsics.type_proc_parameter_type(F, 4)
+                    a4, ok4 := decode_arg(P4, call, args, 3)
+                    if !ok4 { return nil, arg_error(3) }
+                    when NRETS == 0 {
+                        h.fn(call.ctx, a1, a2, a3, a4)
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
+                            if io_n == 0 { return nil, {} }
+                            res := result_list(call, io_n)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            return res, {}
+                    }
+                    else when NRETS == 1 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        when R0 == Error {
+                            e := h.fn(call.ctx, a1, a2, a3, a4)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
+                            if io_n == 0 { return nil, {} }
+                            res := result_list(call, io_n)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            return res, {}
+                        } else {
+                            v0 := h.fn(call.ctx, a1, a2, a3, a4)
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
+                            res := result_list(call, io_n + 1)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else when NRETS == 2 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        R1 :: intrinsics.type_proc_return_type(F, 1)
+                        when R1 == Error {
+                            v0, e := h.fn(call.ctx, a1, a2, a3, a4)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
+                            res := result_list(call, io_n + 1)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        } else {
+                            v0, v1 := h.fn(call.ctx, a1, a2, a3, a4)
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
+                            res := result_list(call, io_n + 2)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else when NRETS == 3 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        R1 :: intrinsics.type_proc_return_type(F, 1)
+                        R2 :: intrinsics.type_proc_return_type(F, 2)
+                        when R2 == Error {
+                            v0, v1, e := h.fn(call.ctx, a1, a2, a3, a4)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
+                            res := result_list(call, io_n + 2)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        } else {
+                            v0, v1, v2 := h.fn(call.ctx, a1, a2, a3, a4)
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
+                            res := result_list(call, io_n + 3)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else when NRETS == 4 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        R1 :: intrinsics.type_proc_return_type(F, 1)
+                        R2 :: intrinsics.type_proc_return_type(F, 2)
+                        R3 :: intrinsics.type_proc_return_type(F, 3)
+                        when R3 == Error {
+                            v0, v1, v2, e := h.fn(call.ctx, a1, a2, a3, a4)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
+                            res := result_list(call, io_n + 3)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        } else {
+                            v0, v1, v2, v3 := h.fn(call.ctx, a1, a2, a3, a4)
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
+                            res := result_list(call, io_n + 4)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v3, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else {
+                        return nil, Error{message = "bindings: typed procedure returns more than 4 values"}
+                    }
                 }
             }
         } else {
             TL :: intrinsics.type_proc_parameter_type(F, 4)
             when TL == runtime.Source_Code_Location {
-                A0 :: T0
-                a0, ok0 := decode_arg(A0, call, args, 0)
+                P0 :: intrinsics.type_proc_parameter_type(F, 0)
+                a0, ok0 := decode_arg(P0, call, args, 0)
                 if !ok0 { return nil, arg_error(0) }
-                A1 :: T1
-                a1, ok1 := decode_arg(A1, call, args, 1)
+                P1 :: intrinsics.type_proc_parameter_type(F, 1)
+                a1, ok1 := decode_arg(P1, call, args, 1)
                 if !ok1 { return nil, arg_error(1) }
-                A2 :: T2
-                a2, ok2 := decode_arg(A2, call, args, 2)
+                P2 :: intrinsics.type_proc_parameter_type(F, 2)
+                a2, ok2 := decode_arg(P2, call, args, 2)
                 if !ok2 { return nil, arg_error(2) }
-                A3 :: T3
-                a3, ok3 := decode_arg(A3, call, args, 3)
+                P3 :: intrinsics.type_proc_parameter_type(F, 3)
+                a3, ok3 := decode_arg(P3, call, args, 3)
                 if !ok3 { return nil, arg_error(3) }
-        when NRETS == 0 {
-            h.fn(a0, a1, a2, a3, call.loc)
-            return nil, {}
-        }
-        else when NRETS == 1 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            when R0 == Error {
-                e := h.fn(a0, a1, a2, a3, call.loc)
-                if e.message != "" { return nil, e }
-                return nil, {}
-            } else {
-                v0 := h.fn(a0, a1, a2, a3, call.loc)
-                res := result_list(call, 1)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 2 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            when R1 == Error {
-                v0, e := h.fn(a0, a1, a2, a3, call.loc)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 1)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1 := h.fn(a0, a1, a2, a3, call.loc)
-                res := result_list(call, 2)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 3 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            R2 :: intrinsics.type_proc_return_type(F, 2)
-            when R2 == Error {
-                v0, v1, e := h.fn(a0, a1, a2, a3, call.loc)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 2)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1, v2 := h.fn(a0, a1, a2, a3, call.loc)
-                res := result_list(call, 3)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 4 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            R2 :: intrinsics.type_proc_return_type(F, 2)
-            R3 :: intrinsics.type_proc_return_type(F, 3)
-            when R3 == Error {
-                v0, v1, v2, e := h.fn(a0, a1, a2, a3, call.loc)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 3)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1, v2, v3 := h.fn(a0, a1, a2, a3, call.loc)
-                res := result_list(call, 4)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                res[3] = to_value(v3, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else {
-            return nil, Error{message = "bindings: typed procedure returns more than 4 values"}
-        }
+                when NRETS == 0 {
+                    h.fn(a0, a1, a2, a3, call.loc)
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3)
+                        if io_n == 0 { return nil, {} }
+                        res := result_list(call, io_n)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        inout_write(res, &ri, call, a3)
+                        return res, {}
+                }
+                else when NRETS == 1 {
+                    R0 :: intrinsics.type_proc_return_type(F, 0)
+                    when R0 == Error {
+                        e := h.fn(a0, a1, a2, a3, call.loc)
+                        if e.message != "" { return nil, e }
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3)
+                        if io_n == 0 { return nil, {} }
+                        res := result_list(call, io_n)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        inout_write(res, &ri, call, a3)
+                        return res, {}
+                    } else {
+                        v0 := h.fn(a0, a1, a2, a3, call.loc)
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3)
+                        res := result_list(call, io_n + 1)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        inout_write(res, &ri, call, a3)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    }
+                }
+                else when NRETS == 2 {
+                    R0 :: intrinsics.type_proc_return_type(F, 0)
+                    R1 :: intrinsics.type_proc_return_type(F, 1)
+                    when R1 == Error {
+                        v0, e := h.fn(a0, a1, a2, a3, call.loc)
+                        if e.message != "" { return nil, e }
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3)
+                        res := result_list(call, io_n + 1)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        inout_write(res, &ri, call, a3)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    } else {
+                        v0, v1 := h.fn(a0, a1, a2, a3, call.loc)
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3)
+                        res := result_list(call, io_n + 2)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        inout_write(res, &ri, call, a3)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    }
+                }
+                else when NRETS == 3 {
+                    R0 :: intrinsics.type_proc_return_type(F, 0)
+                    R1 :: intrinsics.type_proc_return_type(F, 1)
+                    R2 :: intrinsics.type_proc_return_type(F, 2)
+                    when R2 == Error {
+                        v0, v1, e := h.fn(a0, a1, a2, a3, call.loc)
+                        if e.message != "" { return nil, e }
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3)
+                        res := result_list(call, io_n + 2)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        inout_write(res, &ri, call, a3)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    } else {
+                        v0, v1, v2 := h.fn(a0, a1, a2, a3, call.loc)
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3)
+                        res := result_list(call, io_n + 3)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        inout_write(res, &ri, call, a3)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    }
+                }
+                else when NRETS == 4 {
+                    R0 :: intrinsics.type_proc_return_type(F, 0)
+                    R1 :: intrinsics.type_proc_return_type(F, 1)
+                    R2 :: intrinsics.type_proc_return_type(F, 2)
+                    R3 :: intrinsics.type_proc_return_type(F, 3)
+                    when R3 == Error {
+                        v0, v1, v2, e := h.fn(a0, a1, a2, a3, call.loc)
+                        if e.message != "" { return nil, e }
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3)
+                        res := result_list(call, io_n + 3)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        inout_write(res, &ri, call, a3)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    } else {
+                        v0, v1, v2, v3 := h.fn(a0, a1, a2, a3, call.loc)
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3)
+                        res := result_list(call, io_n + 4)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        inout_write(res, &ri, call, a3)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v3, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    }
+                }
+                else {
+                    return nil, Error{message = "bindings: typed procedure returns more than 4 values"}
+                }
             } else when TL == rawptr {
-                A0 :: T0
-                a0, ok0 := decode_arg(A0, call, args, 0)
+                P0 :: intrinsics.type_proc_parameter_type(F, 0)
+                a0, ok0 := decode_arg(P0, call, args, 0)
                 if !ok0 { return nil, arg_error(0) }
-                A1 :: T1
-                a1, ok1 := decode_arg(A1, call, args, 1)
+                P1 :: intrinsics.type_proc_parameter_type(F, 1)
+                a1, ok1 := decode_arg(P1, call, args, 1)
                 if !ok1 { return nil, arg_error(1) }
-                A2 :: T2
-                a2, ok2 := decode_arg(A2, call, args, 2)
+                P2 :: intrinsics.type_proc_parameter_type(F, 2)
+                a2, ok2 := decode_arg(P2, call, args, 2)
                 if !ok2 { return nil, arg_error(2) }
-                A3 :: T3
-                a3, ok3 := decode_arg(A3, call, args, 3)
+                P3 :: intrinsics.type_proc_parameter_type(F, 3)
+                a3, ok3 := decode_arg(P3, call, args, 3)
                 if !ok3 { return nil, arg_error(3) }
-        when NRETS == 0 {
-            h.fn(a0, a1, a2, a3, nil)
-            return nil, {}
-        }
-        else when NRETS == 1 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            when R0 == Error {
-                e := h.fn(a0, a1, a2, a3, nil)
-                if e.message != "" { return nil, e }
-                return nil, {}
+                when NRETS == 0 {
+                    h.fn(a0, a1, a2, a3, call.user)
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3)
+                        if io_n == 0 { return nil, {} }
+                        res := result_list(call, io_n)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        inout_write(res, &ri, call, a3)
+                        return res, {}
+                }
+                else when NRETS == 1 {
+                    R0 :: intrinsics.type_proc_return_type(F, 0)
+                    when R0 == Error {
+                        e := h.fn(a0, a1, a2, a3, call.user)
+                        if e.message != "" { return nil, e }
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3)
+                        if io_n == 0 { return nil, {} }
+                        res := result_list(call, io_n)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        inout_write(res, &ri, call, a3)
+                        return res, {}
+                    } else {
+                        v0 := h.fn(a0, a1, a2, a3, call.user)
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3)
+                        res := result_list(call, io_n + 1)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        inout_write(res, &ri, call, a3)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    }
+                }
+                else when NRETS == 2 {
+                    R0 :: intrinsics.type_proc_return_type(F, 0)
+                    R1 :: intrinsics.type_proc_return_type(F, 1)
+                    when R1 == Error {
+                        v0, e := h.fn(a0, a1, a2, a3, call.user)
+                        if e.message != "" { return nil, e }
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3)
+                        res := result_list(call, io_n + 1)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        inout_write(res, &ri, call, a3)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    } else {
+                        v0, v1 := h.fn(a0, a1, a2, a3, call.user)
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3)
+                        res := result_list(call, io_n + 2)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        inout_write(res, &ri, call, a3)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    }
+                }
+                else when NRETS == 3 {
+                    R0 :: intrinsics.type_proc_return_type(F, 0)
+                    R1 :: intrinsics.type_proc_return_type(F, 1)
+                    R2 :: intrinsics.type_proc_return_type(F, 2)
+                    when R2 == Error {
+                        v0, v1, e := h.fn(a0, a1, a2, a3, call.user)
+                        if e.message != "" { return nil, e }
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3)
+                        res := result_list(call, io_n + 2)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        inout_write(res, &ri, call, a3)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    } else {
+                        v0, v1, v2 := h.fn(a0, a1, a2, a3, call.user)
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3)
+                        res := result_list(call, io_n + 3)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        inout_write(res, &ri, call, a3)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    }
+                }
+                else when NRETS == 4 {
+                    R0 :: intrinsics.type_proc_return_type(F, 0)
+                    R1 :: intrinsics.type_proc_return_type(F, 1)
+                    R2 :: intrinsics.type_proc_return_type(F, 2)
+                    R3 :: intrinsics.type_proc_return_type(F, 3)
+                    when R3 == Error {
+                        v0, v1, v2, e := h.fn(a0, a1, a2, a3, call.user)
+                        if e.message != "" { return nil, e }
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3)
+                        res := result_list(call, io_n + 3)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        inout_write(res, &ri, call, a3)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    } else {
+                        v0, v1, v2, v3 := h.fn(a0, a1, a2, a3, call.user)
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3)
+                        res := result_list(call, io_n + 4)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        inout_write(res, &ri, call, a3)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v3, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    }
+                }
+                else {
+                    return nil, Error{message = "bindings: typed procedure returns more than 4 values"}
+                }
             } else {
-                v0 := h.fn(a0, a1, a2, a3, nil)
-                res := result_list(call, 1)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 2 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            when R1 == Error {
-                v0, e := h.fn(a0, a1, a2, a3, nil)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 1)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1 := h.fn(a0, a1, a2, a3, nil)
-                res := result_list(call, 2)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 3 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            R2 :: intrinsics.type_proc_return_type(F, 2)
-            when R2 == Error {
-                v0, v1, e := h.fn(a0, a1, a2, a3, nil)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 2)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1, v2 := h.fn(a0, a1, a2, a3, nil)
-                res := result_list(call, 3)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 4 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            R2 :: intrinsics.type_proc_return_type(F, 2)
-            R3 :: intrinsics.type_proc_return_type(F, 3)
-            when R3 == Error {
-                v0, v1, v2, e := h.fn(a0, a1, a2, a3, nil)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 3)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1, v2, v3 := h.fn(a0, a1, a2, a3, nil)
-                res := result_list(call, 4)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                res[3] = to_value(v3, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else {
-            return nil, Error{message = "bindings: typed procedure returns more than 4 values"}
-        }
-            } else {
-                A0 :: T0
-                a0, ok0 := decode_arg(A0, call, args, 0)
+                P0 :: intrinsics.type_proc_parameter_type(F, 0)
+                a0, ok0 := decode_arg(P0, call, args, 0)
                 if !ok0 { return nil, arg_error(0) }
-                A1 :: T1
-                a1, ok1 := decode_arg(A1, call, args, 1)
+                P1 :: intrinsics.type_proc_parameter_type(F, 1)
+                a1, ok1 := decode_arg(P1, call, args, 1)
                 if !ok1 { return nil, arg_error(1) }
-                A2 :: T2
-                a2, ok2 := decode_arg(A2, call, args, 2)
+                P2 :: intrinsics.type_proc_parameter_type(F, 2)
+                a2, ok2 := decode_arg(P2, call, args, 2)
                 if !ok2 { return nil, arg_error(2) }
-                A3 :: T3
-                a3, ok3 := decode_arg(A3, call, args, 3)
+                P3 :: intrinsics.type_proc_parameter_type(F, 3)
+                a3, ok3 := decode_arg(P3, call, args, 3)
                 if !ok3 { return nil, arg_error(3) }
-                A4 :: T4
-                a4, ok4 := decode_arg(A4, call, args, 4)
+                P4 :: intrinsics.type_proc_parameter_type(F, 4)
+                a4, ok4 := decode_arg(P4, call, args, 4)
                 if !ok4 { return nil, arg_error(4) }
-        when NRETS == 0 {
-            h.fn(a0, a1, a2, a3, a4)
-            return nil, {}
-        }
-        else when NRETS == 1 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            when R0 == Error {
-                e := h.fn(a0, a1, a2, a3, a4)
-                if e.message != "" { return nil, e }
-                return nil, {}
-            } else {
-                v0 := h.fn(a0, a1, a2, a3, a4)
-                res := result_list(call, 1)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 2 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            when R1 == Error {
-                v0, e := h.fn(a0, a1, a2, a3, a4)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 1)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1 := h.fn(a0, a1, a2, a3, a4)
-                res := result_list(call, 2)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 3 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            R2 :: intrinsics.type_proc_return_type(F, 2)
-            when R2 == Error {
-                v0, v1, e := h.fn(a0, a1, a2, a3, a4)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 2)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1, v2 := h.fn(a0, a1, a2, a3, a4)
-                res := result_list(call, 3)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 4 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            R2 :: intrinsics.type_proc_return_type(F, 2)
-            R3 :: intrinsics.type_proc_return_type(F, 3)
-            when R3 == Error {
-                v0, v1, v2, e := h.fn(a0, a1, a2, a3, a4)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 3)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1, v2, v3 := h.fn(a0, a1, a2, a3, a4)
-                res := result_list(call, 4)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                res[3] = to_value(v3, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else {
-            return nil, Error{message = "bindings: typed procedure returns more than 4 values"}
-        }
+                when NRETS == 0 {
+                    h.fn(a0, a1, a2, a3, a4)
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
+                        if io_n == 0 { return nil, {} }
+                        res := result_list(call, io_n)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        inout_write(res, &ri, call, a3)
+                        inout_write(res, &ri, call, a4)
+                        return res, {}
+                }
+                else when NRETS == 1 {
+                    R0 :: intrinsics.type_proc_return_type(F, 0)
+                    when R0 == Error {
+                        e := h.fn(a0, a1, a2, a3, a4)
+                        if e.message != "" { return nil, e }
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
+                        if io_n == 0 { return nil, {} }
+                        res := result_list(call, io_n)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        inout_write(res, &ri, call, a3)
+                        inout_write(res, &ri, call, a4)
+                        return res, {}
+                    } else {
+                        v0 := h.fn(a0, a1, a2, a3, a4)
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
+                        res := result_list(call, io_n + 1)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        inout_write(res, &ri, call, a3)
+                        inout_write(res, &ri, call, a4)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    }
+                }
+                else when NRETS == 2 {
+                    R0 :: intrinsics.type_proc_return_type(F, 0)
+                    R1 :: intrinsics.type_proc_return_type(F, 1)
+                    when R1 == Error {
+                        v0, e := h.fn(a0, a1, a2, a3, a4)
+                        if e.message != "" { return nil, e }
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
+                        res := result_list(call, io_n + 1)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        inout_write(res, &ri, call, a3)
+                        inout_write(res, &ri, call, a4)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    } else {
+                        v0, v1 := h.fn(a0, a1, a2, a3, a4)
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
+                        res := result_list(call, io_n + 2)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        inout_write(res, &ri, call, a3)
+                        inout_write(res, &ri, call, a4)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    }
+                }
+                else when NRETS == 3 {
+                    R0 :: intrinsics.type_proc_return_type(F, 0)
+                    R1 :: intrinsics.type_proc_return_type(F, 1)
+                    R2 :: intrinsics.type_proc_return_type(F, 2)
+                    when R2 == Error {
+                        v0, v1, e := h.fn(a0, a1, a2, a3, a4)
+                        if e.message != "" { return nil, e }
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
+                        res := result_list(call, io_n + 2)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        inout_write(res, &ri, call, a3)
+                        inout_write(res, &ri, call, a4)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    } else {
+                        v0, v1, v2 := h.fn(a0, a1, a2, a3, a4)
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
+                        res := result_list(call, io_n + 3)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        inout_write(res, &ri, call, a3)
+                        inout_write(res, &ri, call, a4)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    }
+                }
+                else when NRETS == 4 {
+                    R0 :: intrinsics.type_proc_return_type(F, 0)
+                    R1 :: intrinsics.type_proc_return_type(F, 1)
+                    R2 :: intrinsics.type_proc_return_type(F, 2)
+                    R3 :: intrinsics.type_proc_return_type(F, 3)
+                    when R3 == Error {
+                        v0, v1, v2, e := h.fn(a0, a1, a2, a3, a4)
+                        if e.message != "" { return nil, e }
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
+                        res := result_list(call, io_n + 3)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        inout_write(res, &ri, call, a3)
+                        inout_write(res, &ri, call, a4)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    } else {
+                        v0, v1, v2, v3 := h.fn(a0, a1, a2, a3, a4)
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
+                        res := result_list(call, io_n + 4)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        inout_write(res, &ri, call, a3)
+                        inout_write(res, &ri, call, a4)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v3, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    }
+                }
+                else {
+                    return nil, Error{message = "bindings: typed procedure returns more than 4 values"}
+                }
             }
         }
     }
     else when NPARAMS == 6 {
         T0 :: intrinsics.type_proc_parameter_type(F, 0)
-        T1 :: intrinsics.type_proc_parameter_type(F, 1)
-        T2 :: intrinsics.type_proc_parameter_type(F, 2)
-        T3 :: intrinsics.type_proc_parameter_type(F, 3)
-        T4 :: intrinsics.type_proc_parameter_type(F, 4)
-        T5 :: intrinsics.type_proc_parameter_type(F, 5)
         when T0 == ^Call || T0 == ^ui.Context {
-            TL :: intrinsics.type_proc_parameter_type(F, 5)
-            when TL == runtime.Source_Code_Location {
-                when T0 == ^Call {
-                    A0 :: T1
-                    a0, ok0 := decode_arg(A0, call, args, 0)
-                    if !ok0 { return nil, arg_error(0) }
-                    A1 :: T2
-                    a1, ok1 := decode_arg(A1, call, args, 1)
-                    if !ok1 { return nil, arg_error(1) }
-                    A2 :: T3
-                    a2, ok2 := decode_arg(A2, call, args, 2)
-                    if !ok2 { return nil, arg_error(2) }
-                    A3 :: T4
-                    a3, ok3 := decode_arg(A3, call, args, 3)
-                    if !ok3 { return nil, arg_error(3) }
-        when NRETS == 0 {
-            h.fn(call, a0, a1, a2, a3, call.loc)
-            return nil, {}
-        }
-        else when NRETS == 1 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            when R0 == Error {
-                e := h.fn(call, a0, a1, a2, a3, call.loc)
-                if e.message != "" { return nil, e }
-                return nil, {}
-            } else {
-                v0 := h.fn(call, a0, a1, a2, a3, call.loc)
-                res := result_list(call, 1)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 2 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            when R1 == Error {
-                v0, e := h.fn(call, a0, a1, a2, a3, call.loc)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 1)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1 := h.fn(call, a0, a1, a2, a3, call.loc)
-                res := result_list(call, 2)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 3 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            R2 :: intrinsics.type_proc_return_type(F, 2)
-            when R2 == Error {
-                v0, v1, e := h.fn(call, a0, a1, a2, a3, call.loc)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 2)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1, v2 := h.fn(call, a0, a1, a2, a3, call.loc)
-                res := result_list(call, 3)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 4 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            R2 :: intrinsics.type_proc_return_type(F, 2)
-            R3 :: intrinsics.type_proc_return_type(F, 3)
-            when R3 == Error {
-                v0, v1, v2, e := h.fn(call, a0, a1, a2, a3, call.loc)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 3)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1, v2, v3 := h.fn(call, a0, a1, a2, a3, call.loc)
-                res := result_list(call, 4)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                res[3] = to_value(v3, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else {
-            return nil, Error{message = "bindings: typed procedure returns more than 4 values"}
-        }
+            when T0 == ^Call {
+                TL :: intrinsics.type_proc_parameter_type(F, 5)
+                when TL == runtime.Source_Code_Location {
+                    P1 :: intrinsics.type_proc_parameter_type(F, 1)
+                    a1, ok1 := decode_arg(P1, call, args, 0)
+                    if !ok1 { return nil, arg_error(0) }
+                    P2 :: intrinsics.type_proc_parameter_type(F, 2)
+                    a2, ok2 := decode_arg(P2, call, args, 1)
+                    if !ok2 { return nil, arg_error(1) }
+                    P3 :: intrinsics.type_proc_parameter_type(F, 3)
+                    a3, ok3 := decode_arg(P3, call, args, 2)
+                    if !ok3 { return nil, arg_error(2) }
+                    P4 :: intrinsics.type_proc_parameter_type(F, 4)
+                    a4, ok4 := decode_arg(P4, call, args, 3)
+                    if !ok4 { return nil, arg_error(3) }
+                    when NRETS == 0 {
+                        h.fn(call, a1, a2, a3, a4, call.loc)
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
+                            if io_n == 0 { return nil, {} }
+                            res := result_list(call, io_n)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            return res, {}
+                    }
+                    else when NRETS == 1 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        when R0 == Error {
+                            e := h.fn(call, a1, a2, a3, a4, call.loc)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
+                            if io_n == 0 { return nil, {} }
+                            res := result_list(call, io_n)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            return res, {}
+                        } else {
+                            v0 := h.fn(call, a1, a2, a3, a4, call.loc)
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
+                            res := result_list(call, io_n + 1)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else when NRETS == 2 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        R1 :: intrinsics.type_proc_return_type(F, 1)
+                        when R1 == Error {
+                            v0, e := h.fn(call, a1, a2, a3, a4, call.loc)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
+                            res := result_list(call, io_n + 1)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        } else {
+                            v0, v1 := h.fn(call, a1, a2, a3, a4, call.loc)
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
+                            res := result_list(call, io_n + 2)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else when NRETS == 3 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        R1 :: intrinsics.type_proc_return_type(F, 1)
+                        R2 :: intrinsics.type_proc_return_type(F, 2)
+                        when R2 == Error {
+                            v0, v1, e := h.fn(call, a1, a2, a3, a4, call.loc)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
+                            res := result_list(call, io_n + 2)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        } else {
+                            v0, v1, v2 := h.fn(call, a1, a2, a3, a4, call.loc)
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
+                            res := result_list(call, io_n + 3)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else when NRETS == 4 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        R1 :: intrinsics.type_proc_return_type(F, 1)
+                        R2 :: intrinsics.type_proc_return_type(F, 2)
+                        R3 :: intrinsics.type_proc_return_type(F, 3)
+                        when R3 == Error {
+                            v0, v1, v2, e := h.fn(call, a1, a2, a3, a4, call.loc)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
+                            res := result_list(call, io_n + 3)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        } else {
+                            v0, v1, v2, v3 := h.fn(call, a1, a2, a3, a4, call.loc)
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
+                            res := result_list(call, io_n + 4)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v3, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else {
+                        return nil, Error{message = "bindings: typed procedure returns more than 4 values"}
+                    }
+                } else when TL == rawptr {
+                    P1 :: intrinsics.type_proc_parameter_type(F, 1)
+                    a1, ok1 := decode_arg(P1, call, args, 0)
+                    if !ok1 { return nil, arg_error(0) }
+                    P2 :: intrinsics.type_proc_parameter_type(F, 2)
+                    a2, ok2 := decode_arg(P2, call, args, 1)
+                    if !ok2 { return nil, arg_error(1) }
+                    P3 :: intrinsics.type_proc_parameter_type(F, 3)
+                    a3, ok3 := decode_arg(P3, call, args, 2)
+                    if !ok3 { return nil, arg_error(2) }
+                    P4 :: intrinsics.type_proc_parameter_type(F, 4)
+                    a4, ok4 := decode_arg(P4, call, args, 3)
+                    if !ok4 { return nil, arg_error(3) }
+                    when NRETS == 0 {
+                        h.fn(call, a1, a2, a3, a4, call.user)
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
+                            if io_n == 0 { return nil, {} }
+                            res := result_list(call, io_n)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            return res, {}
+                    }
+                    else when NRETS == 1 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        when R0 == Error {
+                            e := h.fn(call, a1, a2, a3, a4, call.user)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
+                            if io_n == 0 { return nil, {} }
+                            res := result_list(call, io_n)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            return res, {}
+                        } else {
+                            v0 := h.fn(call, a1, a2, a3, a4, call.user)
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
+                            res := result_list(call, io_n + 1)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else when NRETS == 2 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        R1 :: intrinsics.type_proc_return_type(F, 1)
+                        when R1 == Error {
+                            v0, e := h.fn(call, a1, a2, a3, a4, call.user)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
+                            res := result_list(call, io_n + 1)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        } else {
+                            v0, v1 := h.fn(call, a1, a2, a3, a4, call.user)
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
+                            res := result_list(call, io_n + 2)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else when NRETS == 3 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        R1 :: intrinsics.type_proc_return_type(F, 1)
+                        R2 :: intrinsics.type_proc_return_type(F, 2)
+                        when R2 == Error {
+                            v0, v1, e := h.fn(call, a1, a2, a3, a4, call.user)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
+                            res := result_list(call, io_n + 2)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        } else {
+                            v0, v1, v2 := h.fn(call, a1, a2, a3, a4, call.user)
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
+                            res := result_list(call, io_n + 3)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else when NRETS == 4 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        R1 :: intrinsics.type_proc_return_type(F, 1)
+                        R2 :: intrinsics.type_proc_return_type(F, 2)
+                        R3 :: intrinsics.type_proc_return_type(F, 3)
+                        when R3 == Error {
+                            v0, v1, v2, e := h.fn(call, a1, a2, a3, a4, call.user)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
+                            res := result_list(call, io_n + 3)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        } else {
+                            v0, v1, v2, v3 := h.fn(call, a1, a2, a3, a4, call.user)
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
+                            res := result_list(call, io_n + 4)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v3, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else {
+                        return nil, Error{message = "bindings: typed procedure returns more than 4 values"}
+                    }
                 } else {
-                    A0 :: T1
-                    a0, ok0 := decode_arg(A0, call, args, 0)
-                    if !ok0 { return nil, arg_error(0) }
-                    A1 :: T2
-                    a1, ok1 := decode_arg(A1, call, args, 1)
-                    if !ok1 { return nil, arg_error(1) }
-                    A2 :: T3
-                    a2, ok2 := decode_arg(A2, call, args, 2)
-                    if !ok2 { return nil, arg_error(2) }
-                    A3 :: T4
-                    a3, ok3 := decode_arg(A3, call, args, 3)
-                    if !ok3 { return nil, arg_error(3) }
-        when NRETS == 0 {
-            h.fn(call.ctx, a0, a1, a2, a3, call.loc)
-            return nil, {}
-        }
-        else when NRETS == 1 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            when R0 == Error {
-                e := h.fn(call.ctx, a0, a1, a2, a3, call.loc)
-                if e.message != "" { return nil, e }
-                return nil, {}
-            } else {
-                v0 := h.fn(call.ctx, a0, a1, a2, a3, call.loc)
-                res := result_list(call, 1)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 2 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            when R1 == Error {
-                v0, e := h.fn(call.ctx, a0, a1, a2, a3, call.loc)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 1)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1 := h.fn(call.ctx, a0, a1, a2, a3, call.loc)
-                res := result_list(call, 2)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 3 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            R2 :: intrinsics.type_proc_return_type(F, 2)
-            when R2 == Error {
-                v0, v1, e := h.fn(call.ctx, a0, a1, a2, a3, call.loc)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 2)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1, v2 := h.fn(call.ctx, a0, a1, a2, a3, call.loc)
-                res := result_list(call, 3)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 4 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            R2 :: intrinsics.type_proc_return_type(F, 2)
-            R3 :: intrinsics.type_proc_return_type(F, 3)
-            when R3 == Error {
-                v0, v1, v2, e := h.fn(call.ctx, a0, a1, a2, a3, call.loc)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 3)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1, v2, v3 := h.fn(call.ctx, a0, a1, a2, a3, call.loc)
-                res := result_list(call, 4)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                res[3] = to_value(v3, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else {
-            return nil, Error{message = "bindings: typed procedure returns more than 4 values"}
-        }
+                    P1 :: intrinsics.type_proc_parameter_type(F, 1)
+                    a1, ok1 := decode_arg(P1, call, args, 0)
+                    if !ok1 { return nil, arg_error(0) }
+                    P2 :: intrinsics.type_proc_parameter_type(F, 2)
+                    a2, ok2 := decode_arg(P2, call, args, 1)
+                    if !ok2 { return nil, arg_error(1) }
+                    P3 :: intrinsics.type_proc_parameter_type(F, 3)
+                    a3, ok3 := decode_arg(P3, call, args, 2)
+                    if !ok3 { return nil, arg_error(2) }
+                    P4 :: intrinsics.type_proc_parameter_type(F, 4)
+                    a4, ok4 := decode_arg(P4, call, args, 3)
+                    if !ok4 { return nil, arg_error(3) }
+                    P5 :: intrinsics.type_proc_parameter_type(F, 5)
+                    a5, ok5 := decode_arg(P5, call, args, 4)
+                    if !ok5 { return nil, arg_error(4) }
+                    when NRETS == 0 {
+                        h.fn(call, a1, a2, a3, a4, a5)
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
+                            if io_n == 0 { return nil, {} }
+                            res := result_list(call, io_n)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            inout_write(res, &ri, call, a5)
+                            return res, {}
+                    }
+                    else when NRETS == 1 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        when R0 == Error {
+                            e := h.fn(call, a1, a2, a3, a4, a5)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
+                            if io_n == 0 { return nil, {} }
+                            res := result_list(call, io_n)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            inout_write(res, &ri, call, a5)
+                            return res, {}
+                        } else {
+                            v0 := h.fn(call, a1, a2, a3, a4, a5)
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
+                            res := result_list(call, io_n + 1)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            inout_write(res, &ri, call, a5)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else when NRETS == 2 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        R1 :: intrinsics.type_proc_return_type(F, 1)
+                        when R1 == Error {
+                            v0, e := h.fn(call, a1, a2, a3, a4, a5)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
+                            res := result_list(call, io_n + 1)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            inout_write(res, &ri, call, a5)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        } else {
+                            v0, v1 := h.fn(call, a1, a2, a3, a4, a5)
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
+                            res := result_list(call, io_n + 2)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            inout_write(res, &ri, call, a5)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else when NRETS == 3 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        R1 :: intrinsics.type_proc_return_type(F, 1)
+                        R2 :: intrinsics.type_proc_return_type(F, 2)
+                        when R2 == Error {
+                            v0, v1, e := h.fn(call, a1, a2, a3, a4, a5)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
+                            res := result_list(call, io_n + 2)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            inout_write(res, &ri, call, a5)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        } else {
+                            v0, v1, v2 := h.fn(call, a1, a2, a3, a4, a5)
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
+                            res := result_list(call, io_n + 3)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            inout_write(res, &ri, call, a5)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else when NRETS == 4 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        R1 :: intrinsics.type_proc_return_type(F, 1)
+                        R2 :: intrinsics.type_proc_return_type(F, 2)
+                        R3 :: intrinsics.type_proc_return_type(F, 3)
+                        when R3 == Error {
+                            v0, v1, v2, e := h.fn(call, a1, a2, a3, a4, a5)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
+                            res := result_list(call, io_n + 3)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            inout_write(res, &ri, call, a5)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        } else {
+                            v0, v1, v2, v3 := h.fn(call, a1, a2, a3, a4, a5)
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
+                            res := result_list(call, io_n + 4)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            inout_write(res, &ri, call, a5)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v3, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else {
+                        return nil, Error{message = "bindings: typed procedure returns more than 4 values"}
+                    }
                 }
-            } else when TL == rawptr {
-                when T0 == ^Call {
-                    A0 :: T1
-                    a0, ok0 := decode_arg(A0, call, args, 0)
-                    if !ok0 { return nil, arg_error(0) }
-                    A1 :: T2
-                    a1, ok1 := decode_arg(A1, call, args, 1)
-                    if !ok1 { return nil, arg_error(1) }
-                    A2 :: T3
-                    a2, ok2 := decode_arg(A2, call, args, 2)
-                    if !ok2 { return nil, arg_error(2) }
-                    A3 :: T4
-                    a3, ok3 := decode_arg(A3, call, args, 3)
-                    if !ok3 { return nil, arg_error(3) }
-        when NRETS == 0 {
-            h.fn(call, a0, a1, a2, a3, nil)
-            return nil, {}
-        }
-        else when NRETS == 1 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            when R0 == Error {
-                e := h.fn(call, a0, a1, a2, a3, nil)
-                if e.message != "" { return nil, e }
-                return nil, {}
             } else {
-                v0 := h.fn(call, a0, a1, a2, a3, nil)
-                res := result_list(call, 1)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 2 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            when R1 == Error {
-                v0, e := h.fn(call, a0, a1, a2, a3, nil)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 1)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1 := h.fn(call, a0, a1, a2, a3, nil)
-                res := result_list(call, 2)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 3 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            R2 :: intrinsics.type_proc_return_type(F, 2)
-            when R2 == Error {
-                v0, v1, e := h.fn(call, a0, a1, a2, a3, nil)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 2)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1, v2 := h.fn(call, a0, a1, a2, a3, nil)
-                res := result_list(call, 3)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 4 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            R2 :: intrinsics.type_proc_return_type(F, 2)
-            R3 :: intrinsics.type_proc_return_type(F, 3)
-            when R3 == Error {
-                v0, v1, v2, e := h.fn(call, a0, a1, a2, a3, nil)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 3)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1, v2, v3 := h.fn(call, a0, a1, a2, a3, nil)
-                res := result_list(call, 4)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                res[3] = to_value(v3, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else {
-            return nil, Error{message = "bindings: typed procedure returns more than 4 values"}
-        }
+                TL :: intrinsics.type_proc_parameter_type(F, 5)
+                when TL == runtime.Source_Code_Location {
+                    P1 :: intrinsics.type_proc_parameter_type(F, 1)
+                    a1, ok1 := decode_arg(P1, call, args, 0)
+                    if !ok1 { return nil, arg_error(0) }
+                    P2 :: intrinsics.type_proc_parameter_type(F, 2)
+                    a2, ok2 := decode_arg(P2, call, args, 1)
+                    if !ok2 { return nil, arg_error(1) }
+                    P3 :: intrinsics.type_proc_parameter_type(F, 3)
+                    a3, ok3 := decode_arg(P3, call, args, 2)
+                    if !ok3 { return nil, arg_error(2) }
+                    P4 :: intrinsics.type_proc_parameter_type(F, 4)
+                    a4, ok4 := decode_arg(P4, call, args, 3)
+                    if !ok4 { return nil, arg_error(3) }
+                    when NRETS == 0 {
+                        h.fn(call.ctx, a1, a2, a3, a4, call.loc)
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
+                            if io_n == 0 { return nil, {} }
+                            res := result_list(call, io_n)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            return res, {}
+                    }
+                    else when NRETS == 1 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        when R0 == Error {
+                            e := h.fn(call.ctx, a1, a2, a3, a4, call.loc)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
+                            if io_n == 0 { return nil, {} }
+                            res := result_list(call, io_n)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            return res, {}
+                        } else {
+                            v0 := h.fn(call.ctx, a1, a2, a3, a4, call.loc)
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
+                            res := result_list(call, io_n + 1)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else when NRETS == 2 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        R1 :: intrinsics.type_proc_return_type(F, 1)
+                        when R1 == Error {
+                            v0, e := h.fn(call.ctx, a1, a2, a3, a4, call.loc)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
+                            res := result_list(call, io_n + 1)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        } else {
+                            v0, v1 := h.fn(call.ctx, a1, a2, a3, a4, call.loc)
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
+                            res := result_list(call, io_n + 2)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else when NRETS == 3 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        R1 :: intrinsics.type_proc_return_type(F, 1)
+                        R2 :: intrinsics.type_proc_return_type(F, 2)
+                        when R2 == Error {
+                            v0, v1, e := h.fn(call.ctx, a1, a2, a3, a4, call.loc)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
+                            res := result_list(call, io_n + 2)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        } else {
+                            v0, v1, v2 := h.fn(call.ctx, a1, a2, a3, a4, call.loc)
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
+                            res := result_list(call, io_n + 3)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else when NRETS == 4 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        R1 :: intrinsics.type_proc_return_type(F, 1)
+                        R2 :: intrinsics.type_proc_return_type(F, 2)
+                        R3 :: intrinsics.type_proc_return_type(F, 3)
+                        when R3 == Error {
+                            v0, v1, v2, e := h.fn(call.ctx, a1, a2, a3, a4, call.loc)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
+                            res := result_list(call, io_n + 3)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        } else {
+                            v0, v1, v2, v3 := h.fn(call.ctx, a1, a2, a3, a4, call.loc)
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
+                            res := result_list(call, io_n + 4)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v3, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else {
+                        return nil, Error{message = "bindings: typed procedure returns more than 4 values"}
+                    }
+                } else when TL == rawptr {
+                    P1 :: intrinsics.type_proc_parameter_type(F, 1)
+                    a1, ok1 := decode_arg(P1, call, args, 0)
+                    if !ok1 { return nil, arg_error(0) }
+                    P2 :: intrinsics.type_proc_parameter_type(F, 2)
+                    a2, ok2 := decode_arg(P2, call, args, 1)
+                    if !ok2 { return nil, arg_error(1) }
+                    P3 :: intrinsics.type_proc_parameter_type(F, 3)
+                    a3, ok3 := decode_arg(P3, call, args, 2)
+                    if !ok3 { return nil, arg_error(2) }
+                    P4 :: intrinsics.type_proc_parameter_type(F, 4)
+                    a4, ok4 := decode_arg(P4, call, args, 3)
+                    if !ok4 { return nil, arg_error(3) }
+                    when NRETS == 0 {
+                        h.fn(call.ctx, a1, a2, a3, a4, call.user)
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
+                            if io_n == 0 { return nil, {} }
+                            res := result_list(call, io_n)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            return res, {}
+                    }
+                    else when NRETS == 1 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        when R0 == Error {
+                            e := h.fn(call.ctx, a1, a2, a3, a4, call.user)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
+                            if io_n == 0 { return nil, {} }
+                            res := result_list(call, io_n)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            return res, {}
+                        } else {
+                            v0 := h.fn(call.ctx, a1, a2, a3, a4, call.user)
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
+                            res := result_list(call, io_n + 1)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else when NRETS == 2 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        R1 :: intrinsics.type_proc_return_type(F, 1)
+                        when R1 == Error {
+                            v0, e := h.fn(call.ctx, a1, a2, a3, a4, call.user)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
+                            res := result_list(call, io_n + 1)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        } else {
+                            v0, v1 := h.fn(call.ctx, a1, a2, a3, a4, call.user)
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
+                            res := result_list(call, io_n + 2)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else when NRETS == 3 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        R1 :: intrinsics.type_proc_return_type(F, 1)
+                        R2 :: intrinsics.type_proc_return_type(F, 2)
+                        when R2 == Error {
+                            v0, v1, e := h.fn(call.ctx, a1, a2, a3, a4, call.user)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
+                            res := result_list(call, io_n + 2)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        } else {
+                            v0, v1, v2 := h.fn(call.ctx, a1, a2, a3, a4, call.user)
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
+                            res := result_list(call, io_n + 3)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else when NRETS == 4 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        R1 :: intrinsics.type_proc_return_type(F, 1)
+                        R2 :: intrinsics.type_proc_return_type(F, 2)
+                        R3 :: intrinsics.type_proc_return_type(F, 3)
+                        when R3 == Error {
+                            v0, v1, v2, e := h.fn(call.ctx, a1, a2, a3, a4, call.user)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
+                            res := result_list(call, io_n + 3)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        } else {
+                            v0, v1, v2, v3 := h.fn(call.ctx, a1, a2, a3, a4, call.user)
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
+                            res := result_list(call, io_n + 4)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v3, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else {
+                        return nil, Error{message = "bindings: typed procedure returns more than 4 values"}
+                    }
                 } else {
-                    A0 :: T1
-                    a0, ok0 := decode_arg(A0, call, args, 0)
-                    if !ok0 { return nil, arg_error(0) }
-                    A1 :: T2
-                    a1, ok1 := decode_arg(A1, call, args, 1)
-                    if !ok1 { return nil, arg_error(1) }
-                    A2 :: T3
-                    a2, ok2 := decode_arg(A2, call, args, 2)
-                    if !ok2 { return nil, arg_error(2) }
-                    A3 :: T4
-                    a3, ok3 := decode_arg(A3, call, args, 3)
-                    if !ok3 { return nil, arg_error(3) }
-        when NRETS == 0 {
-            h.fn(call.ctx, a0, a1, a2, a3, nil)
-            return nil, {}
-        }
-        else when NRETS == 1 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            when R0 == Error {
-                e := h.fn(call.ctx, a0, a1, a2, a3, nil)
-                if e.message != "" { return nil, e }
-                return nil, {}
-            } else {
-                v0 := h.fn(call.ctx, a0, a1, a2, a3, nil)
-                res := result_list(call, 1)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 2 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            when R1 == Error {
-                v0, e := h.fn(call.ctx, a0, a1, a2, a3, nil)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 1)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1 := h.fn(call.ctx, a0, a1, a2, a3, nil)
-                res := result_list(call, 2)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 3 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            R2 :: intrinsics.type_proc_return_type(F, 2)
-            when R2 == Error {
-                v0, v1, e := h.fn(call.ctx, a0, a1, a2, a3, nil)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 2)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1, v2 := h.fn(call.ctx, a0, a1, a2, a3, nil)
-                res := result_list(call, 3)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 4 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            R2 :: intrinsics.type_proc_return_type(F, 2)
-            R3 :: intrinsics.type_proc_return_type(F, 3)
-            when R3 == Error {
-                v0, v1, v2, e := h.fn(call.ctx, a0, a1, a2, a3, nil)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 3)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1, v2, v3 := h.fn(call.ctx, a0, a1, a2, a3, nil)
-                res := result_list(call, 4)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                res[3] = to_value(v3, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else {
-            return nil, Error{message = "bindings: typed procedure returns more than 4 values"}
-        }
-                }
-            } else {
-                when T0 == ^Call {
-                    A0 :: T1
-                    a0, ok0 := decode_arg(A0, call, args, 0)
-                    if !ok0 { return nil, arg_error(0) }
-                    A1 :: T2
-                    a1, ok1 := decode_arg(A1, call, args, 1)
-                    if !ok1 { return nil, arg_error(1) }
-                    A2 :: T3
-                    a2, ok2 := decode_arg(A2, call, args, 2)
-                    if !ok2 { return nil, arg_error(2) }
-                    A3 :: T4
-                    a3, ok3 := decode_arg(A3, call, args, 3)
-                    if !ok3 { return nil, arg_error(3) }
-                    A4 :: T5
-                    a4, ok4 := decode_arg(A4, call, args, 4)
-                    if !ok4 { return nil, arg_error(4) }
-        when NRETS == 0 {
-            h.fn(call, a0, a1, a2, a3, a4)
-            return nil, {}
-        }
-        else when NRETS == 1 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            when R0 == Error {
-                e := h.fn(call, a0, a1, a2, a3, a4)
-                if e.message != "" { return nil, e }
-                return nil, {}
-            } else {
-                v0 := h.fn(call, a0, a1, a2, a3, a4)
-                res := result_list(call, 1)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 2 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            when R1 == Error {
-                v0, e := h.fn(call, a0, a1, a2, a3, a4)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 1)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1 := h.fn(call, a0, a1, a2, a3, a4)
-                res := result_list(call, 2)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 3 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            R2 :: intrinsics.type_proc_return_type(F, 2)
-            when R2 == Error {
-                v0, v1, e := h.fn(call, a0, a1, a2, a3, a4)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 2)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1, v2 := h.fn(call, a0, a1, a2, a3, a4)
-                res := result_list(call, 3)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 4 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            R2 :: intrinsics.type_proc_return_type(F, 2)
-            R3 :: intrinsics.type_proc_return_type(F, 3)
-            when R3 == Error {
-                v0, v1, v2, e := h.fn(call, a0, a1, a2, a3, a4)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 3)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1, v2, v3 := h.fn(call, a0, a1, a2, a3, a4)
-                res := result_list(call, 4)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                res[3] = to_value(v3, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else {
-            return nil, Error{message = "bindings: typed procedure returns more than 4 values"}
-        }
-                } else {
-                    A0 :: T1
-                    a0, ok0 := decode_arg(A0, call, args, 0)
-                    if !ok0 { return nil, arg_error(0) }
-                    A1 :: T2
-                    a1, ok1 := decode_arg(A1, call, args, 1)
-                    if !ok1 { return nil, arg_error(1) }
-                    A2 :: T3
-                    a2, ok2 := decode_arg(A2, call, args, 2)
-                    if !ok2 { return nil, arg_error(2) }
-                    A3 :: T4
-                    a3, ok3 := decode_arg(A3, call, args, 3)
-                    if !ok3 { return nil, arg_error(3) }
-                    A4 :: T5
-                    a4, ok4 := decode_arg(A4, call, args, 4)
-                    if !ok4 { return nil, arg_error(4) }
-        when NRETS == 0 {
-            h.fn(call.ctx, a0, a1, a2, a3, a4)
-            return nil, {}
-        }
-        else when NRETS == 1 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            when R0 == Error {
-                e := h.fn(call.ctx, a0, a1, a2, a3, a4)
-                if e.message != "" { return nil, e }
-                return nil, {}
-            } else {
-                v0 := h.fn(call.ctx, a0, a1, a2, a3, a4)
-                res := result_list(call, 1)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 2 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            when R1 == Error {
-                v0, e := h.fn(call.ctx, a0, a1, a2, a3, a4)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 1)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1 := h.fn(call.ctx, a0, a1, a2, a3, a4)
-                res := result_list(call, 2)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 3 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            R2 :: intrinsics.type_proc_return_type(F, 2)
-            when R2 == Error {
-                v0, v1, e := h.fn(call.ctx, a0, a1, a2, a3, a4)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 2)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1, v2 := h.fn(call.ctx, a0, a1, a2, a3, a4)
-                res := result_list(call, 3)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 4 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            R2 :: intrinsics.type_proc_return_type(F, 2)
-            R3 :: intrinsics.type_proc_return_type(F, 3)
-            when R3 == Error {
-                v0, v1, v2, e := h.fn(call.ctx, a0, a1, a2, a3, a4)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 3)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1, v2, v3 := h.fn(call.ctx, a0, a1, a2, a3, a4)
-                res := result_list(call, 4)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                res[3] = to_value(v3, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else {
-            return nil, Error{message = "bindings: typed procedure returns more than 4 values"}
-        }
+                    P1 :: intrinsics.type_proc_parameter_type(F, 1)
+                    a1, ok1 := decode_arg(P1, call, args, 0)
+                    if !ok1 { return nil, arg_error(0) }
+                    P2 :: intrinsics.type_proc_parameter_type(F, 2)
+                    a2, ok2 := decode_arg(P2, call, args, 1)
+                    if !ok2 { return nil, arg_error(1) }
+                    P3 :: intrinsics.type_proc_parameter_type(F, 3)
+                    a3, ok3 := decode_arg(P3, call, args, 2)
+                    if !ok3 { return nil, arg_error(2) }
+                    P4 :: intrinsics.type_proc_parameter_type(F, 4)
+                    a4, ok4 := decode_arg(P4, call, args, 3)
+                    if !ok4 { return nil, arg_error(3) }
+                    P5 :: intrinsics.type_proc_parameter_type(F, 5)
+                    a5, ok5 := decode_arg(P5, call, args, 4)
+                    if !ok5 { return nil, arg_error(4) }
+                    when NRETS == 0 {
+                        h.fn(call.ctx, a1, a2, a3, a4, a5)
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
+                            if io_n == 0 { return nil, {} }
+                            res := result_list(call, io_n)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            inout_write(res, &ri, call, a5)
+                            return res, {}
+                    }
+                    else when NRETS == 1 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        when R0 == Error {
+                            e := h.fn(call.ctx, a1, a2, a3, a4, a5)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
+                            if io_n == 0 { return nil, {} }
+                            res := result_list(call, io_n)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            inout_write(res, &ri, call, a5)
+                            return res, {}
+                        } else {
+                            v0 := h.fn(call.ctx, a1, a2, a3, a4, a5)
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
+                            res := result_list(call, io_n + 1)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            inout_write(res, &ri, call, a5)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else when NRETS == 2 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        R1 :: intrinsics.type_proc_return_type(F, 1)
+                        when R1 == Error {
+                            v0, e := h.fn(call.ctx, a1, a2, a3, a4, a5)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
+                            res := result_list(call, io_n + 1)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            inout_write(res, &ri, call, a5)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        } else {
+                            v0, v1 := h.fn(call.ctx, a1, a2, a3, a4, a5)
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
+                            res := result_list(call, io_n + 2)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            inout_write(res, &ri, call, a5)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else when NRETS == 3 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        R1 :: intrinsics.type_proc_return_type(F, 1)
+                        R2 :: intrinsics.type_proc_return_type(F, 2)
+                        when R2 == Error {
+                            v0, v1, e := h.fn(call.ctx, a1, a2, a3, a4, a5)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
+                            res := result_list(call, io_n + 2)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            inout_write(res, &ri, call, a5)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        } else {
+                            v0, v1, v2 := h.fn(call.ctx, a1, a2, a3, a4, a5)
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
+                            res := result_list(call, io_n + 3)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            inout_write(res, &ri, call, a5)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else when NRETS == 4 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        R1 :: intrinsics.type_proc_return_type(F, 1)
+                        R2 :: intrinsics.type_proc_return_type(F, 2)
+                        R3 :: intrinsics.type_proc_return_type(F, 3)
+                        when R3 == Error {
+                            v0, v1, v2, e := h.fn(call.ctx, a1, a2, a3, a4, a5)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
+                            res := result_list(call, io_n + 3)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            inout_write(res, &ri, call, a5)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        } else {
+                            v0, v1, v2, v3 := h.fn(call.ctx, a1, a2, a3, a4, a5)
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
+                            res := result_list(call, io_n + 4)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            inout_write(res, &ri, call, a5)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v3, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else {
+                        return nil, Error{message = "bindings: typed procedure returns more than 4 values"}
+                    }
                 }
             }
         } else {
             TL :: intrinsics.type_proc_parameter_type(F, 5)
             when TL == runtime.Source_Code_Location {
-                A0 :: T0
-                a0, ok0 := decode_arg(A0, call, args, 0)
+                P0 :: intrinsics.type_proc_parameter_type(F, 0)
+                a0, ok0 := decode_arg(P0, call, args, 0)
                 if !ok0 { return nil, arg_error(0) }
-                A1 :: T1
-                a1, ok1 := decode_arg(A1, call, args, 1)
+                P1 :: intrinsics.type_proc_parameter_type(F, 1)
+                a1, ok1 := decode_arg(P1, call, args, 1)
                 if !ok1 { return nil, arg_error(1) }
-                A2 :: T2
-                a2, ok2 := decode_arg(A2, call, args, 2)
+                P2 :: intrinsics.type_proc_parameter_type(F, 2)
+                a2, ok2 := decode_arg(P2, call, args, 2)
                 if !ok2 { return nil, arg_error(2) }
-                A3 :: T3
-                a3, ok3 := decode_arg(A3, call, args, 3)
+                P3 :: intrinsics.type_proc_parameter_type(F, 3)
+                a3, ok3 := decode_arg(P3, call, args, 3)
                 if !ok3 { return nil, arg_error(3) }
-                A4 :: T4
-                a4, ok4 := decode_arg(A4, call, args, 4)
+                P4 :: intrinsics.type_proc_parameter_type(F, 4)
+                a4, ok4 := decode_arg(P4, call, args, 4)
                 if !ok4 { return nil, arg_error(4) }
-        when NRETS == 0 {
-            h.fn(a0, a1, a2, a3, a4, call.loc)
-            return nil, {}
-        }
-        else when NRETS == 1 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            when R0 == Error {
-                e := h.fn(a0, a1, a2, a3, a4, call.loc)
-                if e.message != "" { return nil, e }
-                return nil, {}
-            } else {
-                v0 := h.fn(a0, a1, a2, a3, a4, call.loc)
-                res := result_list(call, 1)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 2 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            when R1 == Error {
-                v0, e := h.fn(a0, a1, a2, a3, a4, call.loc)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 1)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1 := h.fn(a0, a1, a2, a3, a4, call.loc)
-                res := result_list(call, 2)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 3 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            R2 :: intrinsics.type_proc_return_type(F, 2)
-            when R2 == Error {
-                v0, v1, e := h.fn(a0, a1, a2, a3, a4, call.loc)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 2)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1, v2 := h.fn(a0, a1, a2, a3, a4, call.loc)
-                res := result_list(call, 3)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 4 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            R2 :: intrinsics.type_proc_return_type(F, 2)
-            R3 :: intrinsics.type_proc_return_type(F, 3)
-            when R3 == Error {
-                v0, v1, v2, e := h.fn(a0, a1, a2, a3, a4, call.loc)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 3)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1, v2, v3 := h.fn(a0, a1, a2, a3, a4, call.loc)
-                res := result_list(call, 4)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                res[3] = to_value(v3, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else {
-            return nil, Error{message = "bindings: typed procedure returns more than 4 values"}
-        }
+                when NRETS == 0 {
+                    h.fn(a0, a1, a2, a3, a4, call.loc)
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
+                        if io_n == 0 { return nil, {} }
+                        res := result_list(call, io_n)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        inout_write(res, &ri, call, a3)
+                        inout_write(res, &ri, call, a4)
+                        return res, {}
+                }
+                else when NRETS == 1 {
+                    R0 :: intrinsics.type_proc_return_type(F, 0)
+                    when R0 == Error {
+                        e := h.fn(a0, a1, a2, a3, a4, call.loc)
+                        if e.message != "" { return nil, e }
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
+                        if io_n == 0 { return nil, {} }
+                        res := result_list(call, io_n)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        inout_write(res, &ri, call, a3)
+                        inout_write(res, &ri, call, a4)
+                        return res, {}
+                    } else {
+                        v0 := h.fn(a0, a1, a2, a3, a4, call.loc)
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
+                        res := result_list(call, io_n + 1)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        inout_write(res, &ri, call, a3)
+                        inout_write(res, &ri, call, a4)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    }
+                }
+                else when NRETS == 2 {
+                    R0 :: intrinsics.type_proc_return_type(F, 0)
+                    R1 :: intrinsics.type_proc_return_type(F, 1)
+                    when R1 == Error {
+                        v0, e := h.fn(a0, a1, a2, a3, a4, call.loc)
+                        if e.message != "" { return nil, e }
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
+                        res := result_list(call, io_n + 1)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        inout_write(res, &ri, call, a3)
+                        inout_write(res, &ri, call, a4)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    } else {
+                        v0, v1 := h.fn(a0, a1, a2, a3, a4, call.loc)
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
+                        res := result_list(call, io_n + 2)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        inout_write(res, &ri, call, a3)
+                        inout_write(res, &ri, call, a4)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    }
+                }
+                else when NRETS == 3 {
+                    R0 :: intrinsics.type_proc_return_type(F, 0)
+                    R1 :: intrinsics.type_proc_return_type(F, 1)
+                    R2 :: intrinsics.type_proc_return_type(F, 2)
+                    when R2 == Error {
+                        v0, v1, e := h.fn(a0, a1, a2, a3, a4, call.loc)
+                        if e.message != "" { return nil, e }
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
+                        res := result_list(call, io_n + 2)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        inout_write(res, &ri, call, a3)
+                        inout_write(res, &ri, call, a4)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    } else {
+                        v0, v1, v2 := h.fn(a0, a1, a2, a3, a4, call.loc)
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
+                        res := result_list(call, io_n + 3)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        inout_write(res, &ri, call, a3)
+                        inout_write(res, &ri, call, a4)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    }
+                }
+                else when NRETS == 4 {
+                    R0 :: intrinsics.type_proc_return_type(F, 0)
+                    R1 :: intrinsics.type_proc_return_type(F, 1)
+                    R2 :: intrinsics.type_proc_return_type(F, 2)
+                    R3 :: intrinsics.type_proc_return_type(F, 3)
+                    when R3 == Error {
+                        v0, v1, v2, e := h.fn(a0, a1, a2, a3, a4, call.loc)
+                        if e.message != "" { return nil, e }
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
+                        res := result_list(call, io_n + 3)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        inout_write(res, &ri, call, a3)
+                        inout_write(res, &ri, call, a4)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    } else {
+                        v0, v1, v2, v3 := h.fn(a0, a1, a2, a3, a4, call.loc)
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
+                        res := result_list(call, io_n + 4)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        inout_write(res, &ri, call, a3)
+                        inout_write(res, &ri, call, a4)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v3, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    }
+                }
+                else {
+                    return nil, Error{message = "bindings: typed procedure returns more than 4 values"}
+                }
             } else when TL == rawptr {
-                A0 :: T0
-                a0, ok0 := decode_arg(A0, call, args, 0)
+                P0 :: intrinsics.type_proc_parameter_type(F, 0)
+                a0, ok0 := decode_arg(P0, call, args, 0)
                 if !ok0 { return nil, arg_error(0) }
-                A1 :: T1
-                a1, ok1 := decode_arg(A1, call, args, 1)
+                P1 :: intrinsics.type_proc_parameter_type(F, 1)
+                a1, ok1 := decode_arg(P1, call, args, 1)
                 if !ok1 { return nil, arg_error(1) }
-                A2 :: T2
-                a2, ok2 := decode_arg(A2, call, args, 2)
+                P2 :: intrinsics.type_proc_parameter_type(F, 2)
+                a2, ok2 := decode_arg(P2, call, args, 2)
                 if !ok2 { return nil, arg_error(2) }
-                A3 :: T3
-                a3, ok3 := decode_arg(A3, call, args, 3)
+                P3 :: intrinsics.type_proc_parameter_type(F, 3)
+                a3, ok3 := decode_arg(P3, call, args, 3)
                 if !ok3 { return nil, arg_error(3) }
-                A4 :: T4
-                a4, ok4 := decode_arg(A4, call, args, 4)
+                P4 :: intrinsics.type_proc_parameter_type(F, 4)
+                a4, ok4 := decode_arg(P4, call, args, 4)
                 if !ok4 { return nil, arg_error(4) }
-        when NRETS == 0 {
-            h.fn(a0, a1, a2, a3, a4, nil)
-            return nil, {}
-        }
-        else when NRETS == 1 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            when R0 == Error {
-                e := h.fn(a0, a1, a2, a3, a4, nil)
-                if e.message != "" { return nil, e }
-                return nil, {}
+                when NRETS == 0 {
+                    h.fn(a0, a1, a2, a3, a4, call.user)
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
+                        if io_n == 0 { return nil, {} }
+                        res := result_list(call, io_n)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        inout_write(res, &ri, call, a3)
+                        inout_write(res, &ri, call, a4)
+                        return res, {}
+                }
+                else when NRETS == 1 {
+                    R0 :: intrinsics.type_proc_return_type(F, 0)
+                    when R0 == Error {
+                        e := h.fn(a0, a1, a2, a3, a4, call.user)
+                        if e.message != "" { return nil, e }
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
+                        if io_n == 0 { return nil, {} }
+                        res := result_list(call, io_n)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        inout_write(res, &ri, call, a3)
+                        inout_write(res, &ri, call, a4)
+                        return res, {}
+                    } else {
+                        v0 := h.fn(a0, a1, a2, a3, a4, call.user)
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
+                        res := result_list(call, io_n + 1)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        inout_write(res, &ri, call, a3)
+                        inout_write(res, &ri, call, a4)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    }
+                }
+                else when NRETS == 2 {
+                    R0 :: intrinsics.type_proc_return_type(F, 0)
+                    R1 :: intrinsics.type_proc_return_type(F, 1)
+                    when R1 == Error {
+                        v0, e := h.fn(a0, a1, a2, a3, a4, call.user)
+                        if e.message != "" { return nil, e }
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
+                        res := result_list(call, io_n + 1)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        inout_write(res, &ri, call, a3)
+                        inout_write(res, &ri, call, a4)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    } else {
+                        v0, v1 := h.fn(a0, a1, a2, a3, a4, call.user)
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
+                        res := result_list(call, io_n + 2)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        inout_write(res, &ri, call, a3)
+                        inout_write(res, &ri, call, a4)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    }
+                }
+                else when NRETS == 3 {
+                    R0 :: intrinsics.type_proc_return_type(F, 0)
+                    R1 :: intrinsics.type_proc_return_type(F, 1)
+                    R2 :: intrinsics.type_proc_return_type(F, 2)
+                    when R2 == Error {
+                        v0, v1, e := h.fn(a0, a1, a2, a3, a4, call.user)
+                        if e.message != "" { return nil, e }
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
+                        res := result_list(call, io_n + 2)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        inout_write(res, &ri, call, a3)
+                        inout_write(res, &ri, call, a4)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    } else {
+                        v0, v1, v2 := h.fn(a0, a1, a2, a3, a4, call.user)
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
+                        res := result_list(call, io_n + 3)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        inout_write(res, &ri, call, a3)
+                        inout_write(res, &ri, call, a4)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    }
+                }
+                else when NRETS == 4 {
+                    R0 :: intrinsics.type_proc_return_type(F, 0)
+                    R1 :: intrinsics.type_proc_return_type(F, 1)
+                    R2 :: intrinsics.type_proc_return_type(F, 2)
+                    R3 :: intrinsics.type_proc_return_type(F, 3)
+                    when R3 == Error {
+                        v0, v1, v2, e := h.fn(a0, a1, a2, a3, a4, call.user)
+                        if e.message != "" { return nil, e }
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
+                        res := result_list(call, io_n + 3)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        inout_write(res, &ri, call, a3)
+                        inout_write(res, &ri, call, a4)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    } else {
+                        v0, v1, v2, v3 := h.fn(a0, a1, a2, a3, a4, call.user)
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4)
+                        res := result_list(call, io_n + 4)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        inout_write(res, &ri, call, a3)
+                        inout_write(res, &ri, call, a4)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v3, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    }
+                }
+                else {
+                    return nil, Error{message = "bindings: typed procedure returns more than 4 values"}
+                }
             } else {
-                v0 := h.fn(a0, a1, a2, a3, a4, nil)
-                res := result_list(call, 1)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 2 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            when R1 == Error {
-                v0, e := h.fn(a0, a1, a2, a3, a4, nil)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 1)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1 := h.fn(a0, a1, a2, a3, a4, nil)
-                res := result_list(call, 2)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 3 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            R2 :: intrinsics.type_proc_return_type(F, 2)
-            when R2 == Error {
-                v0, v1, e := h.fn(a0, a1, a2, a3, a4, nil)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 2)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1, v2 := h.fn(a0, a1, a2, a3, a4, nil)
-                res := result_list(call, 3)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 4 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            R2 :: intrinsics.type_proc_return_type(F, 2)
-            R3 :: intrinsics.type_proc_return_type(F, 3)
-            when R3 == Error {
-                v0, v1, v2, e := h.fn(a0, a1, a2, a3, a4, nil)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 3)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1, v2, v3 := h.fn(a0, a1, a2, a3, a4, nil)
-                res := result_list(call, 4)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                res[3] = to_value(v3, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else {
-            return nil, Error{message = "bindings: typed procedure returns more than 4 values"}
-        }
-            } else {
-                A0 :: T0
-                a0, ok0 := decode_arg(A0, call, args, 0)
+                P0 :: intrinsics.type_proc_parameter_type(F, 0)
+                a0, ok0 := decode_arg(P0, call, args, 0)
                 if !ok0 { return nil, arg_error(0) }
-                A1 :: T1
-                a1, ok1 := decode_arg(A1, call, args, 1)
+                P1 :: intrinsics.type_proc_parameter_type(F, 1)
+                a1, ok1 := decode_arg(P1, call, args, 1)
                 if !ok1 { return nil, arg_error(1) }
-                A2 :: T2
-                a2, ok2 := decode_arg(A2, call, args, 2)
+                P2 :: intrinsics.type_proc_parameter_type(F, 2)
+                a2, ok2 := decode_arg(P2, call, args, 2)
                 if !ok2 { return nil, arg_error(2) }
-                A3 :: T3
-                a3, ok3 := decode_arg(A3, call, args, 3)
+                P3 :: intrinsics.type_proc_parameter_type(F, 3)
+                a3, ok3 := decode_arg(P3, call, args, 3)
                 if !ok3 { return nil, arg_error(3) }
-                A4 :: T4
-                a4, ok4 := decode_arg(A4, call, args, 4)
+                P4 :: intrinsics.type_proc_parameter_type(F, 4)
+                a4, ok4 := decode_arg(P4, call, args, 4)
                 if !ok4 { return nil, arg_error(4) }
-                A5 :: T5
-                a5, ok5 := decode_arg(A5, call, args, 5)
+                P5 :: intrinsics.type_proc_parameter_type(F, 5)
+                a5, ok5 := decode_arg(P5, call, args, 5)
                 if !ok5 { return nil, arg_error(5) }
-        when NRETS == 0 {
-            h.fn(a0, a1, a2, a3, a4, a5)
-            return nil, {}
-        }
-        else when NRETS == 1 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            when R0 == Error {
-                e := h.fn(a0, a1, a2, a3, a4, a5)
-                if e.message != "" { return nil, e }
-                return nil, {}
-            } else {
-                v0 := h.fn(a0, a1, a2, a3, a4, a5)
-                res := result_list(call, 1)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 2 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            when R1 == Error {
-                v0, e := h.fn(a0, a1, a2, a3, a4, a5)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 1)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1 := h.fn(a0, a1, a2, a3, a4, a5)
-                res := result_list(call, 2)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 3 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            R2 :: intrinsics.type_proc_return_type(F, 2)
-            when R2 == Error {
-                v0, v1, e := h.fn(a0, a1, a2, a3, a4, a5)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 2)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1, v2 := h.fn(a0, a1, a2, a3, a4, a5)
-                res := result_list(call, 3)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 4 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            R2 :: intrinsics.type_proc_return_type(F, 2)
-            R3 :: intrinsics.type_proc_return_type(F, 3)
-            when R3 == Error {
-                v0, v1, v2, e := h.fn(a0, a1, a2, a3, a4, a5)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 3)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1, v2, v3 := h.fn(a0, a1, a2, a3, a4, a5)
-                res := result_list(call, 4)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                res[3] = to_value(v3, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else {
-            return nil, Error{message = "bindings: typed procedure returns more than 4 values"}
-        }
+                when NRETS == 0 {
+                    h.fn(a0, a1, a2, a3, a4, a5)
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
+                        if io_n == 0 { return nil, {} }
+                        res := result_list(call, io_n)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        inout_write(res, &ri, call, a3)
+                        inout_write(res, &ri, call, a4)
+                        inout_write(res, &ri, call, a5)
+                        return res, {}
+                }
+                else when NRETS == 1 {
+                    R0 :: intrinsics.type_proc_return_type(F, 0)
+                    when R0 == Error {
+                        e := h.fn(a0, a1, a2, a3, a4, a5)
+                        if e.message != "" { return nil, e }
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
+                        if io_n == 0 { return nil, {} }
+                        res := result_list(call, io_n)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        inout_write(res, &ri, call, a3)
+                        inout_write(res, &ri, call, a4)
+                        inout_write(res, &ri, call, a5)
+                        return res, {}
+                    } else {
+                        v0 := h.fn(a0, a1, a2, a3, a4, a5)
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
+                        res := result_list(call, io_n + 1)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        inout_write(res, &ri, call, a3)
+                        inout_write(res, &ri, call, a4)
+                        inout_write(res, &ri, call, a5)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    }
+                }
+                else when NRETS == 2 {
+                    R0 :: intrinsics.type_proc_return_type(F, 0)
+                    R1 :: intrinsics.type_proc_return_type(F, 1)
+                    when R1 == Error {
+                        v0, e := h.fn(a0, a1, a2, a3, a4, a5)
+                        if e.message != "" { return nil, e }
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
+                        res := result_list(call, io_n + 1)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        inout_write(res, &ri, call, a3)
+                        inout_write(res, &ri, call, a4)
+                        inout_write(res, &ri, call, a5)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    } else {
+                        v0, v1 := h.fn(a0, a1, a2, a3, a4, a5)
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
+                        res := result_list(call, io_n + 2)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        inout_write(res, &ri, call, a3)
+                        inout_write(res, &ri, call, a4)
+                        inout_write(res, &ri, call, a5)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    }
+                }
+                else when NRETS == 3 {
+                    R0 :: intrinsics.type_proc_return_type(F, 0)
+                    R1 :: intrinsics.type_proc_return_type(F, 1)
+                    R2 :: intrinsics.type_proc_return_type(F, 2)
+                    when R2 == Error {
+                        v0, v1, e := h.fn(a0, a1, a2, a3, a4, a5)
+                        if e.message != "" { return nil, e }
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
+                        res := result_list(call, io_n + 2)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        inout_write(res, &ri, call, a3)
+                        inout_write(res, &ri, call, a4)
+                        inout_write(res, &ri, call, a5)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    } else {
+                        v0, v1, v2 := h.fn(a0, a1, a2, a3, a4, a5)
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
+                        res := result_list(call, io_n + 3)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        inout_write(res, &ri, call, a3)
+                        inout_write(res, &ri, call, a4)
+                        inout_write(res, &ri, call, a5)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    }
+                }
+                else when NRETS == 4 {
+                    R0 :: intrinsics.type_proc_return_type(F, 0)
+                    R1 :: intrinsics.type_proc_return_type(F, 1)
+                    R2 :: intrinsics.type_proc_return_type(F, 2)
+                    R3 :: intrinsics.type_proc_return_type(F, 3)
+                    when R3 == Error {
+                        v0, v1, v2, e := h.fn(a0, a1, a2, a3, a4, a5)
+                        if e.message != "" { return nil, e }
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
+                        res := result_list(call, io_n + 3)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        inout_write(res, &ri, call, a3)
+                        inout_write(res, &ri, call, a4)
+                        inout_write(res, &ri, call, a5)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    } else {
+                        v0, v1, v2, v3 := h.fn(a0, a1, a2, a3, a4, a5)
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
+                        res := result_list(call, io_n + 4)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        inout_write(res, &ri, call, a3)
+                        inout_write(res, &ri, call, a4)
+                        inout_write(res, &ri, call, a5)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v3, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    }
+                }
+                else {
+                    return nil, Error{message = "bindings: typed procedure returns more than 4 values"}
+                }
             }
         }
     }
     else when NPARAMS == 7 {
         T0 :: intrinsics.type_proc_parameter_type(F, 0)
-        T1 :: intrinsics.type_proc_parameter_type(F, 1)
-        T2 :: intrinsics.type_proc_parameter_type(F, 2)
-        T3 :: intrinsics.type_proc_parameter_type(F, 3)
-        T4 :: intrinsics.type_proc_parameter_type(F, 4)
-        T5 :: intrinsics.type_proc_parameter_type(F, 5)
-        T6 :: intrinsics.type_proc_parameter_type(F, 6)
         when T0 == ^Call || T0 == ^ui.Context {
-            TL :: intrinsics.type_proc_parameter_type(F, 6)
-            when TL == runtime.Source_Code_Location {
-                when T0 == ^Call {
-                    A0 :: T1
-                    a0, ok0 := decode_arg(A0, call, args, 0)
-                    if !ok0 { return nil, arg_error(0) }
-                    A1 :: T2
-                    a1, ok1 := decode_arg(A1, call, args, 1)
-                    if !ok1 { return nil, arg_error(1) }
-                    A2 :: T3
-                    a2, ok2 := decode_arg(A2, call, args, 2)
-                    if !ok2 { return nil, arg_error(2) }
-                    A3 :: T4
-                    a3, ok3 := decode_arg(A3, call, args, 3)
-                    if !ok3 { return nil, arg_error(3) }
-                    A4 :: T5
-                    a4, ok4 := decode_arg(A4, call, args, 4)
-                    if !ok4 { return nil, arg_error(4) }
-        when NRETS == 0 {
-            h.fn(call, a0, a1, a2, a3, a4, call.loc)
-            return nil, {}
-        }
-        else when NRETS == 1 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            when R0 == Error {
-                e := h.fn(call, a0, a1, a2, a3, a4, call.loc)
-                if e.message != "" { return nil, e }
-                return nil, {}
-            } else {
-                v0 := h.fn(call, a0, a1, a2, a3, a4, call.loc)
-                res := result_list(call, 1)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 2 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            when R1 == Error {
-                v0, e := h.fn(call, a0, a1, a2, a3, a4, call.loc)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 1)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1 := h.fn(call, a0, a1, a2, a3, a4, call.loc)
-                res := result_list(call, 2)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 3 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            R2 :: intrinsics.type_proc_return_type(F, 2)
-            when R2 == Error {
-                v0, v1, e := h.fn(call, a0, a1, a2, a3, a4, call.loc)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 2)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1, v2 := h.fn(call, a0, a1, a2, a3, a4, call.loc)
-                res := result_list(call, 3)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 4 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            R2 :: intrinsics.type_proc_return_type(F, 2)
-            R3 :: intrinsics.type_proc_return_type(F, 3)
-            when R3 == Error {
-                v0, v1, v2, e := h.fn(call, a0, a1, a2, a3, a4, call.loc)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 3)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1, v2, v3 := h.fn(call, a0, a1, a2, a3, a4, call.loc)
-                res := result_list(call, 4)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                res[3] = to_value(v3, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else {
-            return nil, Error{message = "bindings: typed procedure returns more than 4 values"}
-        }
+            when T0 == ^Call {
+                TL :: intrinsics.type_proc_parameter_type(F, 6)
+                when TL == runtime.Source_Code_Location {
+                    P1 :: intrinsics.type_proc_parameter_type(F, 1)
+                    a1, ok1 := decode_arg(P1, call, args, 0)
+                    if !ok1 { return nil, arg_error(0) }
+                    P2 :: intrinsics.type_proc_parameter_type(F, 2)
+                    a2, ok2 := decode_arg(P2, call, args, 1)
+                    if !ok2 { return nil, arg_error(1) }
+                    P3 :: intrinsics.type_proc_parameter_type(F, 3)
+                    a3, ok3 := decode_arg(P3, call, args, 2)
+                    if !ok3 { return nil, arg_error(2) }
+                    P4 :: intrinsics.type_proc_parameter_type(F, 4)
+                    a4, ok4 := decode_arg(P4, call, args, 3)
+                    if !ok4 { return nil, arg_error(3) }
+                    P5 :: intrinsics.type_proc_parameter_type(F, 5)
+                    a5, ok5 := decode_arg(P5, call, args, 4)
+                    if !ok5 { return nil, arg_error(4) }
+                    when NRETS == 0 {
+                        h.fn(call, a1, a2, a3, a4, a5, call.loc)
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
+                            if io_n == 0 { return nil, {} }
+                            res := result_list(call, io_n)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            inout_write(res, &ri, call, a5)
+                            return res, {}
+                    }
+                    else when NRETS == 1 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        when R0 == Error {
+                            e := h.fn(call, a1, a2, a3, a4, a5, call.loc)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
+                            if io_n == 0 { return nil, {} }
+                            res := result_list(call, io_n)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            inout_write(res, &ri, call, a5)
+                            return res, {}
+                        } else {
+                            v0 := h.fn(call, a1, a2, a3, a4, a5, call.loc)
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
+                            res := result_list(call, io_n + 1)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            inout_write(res, &ri, call, a5)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else when NRETS == 2 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        R1 :: intrinsics.type_proc_return_type(F, 1)
+                        when R1 == Error {
+                            v0, e := h.fn(call, a1, a2, a3, a4, a5, call.loc)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
+                            res := result_list(call, io_n + 1)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            inout_write(res, &ri, call, a5)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        } else {
+                            v0, v1 := h.fn(call, a1, a2, a3, a4, a5, call.loc)
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
+                            res := result_list(call, io_n + 2)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            inout_write(res, &ri, call, a5)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else when NRETS == 3 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        R1 :: intrinsics.type_proc_return_type(F, 1)
+                        R2 :: intrinsics.type_proc_return_type(F, 2)
+                        when R2 == Error {
+                            v0, v1, e := h.fn(call, a1, a2, a3, a4, a5, call.loc)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
+                            res := result_list(call, io_n + 2)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            inout_write(res, &ri, call, a5)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        } else {
+                            v0, v1, v2 := h.fn(call, a1, a2, a3, a4, a5, call.loc)
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
+                            res := result_list(call, io_n + 3)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            inout_write(res, &ri, call, a5)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else when NRETS == 4 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        R1 :: intrinsics.type_proc_return_type(F, 1)
+                        R2 :: intrinsics.type_proc_return_type(F, 2)
+                        R3 :: intrinsics.type_proc_return_type(F, 3)
+                        when R3 == Error {
+                            v0, v1, v2, e := h.fn(call, a1, a2, a3, a4, a5, call.loc)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
+                            res := result_list(call, io_n + 3)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            inout_write(res, &ri, call, a5)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        } else {
+                            v0, v1, v2, v3 := h.fn(call, a1, a2, a3, a4, a5, call.loc)
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
+                            res := result_list(call, io_n + 4)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            inout_write(res, &ri, call, a5)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v3, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else {
+                        return nil, Error{message = "bindings: typed procedure returns more than 4 values"}
+                    }
+                } else when TL == rawptr {
+                    P1 :: intrinsics.type_proc_parameter_type(F, 1)
+                    a1, ok1 := decode_arg(P1, call, args, 0)
+                    if !ok1 { return nil, arg_error(0) }
+                    P2 :: intrinsics.type_proc_parameter_type(F, 2)
+                    a2, ok2 := decode_arg(P2, call, args, 1)
+                    if !ok2 { return nil, arg_error(1) }
+                    P3 :: intrinsics.type_proc_parameter_type(F, 3)
+                    a3, ok3 := decode_arg(P3, call, args, 2)
+                    if !ok3 { return nil, arg_error(2) }
+                    P4 :: intrinsics.type_proc_parameter_type(F, 4)
+                    a4, ok4 := decode_arg(P4, call, args, 3)
+                    if !ok4 { return nil, arg_error(3) }
+                    P5 :: intrinsics.type_proc_parameter_type(F, 5)
+                    a5, ok5 := decode_arg(P5, call, args, 4)
+                    if !ok5 { return nil, arg_error(4) }
+                    when NRETS == 0 {
+                        h.fn(call, a1, a2, a3, a4, a5, call.user)
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
+                            if io_n == 0 { return nil, {} }
+                            res := result_list(call, io_n)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            inout_write(res, &ri, call, a5)
+                            return res, {}
+                    }
+                    else when NRETS == 1 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        when R0 == Error {
+                            e := h.fn(call, a1, a2, a3, a4, a5, call.user)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
+                            if io_n == 0 { return nil, {} }
+                            res := result_list(call, io_n)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            inout_write(res, &ri, call, a5)
+                            return res, {}
+                        } else {
+                            v0 := h.fn(call, a1, a2, a3, a4, a5, call.user)
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
+                            res := result_list(call, io_n + 1)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            inout_write(res, &ri, call, a5)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else when NRETS == 2 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        R1 :: intrinsics.type_proc_return_type(F, 1)
+                        when R1 == Error {
+                            v0, e := h.fn(call, a1, a2, a3, a4, a5, call.user)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
+                            res := result_list(call, io_n + 1)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            inout_write(res, &ri, call, a5)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        } else {
+                            v0, v1 := h.fn(call, a1, a2, a3, a4, a5, call.user)
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
+                            res := result_list(call, io_n + 2)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            inout_write(res, &ri, call, a5)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else when NRETS == 3 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        R1 :: intrinsics.type_proc_return_type(F, 1)
+                        R2 :: intrinsics.type_proc_return_type(F, 2)
+                        when R2 == Error {
+                            v0, v1, e := h.fn(call, a1, a2, a3, a4, a5, call.user)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
+                            res := result_list(call, io_n + 2)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            inout_write(res, &ri, call, a5)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        } else {
+                            v0, v1, v2 := h.fn(call, a1, a2, a3, a4, a5, call.user)
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
+                            res := result_list(call, io_n + 3)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            inout_write(res, &ri, call, a5)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else when NRETS == 4 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        R1 :: intrinsics.type_proc_return_type(F, 1)
+                        R2 :: intrinsics.type_proc_return_type(F, 2)
+                        R3 :: intrinsics.type_proc_return_type(F, 3)
+                        when R3 == Error {
+                            v0, v1, v2, e := h.fn(call, a1, a2, a3, a4, a5, call.user)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
+                            res := result_list(call, io_n + 3)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            inout_write(res, &ri, call, a5)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        } else {
+                            v0, v1, v2, v3 := h.fn(call, a1, a2, a3, a4, a5, call.user)
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
+                            res := result_list(call, io_n + 4)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            inout_write(res, &ri, call, a5)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v3, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else {
+                        return nil, Error{message = "bindings: typed procedure returns more than 4 values"}
+                    }
                 } else {
-                    A0 :: T1
-                    a0, ok0 := decode_arg(A0, call, args, 0)
-                    if !ok0 { return nil, arg_error(0) }
-                    A1 :: T2
-                    a1, ok1 := decode_arg(A1, call, args, 1)
-                    if !ok1 { return nil, arg_error(1) }
-                    A2 :: T3
-                    a2, ok2 := decode_arg(A2, call, args, 2)
-                    if !ok2 { return nil, arg_error(2) }
-                    A3 :: T4
-                    a3, ok3 := decode_arg(A3, call, args, 3)
-                    if !ok3 { return nil, arg_error(3) }
-                    A4 :: T5
-                    a4, ok4 := decode_arg(A4, call, args, 4)
-                    if !ok4 { return nil, arg_error(4) }
-        when NRETS == 0 {
-            h.fn(call.ctx, a0, a1, a2, a3, a4, call.loc)
-            return nil, {}
-        }
-        else when NRETS == 1 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            when R0 == Error {
-                e := h.fn(call.ctx, a0, a1, a2, a3, a4, call.loc)
-                if e.message != "" { return nil, e }
-                return nil, {}
-            } else {
-                v0 := h.fn(call.ctx, a0, a1, a2, a3, a4, call.loc)
-                res := result_list(call, 1)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 2 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            when R1 == Error {
-                v0, e := h.fn(call.ctx, a0, a1, a2, a3, a4, call.loc)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 1)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1 := h.fn(call.ctx, a0, a1, a2, a3, a4, call.loc)
-                res := result_list(call, 2)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 3 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            R2 :: intrinsics.type_proc_return_type(F, 2)
-            when R2 == Error {
-                v0, v1, e := h.fn(call.ctx, a0, a1, a2, a3, a4, call.loc)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 2)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1, v2 := h.fn(call.ctx, a0, a1, a2, a3, a4, call.loc)
-                res := result_list(call, 3)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 4 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            R2 :: intrinsics.type_proc_return_type(F, 2)
-            R3 :: intrinsics.type_proc_return_type(F, 3)
-            when R3 == Error {
-                v0, v1, v2, e := h.fn(call.ctx, a0, a1, a2, a3, a4, call.loc)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 3)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1, v2, v3 := h.fn(call.ctx, a0, a1, a2, a3, a4, call.loc)
-                res := result_list(call, 4)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                res[3] = to_value(v3, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else {
-            return nil, Error{message = "bindings: typed procedure returns more than 4 values"}
-        }
+                    P1 :: intrinsics.type_proc_parameter_type(F, 1)
+                    a1, ok1 := decode_arg(P1, call, args, 0)
+                    if !ok1 { return nil, arg_error(0) }
+                    P2 :: intrinsics.type_proc_parameter_type(F, 2)
+                    a2, ok2 := decode_arg(P2, call, args, 1)
+                    if !ok2 { return nil, arg_error(1) }
+                    P3 :: intrinsics.type_proc_parameter_type(F, 3)
+                    a3, ok3 := decode_arg(P3, call, args, 2)
+                    if !ok3 { return nil, arg_error(2) }
+                    P4 :: intrinsics.type_proc_parameter_type(F, 4)
+                    a4, ok4 := decode_arg(P4, call, args, 3)
+                    if !ok4 { return nil, arg_error(3) }
+                    P5 :: intrinsics.type_proc_parameter_type(F, 5)
+                    a5, ok5 := decode_arg(P5, call, args, 4)
+                    if !ok5 { return nil, arg_error(4) }
+                    P6 :: intrinsics.type_proc_parameter_type(F, 6)
+                    a6, ok6 := decode_arg(P6, call, args, 5)
+                    if !ok6 { return nil, arg_error(5) }
+                    when NRETS == 0 {
+                        h.fn(call, a1, a2, a3, a4, a5, a6)
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
+                            if io_n == 0 { return nil, {} }
+                            res := result_list(call, io_n)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            inout_write(res, &ri, call, a5)
+                            inout_write(res, &ri, call, a6)
+                            return res, {}
+                    }
+                    else when NRETS == 1 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        when R0 == Error {
+                            e := h.fn(call, a1, a2, a3, a4, a5, a6)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
+                            if io_n == 0 { return nil, {} }
+                            res := result_list(call, io_n)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            inout_write(res, &ri, call, a5)
+                            inout_write(res, &ri, call, a6)
+                            return res, {}
+                        } else {
+                            v0 := h.fn(call, a1, a2, a3, a4, a5, a6)
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
+                            res := result_list(call, io_n + 1)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            inout_write(res, &ri, call, a5)
+                            inout_write(res, &ri, call, a6)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else when NRETS == 2 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        R1 :: intrinsics.type_proc_return_type(F, 1)
+                        when R1 == Error {
+                            v0, e := h.fn(call, a1, a2, a3, a4, a5, a6)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
+                            res := result_list(call, io_n + 1)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            inout_write(res, &ri, call, a5)
+                            inout_write(res, &ri, call, a6)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        } else {
+                            v0, v1 := h.fn(call, a1, a2, a3, a4, a5, a6)
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
+                            res := result_list(call, io_n + 2)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            inout_write(res, &ri, call, a5)
+                            inout_write(res, &ri, call, a6)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else when NRETS == 3 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        R1 :: intrinsics.type_proc_return_type(F, 1)
+                        R2 :: intrinsics.type_proc_return_type(F, 2)
+                        when R2 == Error {
+                            v0, v1, e := h.fn(call, a1, a2, a3, a4, a5, a6)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
+                            res := result_list(call, io_n + 2)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            inout_write(res, &ri, call, a5)
+                            inout_write(res, &ri, call, a6)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        } else {
+                            v0, v1, v2 := h.fn(call, a1, a2, a3, a4, a5, a6)
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
+                            res := result_list(call, io_n + 3)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            inout_write(res, &ri, call, a5)
+                            inout_write(res, &ri, call, a6)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else when NRETS == 4 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        R1 :: intrinsics.type_proc_return_type(F, 1)
+                        R2 :: intrinsics.type_proc_return_type(F, 2)
+                        R3 :: intrinsics.type_proc_return_type(F, 3)
+                        when R3 == Error {
+                            v0, v1, v2, e := h.fn(call, a1, a2, a3, a4, a5, a6)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
+                            res := result_list(call, io_n + 3)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            inout_write(res, &ri, call, a5)
+                            inout_write(res, &ri, call, a6)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        } else {
+                            v0, v1, v2, v3 := h.fn(call, a1, a2, a3, a4, a5, a6)
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
+                            res := result_list(call, io_n + 4)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            inout_write(res, &ri, call, a5)
+                            inout_write(res, &ri, call, a6)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v3, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else {
+                        return nil, Error{message = "bindings: typed procedure returns more than 4 values"}
+                    }
                 }
-            } else when TL == rawptr {
-                when T0 == ^Call {
-                    A0 :: T1
-                    a0, ok0 := decode_arg(A0, call, args, 0)
-                    if !ok0 { return nil, arg_error(0) }
-                    A1 :: T2
-                    a1, ok1 := decode_arg(A1, call, args, 1)
-                    if !ok1 { return nil, arg_error(1) }
-                    A2 :: T3
-                    a2, ok2 := decode_arg(A2, call, args, 2)
-                    if !ok2 { return nil, arg_error(2) }
-                    A3 :: T4
-                    a3, ok3 := decode_arg(A3, call, args, 3)
-                    if !ok3 { return nil, arg_error(3) }
-                    A4 :: T5
-                    a4, ok4 := decode_arg(A4, call, args, 4)
-                    if !ok4 { return nil, arg_error(4) }
-        when NRETS == 0 {
-            h.fn(call, a0, a1, a2, a3, a4, nil)
-            return nil, {}
-        }
-        else when NRETS == 1 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            when R0 == Error {
-                e := h.fn(call, a0, a1, a2, a3, a4, nil)
-                if e.message != "" { return nil, e }
-                return nil, {}
             } else {
-                v0 := h.fn(call, a0, a1, a2, a3, a4, nil)
-                res := result_list(call, 1)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 2 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            when R1 == Error {
-                v0, e := h.fn(call, a0, a1, a2, a3, a4, nil)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 1)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1 := h.fn(call, a0, a1, a2, a3, a4, nil)
-                res := result_list(call, 2)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 3 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            R2 :: intrinsics.type_proc_return_type(F, 2)
-            when R2 == Error {
-                v0, v1, e := h.fn(call, a0, a1, a2, a3, a4, nil)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 2)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1, v2 := h.fn(call, a0, a1, a2, a3, a4, nil)
-                res := result_list(call, 3)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 4 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            R2 :: intrinsics.type_proc_return_type(F, 2)
-            R3 :: intrinsics.type_proc_return_type(F, 3)
-            when R3 == Error {
-                v0, v1, v2, e := h.fn(call, a0, a1, a2, a3, a4, nil)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 3)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1, v2, v3 := h.fn(call, a0, a1, a2, a3, a4, nil)
-                res := result_list(call, 4)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                res[3] = to_value(v3, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else {
-            return nil, Error{message = "bindings: typed procedure returns more than 4 values"}
-        }
+                TL :: intrinsics.type_proc_parameter_type(F, 6)
+                when TL == runtime.Source_Code_Location {
+                    P1 :: intrinsics.type_proc_parameter_type(F, 1)
+                    a1, ok1 := decode_arg(P1, call, args, 0)
+                    if !ok1 { return nil, arg_error(0) }
+                    P2 :: intrinsics.type_proc_parameter_type(F, 2)
+                    a2, ok2 := decode_arg(P2, call, args, 1)
+                    if !ok2 { return nil, arg_error(1) }
+                    P3 :: intrinsics.type_proc_parameter_type(F, 3)
+                    a3, ok3 := decode_arg(P3, call, args, 2)
+                    if !ok3 { return nil, arg_error(2) }
+                    P4 :: intrinsics.type_proc_parameter_type(F, 4)
+                    a4, ok4 := decode_arg(P4, call, args, 3)
+                    if !ok4 { return nil, arg_error(3) }
+                    P5 :: intrinsics.type_proc_parameter_type(F, 5)
+                    a5, ok5 := decode_arg(P5, call, args, 4)
+                    if !ok5 { return nil, arg_error(4) }
+                    when NRETS == 0 {
+                        h.fn(call.ctx, a1, a2, a3, a4, a5, call.loc)
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
+                            if io_n == 0 { return nil, {} }
+                            res := result_list(call, io_n)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            inout_write(res, &ri, call, a5)
+                            return res, {}
+                    }
+                    else when NRETS == 1 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        when R0 == Error {
+                            e := h.fn(call.ctx, a1, a2, a3, a4, a5, call.loc)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
+                            if io_n == 0 { return nil, {} }
+                            res := result_list(call, io_n)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            inout_write(res, &ri, call, a5)
+                            return res, {}
+                        } else {
+                            v0 := h.fn(call.ctx, a1, a2, a3, a4, a5, call.loc)
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
+                            res := result_list(call, io_n + 1)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            inout_write(res, &ri, call, a5)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else when NRETS == 2 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        R1 :: intrinsics.type_proc_return_type(F, 1)
+                        when R1 == Error {
+                            v0, e := h.fn(call.ctx, a1, a2, a3, a4, a5, call.loc)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
+                            res := result_list(call, io_n + 1)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            inout_write(res, &ri, call, a5)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        } else {
+                            v0, v1 := h.fn(call.ctx, a1, a2, a3, a4, a5, call.loc)
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
+                            res := result_list(call, io_n + 2)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            inout_write(res, &ri, call, a5)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else when NRETS == 3 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        R1 :: intrinsics.type_proc_return_type(F, 1)
+                        R2 :: intrinsics.type_proc_return_type(F, 2)
+                        when R2 == Error {
+                            v0, v1, e := h.fn(call.ctx, a1, a2, a3, a4, a5, call.loc)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
+                            res := result_list(call, io_n + 2)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            inout_write(res, &ri, call, a5)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        } else {
+                            v0, v1, v2 := h.fn(call.ctx, a1, a2, a3, a4, a5, call.loc)
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
+                            res := result_list(call, io_n + 3)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            inout_write(res, &ri, call, a5)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else when NRETS == 4 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        R1 :: intrinsics.type_proc_return_type(F, 1)
+                        R2 :: intrinsics.type_proc_return_type(F, 2)
+                        R3 :: intrinsics.type_proc_return_type(F, 3)
+                        when R3 == Error {
+                            v0, v1, v2, e := h.fn(call.ctx, a1, a2, a3, a4, a5, call.loc)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
+                            res := result_list(call, io_n + 3)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            inout_write(res, &ri, call, a5)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        } else {
+                            v0, v1, v2, v3 := h.fn(call.ctx, a1, a2, a3, a4, a5, call.loc)
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
+                            res := result_list(call, io_n + 4)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            inout_write(res, &ri, call, a5)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v3, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else {
+                        return nil, Error{message = "bindings: typed procedure returns more than 4 values"}
+                    }
+                } else when TL == rawptr {
+                    P1 :: intrinsics.type_proc_parameter_type(F, 1)
+                    a1, ok1 := decode_arg(P1, call, args, 0)
+                    if !ok1 { return nil, arg_error(0) }
+                    P2 :: intrinsics.type_proc_parameter_type(F, 2)
+                    a2, ok2 := decode_arg(P2, call, args, 1)
+                    if !ok2 { return nil, arg_error(1) }
+                    P3 :: intrinsics.type_proc_parameter_type(F, 3)
+                    a3, ok3 := decode_arg(P3, call, args, 2)
+                    if !ok3 { return nil, arg_error(2) }
+                    P4 :: intrinsics.type_proc_parameter_type(F, 4)
+                    a4, ok4 := decode_arg(P4, call, args, 3)
+                    if !ok4 { return nil, arg_error(3) }
+                    P5 :: intrinsics.type_proc_parameter_type(F, 5)
+                    a5, ok5 := decode_arg(P5, call, args, 4)
+                    if !ok5 { return nil, arg_error(4) }
+                    when NRETS == 0 {
+                        h.fn(call.ctx, a1, a2, a3, a4, a5, call.user)
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
+                            if io_n == 0 { return nil, {} }
+                            res := result_list(call, io_n)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            inout_write(res, &ri, call, a5)
+                            return res, {}
+                    }
+                    else when NRETS == 1 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        when R0 == Error {
+                            e := h.fn(call.ctx, a1, a2, a3, a4, a5, call.user)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
+                            if io_n == 0 { return nil, {} }
+                            res := result_list(call, io_n)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            inout_write(res, &ri, call, a5)
+                            return res, {}
+                        } else {
+                            v0 := h.fn(call.ctx, a1, a2, a3, a4, a5, call.user)
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
+                            res := result_list(call, io_n + 1)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            inout_write(res, &ri, call, a5)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else when NRETS == 2 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        R1 :: intrinsics.type_proc_return_type(F, 1)
+                        when R1 == Error {
+                            v0, e := h.fn(call.ctx, a1, a2, a3, a4, a5, call.user)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
+                            res := result_list(call, io_n + 1)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            inout_write(res, &ri, call, a5)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        } else {
+                            v0, v1 := h.fn(call.ctx, a1, a2, a3, a4, a5, call.user)
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
+                            res := result_list(call, io_n + 2)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            inout_write(res, &ri, call, a5)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else when NRETS == 3 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        R1 :: intrinsics.type_proc_return_type(F, 1)
+                        R2 :: intrinsics.type_proc_return_type(F, 2)
+                        when R2 == Error {
+                            v0, v1, e := h.fn(call.ctx, a1, a2, a3, a4, a5, call.user)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
+                            res := result_list(call, io_n + 2)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            inout_write(res, &ri, call, a5)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        } else {
+                            v0, v1, v2 := h.fn(call.ctx, a1, a2, a3, a4, a5, call.user)
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
+                            res := result_list(call, io_n + 3)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            inout_write(res, &ri, call, a5)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else when NRETS == 4 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        R1 :: intrinsics.type_proc_return_type(F, 1)
+                        R2 :: intrinsics.type_proc_return_type(F, 2)
+                        R3 :: intrinsics.type_proc_return_type(F, 3)
+                        when R3 == Error {
+                            v0, v1, v2, e := h.fn(call.ctx, a1, a2, a3, a4, a5, call.user)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
+                            res := result_list(call, io_n + 3)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            inout_write(res, &ri, call, a5)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        } else {
+                            v0, v1, v2, v3 := h.fn(call.ctx, a1, a2, a3, a4, a5, call.user)
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
+                            res := result_list(call, io_n + 4)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            inout_write(res, &ri, call, a5)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v3, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else {
+                        return nil, Error{message = "bindings: typed procedure returns more than 4 values"}
+                    }
                 } else {
-                    A0 :: T1
-                    a0, ok0 := decode_arg(A0, call, args, 0)
-                    if !ok0 { return nil, arg_error(0) }
-                    A1 :: T2
-                    a1, ok1 := decode_arg(A1, call, args, 1)
-                    if !ok1 { return nil, arg_error(1) }
-                    A2 :: T3
-                    a2, ok2 := decode_arg(A2, call, args, 2)
-                    if !ok2 { return nil, arg_error(2) }
-                    A3 :: T4
-                    a3, ok3 := decode_arg(A3, call, args, 3)
-                    if !ok3 { return nil, arg_error(3) }
-                    A4 :: T5
-                    a4, ok4 := decode_arg(A4, call, args, 4)
-                    if !ok4 { return nil, arg_error(4) }
-        when NRETS == 0 {
-            h.fn(call.ctx, a0, a1, a2, a3, a4, nil)
-            return nil, {}
-        }
-        else when NRETS == 1 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            when R0 == Error {
-                e := h.fn(call.ctx, a0, a1, a2, a3, a4, nil)
-                if e.message != "" { return nil, e }
-                return nil, {}
-            } else {
-                v0 := h.fn(call.ctx, a0, a1, a2, a3, a4, nil)
-                res := result_list(call, 1)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 2 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            when R1 == Error {
-                v0, e := h.fn(call.ctx, a0, a1, a2, a3, a4, nil)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 1)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1 := h.fn(call.ctx, a0, a1, a2, a3, a4, nil)
-                res := result_list(call, 2)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 3 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            R2 :: intrinsics.type_proc_return_type(F, 2)
-            when R2 == Error {
-                v0, v1, e := h.fn(call.ctx, a0, a1, a2, a3, a4, nil)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 2)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1, v2 := h.fn(call.ctx, a0, a1, a2, a3, a4, nil)
-                res := result_list(call, 3)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 4 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            R2 :: intrinsics.type_proc_return_type(F, 2)
-            R3 :: intrinsics.type_proc_return_type(F, 3)
-            when R3 == Error {
-                v0, v1, v2, e := h.fn(call.ctx, a0, a1, a2, a3, a4, nil)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 3)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1, v2, v3 := h.fn(call.ctx, a0, a1, a2, a3, a4, nil)
-                res := result_list(call, 4)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                res[3] = to_value(v3, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else {
-            return nil, Error{message = "bindings: typed procedure returns more than 4 values"}
-        }
-                }
-            } else {
-                when T0 == ^Call {
-                    A0 :: T1
-                    a0, ok0 := decode_arg(A0, call, args, 0)
-                    if !ok0 { return nil, arg_error(0) }
-                    A1 :: T2
-                    a1, ok1 := decode_arg(A1, call, args, 1)
-                    if !ok1 { return nil, arg_error(1) }
-                    A2 :: T3
-                    a2, ok2 := decode_arg(A2, call, args, 2)
-                    if !ok2 { return nil, arg_error(2) }
-                    A3 :: T4
-                    a3, ok3 := decode_arg(A3, call, args, 3)
-                    if !ok3 { return nil, arg_error(3) }
-                    A4 :: T5
-                    a4, ok4 := decode_arg(A4, call, args, 4)
-                    if !ok4 { return nil, arg_error(4) }
-                    A5 :: T6
-                    a5, ok5 := decode_arg(A5, call, args, 5)
-                    if !ok5 { return nil, arg_error(5) }
-        when NRETS == 0 {
-            h.fn(call, a0, a1, a2, a3, a4, a5)
-            return nil, {}
-        }
-        else when NRETS == 1 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            when R0 == Error {
-                e := h.fn(call, a0, a1, a2, a3, a4, a5)
-                if e.message != "" { return nil, e }
-                return nil, {}
-            } else {
-                v0 := h.fn(call, a0, a1, a2, a3, a4, a5)
-                res := result_list(call, 1)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 2 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            when R1 == Error {
-                v0, e := h.fn(call, a0, a1, a2, a3, a4, a5)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 1)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1 := h.fn(call, a0, a1, a2, a3, a4, a5)
-                res := result_list(call, 2)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 3 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            R2 :: intrinsics.type_proc_return_type(F, 2)
-            when R2 == Error {
-                v0, v1, e := h.fn(call, a0, a1, a2, a3, a4, a5)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 2)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1, v2 := h.fn(call, a0, a1, a2, a3, a4, a5)
-                res := result_list(call, 3)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 4 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            R2 :: intrinsics.type_proc_return_type(F, 2)
-            R3 :: intrinsics.type_proc_return_type(F, 3)
-            when R3 == Error {
-                v0, v1, v2, e := h.fn(call, a0, a1, a2, a3, a4, a5)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 3)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1, v2, v3 := h.fn(call, a0, a1, a2, a3, a4, a5)
-                res := result_list(call, 4)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                res[3] = to_value(v3, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else {
-            return nil, Error{message = "bindings: typed procedure returns more than 4 values"}
-        }
-                } else {
-                    A0 :: T1
-                    a0, ok0 := decode_arg(A0, call, args, 0)
-                    if !ok0 { return nil, arg_error(0) }
-                    A1 :: T2
-                    a1, ok1 := decode_arg(A1, call, args, 1)
-                    if !ok1 { return nil, arg_error(1) }
-                    A2 :: T3
-                    a2, ok2 := decode_arg(A2, call, args, 2)
-                    if !ok2 { return nil, arg_error(2) }
-                    A3 :: T4
-                    a3, ok3 := decode_arg(A3, call, args, 3)
-                    if !ok3 { return nil, arg_error(3) }
-                    A4 :: T5
-                    a4, ok4 := decode_arg(A4, call, args, 4)
-                    if !ok4 { return nil, arg_error(4) }
-                    A5 :: T6
-                    a5, ok5 := decode_arg(A5, call, args, 5)
-                    if !ok5 { return nil, arg_error(5) }
-        when NRETS == 0 {
-            h.fn(call.ctx, a0, a1, a2, a3, a4, a5)
-            return nil, {}
-        }
-        else when NRETS == 1 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            when R0 == Error {
-                e := h.fn(call.ctx, a0, a1, a2, a3, a4, a5)
-                if e.message != "" { return nil, e }
-                return nil, {}
-            } else {
-                v0 := h.fn(call.ctx, a0, a1, a2, a3, a4, a5)
-                res := result_list(call, 1)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 2 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            when R1 == Error {
-                v0, e := h.fn(call.ctx, a0, a1, a2, a3, a4, a5)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 1)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1 := h.fn(call.ctx, a0, a1, a2, a3, a4, a5)
-                res := result_list(call, 2)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 3 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            R2 :: intrinsics.type_proc_return_type(F, 2)
-            when R2 == Error {
-                v0, v1, e := h.fn(call.ctx, a0, a1, a2, a3, a4, a5)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 2)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1, v2 := h.fn(call.ctx, a0, a1, a2, a3, a4, a5)
-                res := result_list(call, 3)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 4 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            R2 :: intrinsics.type_proc_return_type(F, 2)
-            R3 :: intrinsics.type_proc_return_type(F, 3)
-            when R3 == Error {
-                v0, v1, v2, e := h.fn(call.ctx, a0, a1, a2, a3, a4, a5)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 3)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1, v2, v3 := h.fn(call.ctx, a0, a1, a2, a3, a4, a5)
-                res := result_list(call, 4)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                res[3] = to_value(v3, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else {
-            return nil, Error{message = "bindings: typed procedure returns more than 4 values"}
-        }
+                    P1 :: intrinsics.type_proc_parameter_type(F, 1)
+                    a1, ok1 := decode_arg(P1, call, args, 0)
+                    if !ok1 { return nil, arg_error(0) }
+                    P2 :: intrinsics.type_proc_parameter_type(F, 2)
+                    a2, ok2 := decode_arg(P2, call, args, 1)
+                    if !ok2 { return nil, arg_error(1) }
+                    P3 :: intrinsics.type_proc_parameter_type(F, 3)
+                    a3, ok3 := decode_arg(P3, call, args, 2)
+                    if !ok3 { return nil, arg_error(2) }
+                    P4 :: intrinsics.type_proc_parameter_type(F, 4)
+                    a4, ok4 := decode_arg(P4, call, args, 3)
+                    if !ok4 { return nil, arg_error(3) }
+                    P5 :: intrinsics.type_proc_parameter_type(F, 5)
+                    a5, ok5 := decode_arg(P5, call, args, 4)
+                    if !ok5 { return nil, arg_error(4) }
+                    P6 :: intrinsics.type_proc_parameter_type(F, 6)
+                    a6, ok6 := decode_arg(P6, call, args, 5)
+                    if !ok6 { return nil, arg_error(5) }
+                    when NRETS == 0 {
+                        h.fn(call.ctx, a1, a2, a3, a4, a5, a6)
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
+                            if io_n == 0 { return nil, {} }
+                            res := result_list(call, io_n)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            inout_write(res, &ri, call, a5)
+                            inout_write(res, &ri, call, a6)
+                            return res, {}
+                    }
+                    else when NRETS == 1 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        when R0 == Error {
+                            e := h.fn(call.ctx, a1, a2, a3, a4, a5, a6)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
+                            if io_n == 0 { return nil, {} }
+                            res := result_list(call, io_n)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            inout_write(res, &ri, call, a5)
+                            inout_write(res, &ri, call, a6)
+                            return res, {}
+                        } else {
+                            v0 := h.fn(call.ctx, a1, a2, a3, a4, a5, a6)
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
+                            res := result_list(call, io_n + 1)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            inout_write(res, &ri, call, a5)
+                            inout_write(res, &ri, call, a6)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else when NRETS == 2 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        R1 :: intrinsics.type_proc_return_type(F, 1)
+                        when R1 == Error {
+                            v0, e := h.fn(call.ctx, a1, a2, a3, a4, a5, a6)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
+                            res := result_list(call, io_n + 1)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            inout_write(res, &ri, call, a5)
+                            inout_write(res, &ri, call, a6)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        } else {
+                            v0, v1 := h.fn(call.ctx, a1, a2, a3, a4, a5, a6)
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
+                            res := result_list(call, io_n + 2)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            inout_write(res, &ri, call, a5)
+                            inout_write(res, &ri, call, a6)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else when NRETS == 3 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        R1 :: intrinsics.type_proc_return_type(F, 1)
+                        R2 :: intrinsics.type_proc_return_type(F, 2)
+                        when R2 == Error {
+                            v0, v1, e := h.fn(call.ctx, a1, a2, a3, a4, a5, a6)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
+                            res := result_list(call, io_n + 2)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            inout_write(res, &ri, call, a5)
+                            inout_write(res, &ri, call, a6)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        } else {
+                            v0, v1, v2 := h.fn(call.ctx, a1, a2, a3, a4, a5, a6)
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
+                            res := result_list(call, io_n + 3)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            inout_write(res, &ri, call, a5)
+                            inout_write(res, &ri, call, a6)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else when NRETS == 4 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        R1 :: intrinsics.type_proc_return_type(F, 1)
+                        R2 :: intrinsics.type_proc_return_type(F, 2)
+                        R3 :: intrinsics.type_proc_return_type(F, 3)
+                        when R3 == Error {
+                            v0, v1, v2, e := h.fn(call.ctx, a1, a2, a3, a4, a5, a6)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
+                            res := result_list(call, io_n + 3)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            inout_write(res, &ri, call, a5)
+                            inout_write(res, &ri, call, a6)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        } else {
+                            v0, v1, v2, v3 := h.fn(call.ctx, a1, a2, a3, a4, a5, a6)
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
+                            res := result_list(call, io_n + 4)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            inout_write(res, &ri, call, a5)
+                            inout_write(res, &ri, call, a6)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v3, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else {
+                        return nil, Error{message = "bindings: typed procedure returns more than 4 values"}
+                    }
                 }
             }
         } else {
             TL :: intrinsics.type_proc_parameter_type(F, 6)
             when TL == runtime.Source_Code_Location {
-                A0 :: T0
-                a0, ok0 := decode_arg(A0, call, args, 0)
+                P0 :: intrinsics.type_proc_parameter_type(F, 0)
+                a0, ok0 := decode_arg(P0, call, args, 0)
                 if !ok0 { return nil, arg_error(0) }
-                A1 :: T1
-                a1, ok1 := decode_arg(A1, call, args, 1)
+                P1 :: intrinsics.type_proc_parameter_type(F, 1)
+                a1, ok1 := decode_arg(P1, call, args, 1)
                 if !ok1 { return nil, arg_error(1) }
-                A2 :: T2
-                a2, ok2 := decode_arg(A2, call, args, 2)
+                P2 :: intrinsics.type_proc_parameter_type(F, 2)
+                a2, ok2 := decode_arg(P2, call, args, 2)
                 if !ok2 { return nil, arg_error(2) }
-                A3 :: T3
-                a3, ok3 := decode_arg(A3, call, args, 3)
+                P3 :: intrinsics.type_proc_parameter_type(F, 3)
+                a3, ok3 := decode_arg(P3, call, args, 3)
                 if !ok3 { return nil, arg_error(3) }
-                A4 :: T4
-                a4, ok4 := decode_arg(A4, call, args, 4)
+                P4 :: intrinsics.type_proc_parameter_type(F, 4)
+                a4, ok4 := decode_arg(P4, call, args, 4)
                 if !ok4 { return nil, arg_error(4) }
-                A5 :: T5
-                a5, ok5 := decode_arg(A5, call, args, 5)
+                P5 :: intrinsics.type_proc_parameter_type(F, 5)
+                a5, ok5 := decode_arg(P5, call, args, 5)
                 if !ok5 { return nil, arg_error(5) }
-        when NRETS == 0 {
-            h.fn(a0, a1, a2, a3, a4, a5, call.loc)
-            return nil, {}
-        }
-        else when NRETS == 1 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            when R0 == Error {
-                e := h.fn(a0, a1, a2, a3, a4, a5, call.loc)
-                if e.message != "" { return nil, e }
-                return nil, {}
-            } else {
-                v0 := h.fn(a0, a1, a2, a3, a4, a5, call.loc)
-                res := result_list(call, 1)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 2 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            when R1 == Error {
-                v0, e := h.fn(a0, a1, a2, a3, a4, a5, call.loc)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 1)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1 := h.fn(a0, a1, a2, a3, a4, a5, call.loc)
-                res := result_list(call, 2)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 3 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            R2 :: intrinsics.type_proc_return_type(F, 2)
-            when R2 == Error {
-                v0, v1, e := h.fn(a0, a1, a2, a3, a4, a5, call.loc)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 2)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1, v2 := h.fn(a0, a1, a2, a3, a4, a5, call.loc)
-                res := result_list(call, 3)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 4 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            R2 :: intrinsics.type_proc_return_type(F, 2)
-            R3 :: intrinsics.type_proc_return_type(F, 3)
-            when R3 == Error {
-                v0, v1, v2, e := h.fn(a0, a1, a2, a3, a4, a5, call.loc)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 3)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1, v2, v3 := h.fn(a0, a1, a2, a3, a4, a5, call.loc)
-                res := result_list(call, 4)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                res[3] = to_value(v3, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else {
-            return nil, Error{message = "bindings: typed procedure returns more than 4 values"}
-        }
+                when NRETS == 0 {
+                    h.fn(a0, a1, a2, a3, a4, a5, call.loc)
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
+                        if io_n == 0 { return nil, {} }
+                        res := result_list(call, io_n)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        inout_write(res, &ri, call, a3)
+                        inout_write(res, &ri, call, a4)
+                        inout_write(res, &ri, call, a5)
+                        return res, {}
+                }
+                else when NRETS == 1 {
+                    R0 :: intrinsics.type_proc_return_type(F, 0)
+                    when R0 == Error {
+                        e := h.fn(a0, a1, a2, a3, a4, a5, call.loc)
+                        if e.message != "" { return nil, e }
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
+                        if io_n == 0 { return nil, {} }
+                        res := result_list(call, io_n)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        inout_write(res, &ri, call, a3)
+                        inout_write(res, &ri, call, a4)
+                        inout_write(res, &ri, call, a5)
+                        return res, {}
+                    } else {
+                        v0 := h.fn(a0, a1, a2, a3, a4, a5, call.loc)
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
+                        res := result_list(call, io_n + 1)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        inout_write(res, &ri, call, a3)
+                        inout_write(res, &ri, call, a4)
+                        inout_write(res, &ri, call, a5)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    }
+                }
+                else when NRETS == 2 {
+                    R0 :: intrinsics.type_proc_return_type(F, 0)
+                    R1 :: intrinsics.type_proc_return_type(F, 1)
+                    when R1 == Error {
+                        v0, e := h.fn(a0, a1, a2, a3, a4, a5, call.loc)
+                        if e.message != "" { return nil, e }
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
+                        res := result_list(call, io_n + 1)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        inout_write(res, &ri, call, a3)
+                        inout_write(res, &ri, call, a4)
+                        inout_write(res, &ri, call, a5)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    } else {
+                        v0, v1 := h.fn(a0, a1, a2, a3, a4, a5, call.loc)
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
+                        res := result_list(call, io_n + 2)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        inout_write(res, &ri, call, a3)
+                        inout_write(res, &ri, call, a4)
+                        inout_write(res, &ri, call, a5)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    }
+                }
+                else when NRETS == 3 {
+                    R0 :: intrinsics.type_proc_return_type(F, 0)
+                    R1 :: intrinsics.type_proc_return_type(F, 1)
+                    R2 :: intrinsics.type_proc_return_type(F, 2)
+                    when R2 == Error {
+                        v0, v1, e := h.fn(a0, a1, a2, a3, a4, a5, call.loc)
+                        if e.message != "" { return nil, e }
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
+                        res := result_list(call, io_n + 2)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        inout_write(res, &ri, call, a3)
+                        inout_write(res, &ri, call, a4)
+                        inout_write(res, &ri, call, a5)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    } else {
+                        v0, v1, v2 := h.fn(a0, a1, a2, a3, a4, a5, call.loc)
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
+                        res := result_list(call, io_n + 3)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        inout_write(res, &ri, call, a3)
+                        inout_write(res, &ri, call, a4)
+                        inout_write(res, &ri, call, a5)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    }
+                }
+                else when NRETS == 4 {
+                    R0 :: intrinsics.type_proc_return_type(F, 0)
+                    R1 :: intrinsics.type_proc_return_type(F, 1)
+                    R2 :: intrinsics.type_proc_return_type(F, 2)
+                    R3 :: intrinsics.type_proc_return_type(F, 3)
+                    when R3 == Error {
+                        v0, v1, v2, e := h.fn(a0, a1, a2, a3, a4, a5, call.loc)
+                        if e.message != "" { return nil, e }
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
+                        res := result_list(call, io_n + 3)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        inout_write(res, &ri, call, a3)
+                        inout_write(res, &ri, call, a4)
+                        inout_write(res, &ri, call, a5)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    } else {
+                        v0, v1, v2, v3 := h.fn(a0, a1, a2, a3, a4, a5, call.loc)
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
+                        res := result_list(call, io_n + 4)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        inout_write(res, &ri, call, a3)
+                        inout_write(res, &ri, call, a4)
+                        inout_write(res, &ri, call, a5)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v3, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    }
+                }
+                else {
+                    return nil, Error{message = "bindings: typed procedure returns more than 4 values"}
+                }
             } else when TL == rawptr {
-                A0 :: T0
-                a0, ok0 := decode_arg(A0, call, args, 0)
+                P0 :: intrinsics.type_proc_parameter_type(F, 0)
+                a0, ok0 := decode_arg(P0, call, args, 0)
                 if !ok0 { return nil, arg_error(0) }
-                A1 :: T1
-                a1, ok1 := decode_arg(A1, call, args, 1)
+                P1 :: intrinsics.type_proc_parameter_type(F, 1)
+                a1, ok1 := decode_arg(P1, call, args, 1)
                 if !ok1 { return nil, arg_error(1) }
-                A2 :: T2
-                a2, ok2 := decode_arg(A2, call, args, 2)
+                P2 :: intrinsics.type_proc_parameter_type(F, 2)
+                a2, ok2 := decode_arg(P2, call, args, 2)
                 if !ok2 { return nil, arg_error(2) }
-                A3 :: T3
-                a3, ok3 := decode_arg(A3, call, args, 3)
+                P3 :: intrinsics.type_proc_parameter_type(F, 3)
+                a3, ok3 := decode_arg(P3, call, args, 3)
                 if !ok3 { return nil, arg_error(3) }
-                A4 :: T4
-                a4, ok4 := decode_arg(A4, call, args, 4)
+                P4 :: intrinsics.type_proc_parameter_type(F, 4)
+                a4, ok4 := decode_arg(P4, call, args, 4)
                 if !ok4 { return nil, arg_error(4) }
-                A5 :: T5
-                a5, ok5 := decode_arg(A5, call, args, 5)
+                P5 :: intrinsics.type_proc_parameter_type(F, 5)
+                a5, ok5 := decode_arg(P5, call, args, 5)
                 if !ok5 { return nil, arg_error(5) }
-        when NRETS == 0 {
-            h.fn(a0, a1, a2, a3, a4, a5, nil)
-            return nil, {}
-        }
-        else when NRETS == 1 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            when R0 == Error {
-                e := h.fn(a0, a1, a2, a3, a4, a5, nil)
-                if e.message != "" { return nil, e }
-                return nil, {}
+                when NRETS == 0 {
+                    h.fn(a0, a1, a2, a3, a4, a5, call.user)
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
+                        if io_n == 0 { return nil, {} }
+                        res := result_list(call, io_n)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        inout_write(res, &ri, call, a3)
+                        inout_write(res, &ri, call, a4)
+                        inout_write(res, &ri, call, a5)
+                        return res, {}
+                }
+                else when NRETS == 1 {
+                    R0 :: intrinsics.type_proc_return_type(F, 0)
+                    when R0 == Error {
+                        e := h.fn(a0, a1, a2, a3, a4, a5, call.user)
+                        if e.message != "" { return nil, e }
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
+                        if io_n == 0 { return nil, {} }
+                        res := result_list(call, io_n)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        inout_write(res, &ri, call, a3)
+                        inout_write(res, &ri, call, a4)
+                        inout_write(res, &ri, call, a5)
+                        return res, {}
+                    } else {
+                        v0 := h.fn(a0, a1, a2, a3, a4, a5, call.user)
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
+                        res := result_list(call, io_n + 1)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        inout_write(res, &ri, call, a3)
+                        inout_write(res, &ri, call, a4)
+                        inout_write(res, &ri, call, a5)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    }
+                }
+                else when NRETS == 2 {
+                    R0 :: intrinsics.type_proc_return_type(F, 0)
+                    R1 :: intrinsics.type_proc_return_type(F, 1)
+                    when R1 == Error {
+                        v0, e := h.fn(a0, a1, a2, a3, a4, a5, call.user)
+                        if e.message != "" { return nil, e }
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
+                        res := result_list(call, io_n + 1)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        inout_write(res, &ri, call, a3)
+                        inout_write(res, &ri, call, a4)
+                        inout_write(res, &ri, call, a5)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    } else {
+                        v0, v1 := h.fn(a0, a1, a2, a3, a4, a5, call.user)
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
+                        res := result_list(call, io_n + 2)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        inout_write(res, &ri, call, a3)
+                        inout_write(res, &ri, call, a4)
+                        inout_write(res, &ri, call, a5)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    }
+                }
+                else when NRETS == 3 {
+                    R0 :: intrinsics.type_proc_return_type(F, 0)
+                    R1 :: intrinsics.type_proc_return_type(F, 1)
+                    R2 :: intrinsics.type_proc_return_type(F, 2)
+                    when R2 == Error {
+                        v0, v1, e := h.fn(a0, a1, a2, a3, a4, a5, call.user)
+                        if e.message != "" { return nil, e }
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
+                        res := result_list(call, io_n + 2)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        inout_write(res, &ri, call, a3)
+                        inout_write(res, &ri, call, a4)
+                        inout_write(res, &ri, call, a5)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    } else {
+                        v0, v1, v2 := h.fn(a0, a1, a2, a3, a4, a5, call.user)
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
+                        res := result_list(call, io_n + 3)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        inout_write(res, &ri, call, a3)
+                        inout_write(res, &ri, call, a4)
+                        inout_write(res, &ri, call, a5)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    }
+                }
+                else when NRETS == 4 {
+                    R0 :: intrinsics.type_proc_return_type(F, 0)
+                    R1 :: intrinsics.type_proc_return_type(F, 1)
+                    R2 :: intrinsics.type_proc_return_type(F, 2)
+                    R3 :: intrinsics.type_proc_return_type(F, 3)
+                    when R3 == Error {
+                        v0, v1, v2, e := h.fn(a0, a1, a2, a3, a4, a5, call.user)
+                        if e.message != "" { return nil, e }
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
+                        res := result_list(call, io_n + 3)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        inout_write(res, &ri, call, a3)
+                        inout_write(res, &ri, call, a4)
+                        inout_write(res, &ri, call, a5)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    } else {
+                        v0, v1, v2, v3 := h.fn(a0, a1, a2, a3, a4, a5, call.user)
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5)
+                        res := result_list(call, io_n + 4)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        inout_write(res, &ri, call, a3)
+                        inout_write(res, &ri, call, a4)
+                        inout_write(res, &ri, call, a5)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v3, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    }
+                }
+                else {
+                    return nil, Error{message = "bindings: typed procedure returns more than 4 values"}
+                }
             } else {
-                v0 := h.fn(a0, a1, a2, a3, a4, a5, nil)
-                res := result_list(call, 1)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 2 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            when R1 == Error {
-                v0, e := h.fn(a0, a1, a2, a3, a4, a5, nil)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 1)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1 := h.fn(a0, a1, a2, a3, a4, a5, nil)
-                res := result_list(call, 2)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 3 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            R2 :: intrinsics.type_proc_return_type(F, 2)
-            when R2 == Error {
-                v0, v1, e := h.fn(a0, a1, a2, a3, a4, a5, nil)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 2)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1, v2 := h.fn(a0, a1, a2, a3, a4, a5, nil)
-                res := result_list(call, 3)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 4 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            R2 :: intrinsics.type_proc_return_type(F, 2)
-            R3 :: intrinsics.type_proc_return_type(F, 3)
-            when R3 == Error {
-                v0, v1, v2, e := h.fn(a0, a1, a2, a3, a4, a5, nil)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 3)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1, v2, v3 := h.fn(a0, a1, a2, a3, a4, a5, nil)
-                res := result_list(call, 4)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                res[3] = to_value(v3, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else {
-            return nil, Error{message = "bindings: typed procedure returns more than 4 values"}
-        }
-            } else {
-                A0 :: T0
-                a0, ok0 := decode_arg(A0, call, args, 0)
+                P0 :: intrinsics.type_proc_parameter_type(F, 0)
+                a0, ok0 := decode_arg(P0, call, args, 0)
                 if !ok0 { return nil, arg_error(0) }
-                A1 :: T1
-                a1, ok1 := decode_arg(A1, call, args, 1)
+                P1 :: intrinsics.type_proc_parameter_type(F, 1)
+                a1, ok1 := decode_arg(P1, call, args, 1)
                 if !ok1 { return nil, arg_error(1) }
-                A2 :: T2
-                a2, ok2 := decode_arg(A2, call, args, 2)
+                P2 :: intrinsics.type_proc_parameter_type(F, 2)
+                a2, ok2 := decode_arg(P2, call, args, 2)
                 if !ok2 { return nil, arg_error(2) }
-                A3 :: T3
-                a3, ok3 := decode_arg(A3, call, args, 3)
+                P3 :: intrinsics.type_proc_parameter_type(F, 3)
+                a3, ok3 := decode_arg(P3, call, args, 3)
                 if !ok3 { return nil, arg_error(3) }
-                A4 :: T4
-                a4, ok4 := decode_arg(A4, call, args, 4)
+                P4 :: intrinsics.type_proc_parameter_type(F, 4)
+                a4, ok4 := decode_arg(P4, call, args, 4)
                 if !ok4 { return nil, arg_error(4) }
-                A5 :: T5
-                a5, ok5 := decode_arg(A5, call, args, 5)
+                P5 :: intrinsics.type_proc_parameter_type(F, 5)
+                a5, ok5 := decode_arg(P5, call, args, 5)
                 if !ok5 { return nil, arg_error(5) }
-                A6 :: T6
-                a6, ok6 := decode_arg(A6, call, args, 6)
+                P6 :: intrinsics.type_proc_parameter_type(F, 6)
+                a6, ok6 := decode_arg(P6, call, args, 6)
                 if !ok6 { return nil, arg_error(6) }
-        when NRETS == 0 {
-            h.fn(a0, a1, a2, a3, a4, a5, a6)
-            return nil, {}
-        }
-        else when NRETS == 1 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            when R0 == Error {
-                e := h.fn(a0, a1, a2, a3, a4, a5, a6)
-                if e.message != "" { return nil, e }
-                return nil, {}
-            } else {
-                v0 := h.fn(a0, a1, a2, a3, a4, a5, a6)
-                res := result_list(call, 1)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 2 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            when R1 == Error {
-                v0, e := h.fn(a0, a1, a2, a3, a4, a5, a6)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 1)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1 := h.fn(a0, a1, a2, a3, a4, a5, a6)
-                res := result_list(call, 2)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 3 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            R2 :: intrinsics.type_proc_return_type(F, 2)
-            when R2 == Error {
-                v0, v1, e := h.fn(a0, a1, a2, a3, a4, a5, a6)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 2)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1, v2 := h.fn(a0, a1, a2, a3, a4, a5, a6)
-                res := result_list(call, 3)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 4 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            R2 :: intrinsics.type_proc_return_type(F, 2)
-            R3 :: intrinsics.type_proc_return_type(F, 3)
-            when R3 == Error {
-                v0, v1, v2, e := h.fn(a0, a1, a2, a3, a4, a5, a6)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 3)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1, v2, v3 := h.fn(a0, a1, a2, a3, a4, a5, a6)
-                res := result_list(call, 4)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                res[3] = to_value(v3, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else {
-            return nil, Error{message = "bindings: typed procedure returns more than 4 values"}
-        }
+                when NRETS == 0 {
+                    h.fn(a0, a1, a2, a3, a4, a5, a6)
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
+                        if io_n == 0 { return nil, {} }
+                        res := result_list(call, io_n)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        inout_write(res, &ri, call, a3)
+                        inout_write(res, &ri, call, a4)
+                        inout_write(res, &ri, call, a5)
+                        inout_write(res, &ri, call, a6)
+                        return res, {}
+                }
+                else when NRETS == 1 {
+                    R0 :: intrinsics.type_proc_return_type(F, 0)
+                    when R0 == Error {
+                        e := h.fn(a0, a1, a2, a3, a4, a5, a6)
+                        if e.message != "" { return nil, e }
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
+                        if io_n == 0 { return nil, {} }
+                        res := result_list(call, io_n)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        inout_write(res, &ri, call, a3)
+                        inout_write(res, &ri, call, a4)
+                        inout_write(res, &ri, call, a5)
+                        inout_write(res, &ri, call, a6)
+                        return res, {}
+                    } else {
+                        v0 := h.fn(a0, a1, a2, a3, a4, a5, a6)
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
+                        res := result_list(call, io_n + 1)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        inout_write(res, &ri, call, a3)
+                        inout_write(res, &ri, call, a4)
+                        inout_write(res, &ri, call, a5)
+                        inout_write(res, &ri, call, a6)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    }
+                }
+                else when NRETS == 2 {
+                    R0 :: intrinsics.type_proc_return_type(F, 0)
+                    R1 :: intrinsics.type_proc_return_type(F, 1)
+                    when R1 == Error {
+                        v0, e := h.fn(a0, a1, a2, a3, a4, a5, a6)
+                        if e.message != "" { return nil, e }
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
+                        res := result_list(call, io_n + 1)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        inout_write(res, &ri, call, a3)
+                        inout_write(res, &ri, call, a4)
+                        inout_write(res, &ri, call, a5)
+                        inout_write(res, &ri, call, a6)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    } else {
+                        v0, v1 := h.fn(a0, a1, a2, a3, a4, a5, a6)
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
+                        res := result_list(call, io_n + 2)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        inout_write(res, &ri, call, a3)
+                        inout_write(res, &ri, call, a4)
+                        inout_write(res, &ri, call, a5)
+                        inout_write(res, &ri, call, a6)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    }
+                }
+                else when NRETS == 3 {
+                    R0 :: intrinsics.type_proc_return_type(F, 0)
+                    R1 :: intrinsics.type_proc_return_type(F, 1)
+                    R2 :: intrinsics.type_proc_return_type(F, 2)
+                    when R2 == Error {
+                        v0, v1, e := h.fn(a0, a1, a2, a3, a4, a5, a6)
+                        if e.message != "" { return nil, e }
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
+                        res := result_list(call, io_n + 2)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        inout_write(res, &ri, call, a3)
+                        inout_write(res, &ri, call, a4)
+                        inout_write(res, &ri, call, a5)
+                        inout_write(res, &ri, call, a6)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    } else {
+                        v0, v1, v2 := h.fn(a0, a1, a2, a3, a4, a5, a6)
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
+                        res := result_list(call, io_n + 3)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        inout_write(res, &ri, call, a3)
+                        inout_write(res, &ri, call, a4)
+                        inout_write(res, &ri, call, a5)
+                        inout_write(res, &ri, call, a6)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    }
+                }
+                else when NRETS == 4 {
+                    R0 :: intrinsics.type_proc_return_type(F, 0)
+                    R1 :: intrinsics.type_proc_return_type(F, 1)
+                    R2 :: intrinsics.type_proc_return_type(F, 2)
+                    R3 :: intrinsics.type_proc_return_type(F, 3)
+                    when R3 == Error {
+                        v0, v1, v2, e := h.fn(a0, a1, a2, a3, a4, a5, a6)
+                        if e.message != "" { return nil, e }
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
+                        res := result_list(call, io_n + 3)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        inout_write(res, &ri, call, a3)
+                        inout_write(res, &ri, call, a4)
+                        inout_write(res, &ri, call, a5)
+                        inout_write(res, &ri, call, a6)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    } else {
+                        v0, v1, v2, v3 := h.fn(a0, a1, a2, a3, a4, a5, a6)
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
+                        res := result_list(call, io_n + 4)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        inout_write(res, &ri, call, a3)
+                        inout_write(res, &ri, call, a4)
+                        inout_write(res, &ri, call, a5)
+                        inout_write(res, &ri, call, a6)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v3, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    }
+                }
+                else {
+                    return nil, Error{message = "bindings: typed procedure returns more than 4 values"}
+                }
             }
         }
     }
     else when NPARAMS == 8 {
         T0 :: intrinsics.type_proc_parameter_type(F, 0)
-        T1 :: intrinsics.type_proc_parameter_type(F, 1)
-        T2 :: intrinsics.type_proc_parameter_type(F, 2)
-        T3 :: intrinsics.type_proc_parameter_type(F, 3)
-        T4 :: intrinsics.type_proc_parameter_type(F, 4)
-        T5 :: intrinsics.type_proc_parameter_type(F, 5)
-        T6 :: intrinsics.type_proc_parameter_type(F, 6)
-        T7 :: intrinsics.type_proc_parameter_type(F, 7)
         when T0 == ^Call || T0 == ^ui.Context {
-            TL :: intrinsics.type_proc_parameter_type(F, 7)
-            when TL == runtime.Source_Code_Location {
-                when T0 == ^Call {
-                    A0 :: T1
-                    a0, ok0 := decode_arg(A0, call, args, 0)
-                    if !ok0 { return nil, arg_error(0) }
-                    A1 :: T2
-                    a1, ok1 := decode_arg(A1, call, args, 1)
-                    if !ok1 { return nil, arg_error(1) }
-                    A2 :: T3
-                    a2, ok2 := decode_arg(A2, call, args, 2)
-                    if !ok2 { return nil, arg_error(2) }
-                    A3 :: T4
-                    a3, ok3 := decode_arg(A3, call, args, 3)
-                    if !ok3 { return nil, arg_error(3) }
-                    A4 :: T5
-                    a4, ok4 := decode_arg(A4, call, args, 4)
-                    if !ok4 { return nil, arg_error(4) }
-                    A5 :: T6
-                    a5, ok5 := decode_arg(A5, call, args, 5)
-                    if !ok5 { return nil, arg_error(5) }
-        when NRETS == 0 {
-            h.fn(call, a0, a1, a2, a3, a4, a5, call.loc)
-            return nil, {}
-        }
-        else when NRETS == 1 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            when R0 == Error {
-                e := h.fn(call, a0, a1, a2, a3, a4, a5, call.loc)
-                if e.message != "" { return nil, e }
-                return nil, {}
-            } else {
-                v0 := h.fn(call, a0, a1, a2, a3, a4, a5, call.loc)
-                res := result_list(call, 1)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 2 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            when R1 == Error {
-                v0, e := h.fn(call, a0, a1, a2, a3, a4, a5, call.loc)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 1)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1 := h.fn(call, a0, a1, a2, a3, a4, a5, call.loc)
-                res := result_list(call, 2)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 3 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            R2 :: intrinsics.type_proc_return_type(F, 2)
-            when R2 == Error {
-                v0, v1, e := h.fn(call, a0, a1, a2, a3, a4, a5, call.loc)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 2)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1, v2 := h.fn(call, a0, a1, a2, a3, a4, a5, call.loc)
-                res := result_list(call, 3)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 4 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            R2 :: intrinsics.type_proc_return_type(F, 2)
-            R3 :: intrinsics.type_proc_return_type(F, 3)
-            when R3 == Error {
-                v0, v1, v2, e := h.fn(call, a0, a1, a2, a3, a4, a5, call.loc)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 3)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1, v2, v3 := h.fn(call, a0, a1, a2, a3, a4, a5, call.loc)
-                res := result_list(call, 4)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                res[3] = to_value(v3, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else {
-            return nil, Error{message = "bindings: typed procedure returns more than 4 values"}
-        }
+            when T0 == ^Call {
+                TL :: intrinsics.type_proc_parameter_type(F, 7)
+                when TL == runtime.Source_Code_Location {
+                    P1 :: intrinsics.type_proc_parameter_type(F, 1)
+                    a1, ok1 := decode_arg(P1, call, args, 0)
+                    if !ok1 { return nil, arg_error(0) }
+                    P2 :: intrinsics.type_proc_parameter_type(F, 2)
+                    a2, ok2 := decode_arg(P2, call, args, 1)
+                    if !ok2 { return nil, arg_error(1) }
+                    P3 :: intrinsics.type_proc_parameter_type(F, 3)
+                    a3, ok3 := decode_arg(P3, call, args, 2)
+                    if !ok3 { return nil, arg_error(2) }
+                    P4 :: intrinsics.type_proc_parameter_type(F, 4)
+                    a4, ok4 := decode_arg(P4, call, args, 3)
+                    if !ok4 { return nil, arg_error(3) }
+                    P5 :: intrinsics.type_proc_parameter_type(F, 5)
+                    a5, ok5 := decode_arg(P5, call, args, 4)
+                    if !ok5 { return nil, arg_error(4) }
+                    P6 :: intrinsics.type_proc_parameter_type(F, 6)
+                    a6, ok6 := decode_arg(P6, call, args, 5)
+                    if !ok6 { return nil, arg_error(5) }
+                    when NRETS == 0 {
+                        h.fn(call, a1, a2, a3, a4, a5, a6, call.loc)
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
+                            if io_n == 0 { return nil, {} }
+                            res := result_list(call, io_n)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            inout_write(res, &ri, call, a5)
+                            inout_write(res, &ri, call, a6)
+                            return res, {}
+                    }
+                    else when NRETS == 1 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        when R0 == Error {
+                            e := h.fn(call, a1, a2, a3, a4, a5, a6, call.loc)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
+                            if io_n == 0 { return nil, {} }
+                            res := result_list(call, io_n)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            inout_write(res, &ri, call, a5)
+                            inout_write(res, &ri, call, a6)
+                            return res, {}
+                        } else {
+                            v0 := h.fn(call, a1, a2, a3, a4, a5, a6, call.loc)
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
+                            res := result_list(call, io_n + 1)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            inout_write(res, &ri, call, a5)
+                            inout_write(res, &ri, call, a6)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else when NRETS == 2 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        R1 :: intrinsics.type_proc_return_type(F, 1)
+                        when R1 == Error {
+                            v0, e := h.fn(call, a1, a2, a3, a4, a5, a6, call.loc)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
+                            res := result_list(call, io_n + 1)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            inout_write(res, &ri, call, a5)
+                            inout_write(res, &ri, call, a6)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        } else {
+                            v0, v1 := h.fn(call, a1, a2, a3, a4, a5, a6, call.loc)
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
+                            res := result_list(call, io_n + 2)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            inout_write(res, &ri, call, a5)
+                            inout_write(res, &ri, call, a6)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else when NRETS == 3 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        R1 :: intrinsics.type_proc_return_type(F, 1)
+                        R2 :: intrinsics.type_proc_return_type(F, 2)
+                        when R2 == Error {
+                            v0, v1, e := h.fn(call, a1, a2, a3, a4, a5, a6, call.loc)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
+                            res := result_list(call, io_n + 2)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            inout_write(res, &ri, call, a5)
+                            inout_write(res, &ri, call, a6)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        } else {
+                            v0, v1, v2 := h.fn(call, a1, a2, a3, a4, a5, a6, call.loc)
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
+                            res := result_list(call, io_n + 3)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            inout_write(res, &ri, call, a5)
+                            inout_write(res, &ri, call, a6)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else when NRETS == 4 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        R1 :: intrinsics.type_proc_return_type(F, 1)
+                        R2 :: intrinsics.type_proc_return_type(F, 2)
+                        R3 :: intrinsics.type_proc_return_type(F, 3)
+                        when R3 == Error {
+                            v0, v1, v2, e := h.fn(call, a1, a2, a3, a4, a5, a6, call.loc)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
+                            res := result_list(call, io_n + 3)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            inout_write(res, &ri, call, a5)
+                            inout_write(res, &ri, call, a6)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        } else {
+                            v0, v1, v2, v3 := h.fn(call, a1, a2, a3, a4, a5, a6, call.loc)
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
+                            res := result_list(call, io_n + 4)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            inout_write(res, &ri, call, a5)
+                            inout_write(res, &ri, call, a6)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v3, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else {
+                        return nil, Error{message = "bindings: typed procedure returns more than 4 values"}
+                    }
+                } else when TL == rawptr {
+                    P1 :: intrinsics.type_proc_parameter_type(F, 1)
+                    a1, ok1 := decode_arg(P1, call, args, 0)
+                    if !ok1 { return nil, arg_error(0) }
+                    P2 :: intrinsics.type_proc_parameter_type(F, 2)
+                    a2, ok2 := decode_arg(P2, call, args, 1)
+                    if !ok2 { return nil, arg_error(1) }
+                    P3 :: intrinsics.type_proc_parameter_type(F, 3)
+                    a3, ok3 := decode_arg(P3, call, args, 2)
+                    if !ok3 { return nil, arg_error(2) }
+                    P4 :: intrinsics.type_proc_parameter_type(F, 4)
+                    a4, ok4 := decode_arg(P4, call, args, 3)
+                    if !ok4 { return nil, arg_error(3) }
+                    P5 :: intrinsics.type_proc_parameter_type(F, 5)
+                    a5, ok5 := decode_arg(P5, call, args, 4)
+                    if !ok5 { return nil, arg_error(4) }
+                    P6 :: intrinsics.type_proc_parameter_type(F, 6)
+                    a6, ok6 := decode_arg(P6, call, args, 5)
+                    if !ok6 { return nil, arg_error(5) }
+                    when NRETS == 0 {
+                        h.fn(call, a1, a2, a3, a4, a5, a6, call.user)
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
+                            if io_n == 0 { return nil, {} }
+                            res := result_list(call, io_n)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            inout_write(res, &ri, call, a5)
+                            inout_write(res, &ri, call, a6)
+                            return res, {}
+                    }
+                    else when NRETS == 1 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        when R0 == Error {
+                            e := h.fn(call, a1, a2, a3, a4, a5, a6, call.user)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
+                            if io_n == 0 { return nil, {} }
+                            res := result_list(call, io_n)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            inout_write(res, &ri, call, a5)
+                            inout_write(res, &ri, call, a6)
+                            return res, {}
+                        } else {
+                            v0 := h.fn(call, a1, a2, a3, a4, a5, a6, call.user)
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
+                            res := result_list(call, io_n + 1)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            inout_write(res, &ri, call, a5)
+                            inout_write(res, &ri, call, a6)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else when NRETS == 2 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        R1 :: intrinsics.type_proc_return_type(F, 1)
+                        when R1 == Error {
+                            v0, e := h.fn(call, a1, a2, a3, a4, a5, a6, call.user)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
+                            res := result_list(call, io_n + 1)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            inout_write(res, &ri, call, a5)
+                            inout_write(res, &ri, call, a6)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        } else {
+                            v0, v1 := h.fn(call, a1, a2, a3, a4, a5, a6, call.user)
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
+                            res := result_list(call, io_n + 2)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            inout_write(res, &ri, call, a5)
+                            inout_write(res, &ri, call, a6)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else when NRETS == 3 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        R1 :: intrinsics.type_proc_return_type(F, 1)
+                        R2 :: intrinsics.type_proc_return_type(F, 2)
+                        when R2 == Error {
+                            v0, v1, e := h.fn(call, a1, a2, a3, a4, a5, a6, call.user)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
+                            res := result_list(call, io_n + 2)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            inout_write(res, &ri, call, a5)
+                            inout_write(res, &ri, call, a6)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        } else {
+                            v0, v1, v2 := h.fn(call, a1, a2, a3, a4, a5, a6, call.user)
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
+                            res := result_list(call, io_n + 3)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            inout_write(res, &ri, call, a5)
+                            inout_write(res, &ri, call, a6)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else when NRETS == 4 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        R1 :: intrinsics.type_proc_return_type(F, 1)
+                        R2 :: intrinsics.type_proc_return_type(F, 2)
+                        R3 :: intrinsics.type_proc_return_type(F, 3)
+                        when R3 == Error {
+                            v0, v1, v2, e := h.fn(call, a1, a2, a3, a4, a5, a6, call.user)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
+                            res := result_list(call, io_n + 3)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            inout_write(res, &ri, call, a5)
+                            inout_write(res, &ri, call, a6)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        } else {
+                            v0, v1, v2, v3 := h.fn(call, a1, a2, a3, a4, a5, a6, call.user)
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
+                            res := result_list(call, io_n + 4)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            inout_write(res, &ri, call, a5)
+                            inout_write(res, &ri, call, a6)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v3, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else {
+                        return nil, Error{message = "bindings: typed procedure returns more than 4 values"}
+                    }
                 } else {
-                    A0 :: T1
-                    a0, ok0 := decode_arg(A0, call, args, 0)
-                    if !ok0 { return nil, arg_error(0) }
-                    A1 :: T2
-                    a1, ok1 := decode_arg(A1, call, args, 1)
-                    if !ok1 { return nil, arg_error(1) }
-                    A2 :: T3
-                    a2, ok2 := decode_arg(A2, call, args, 2)
-                    if !ok2 { return nil, arg_error(2) }
-                    A3 :: T4
-                    a3, ok3 := decode_arg(A3, call, args, 3)
-                    if !ok3 { return nil, arg_error(3) }
-                    A4 :: T5
-                    a4, ok4 := decode_arg(A4, call, args, 4)
-                    if !ok4 { return nil, arg_error(4) }
-                    A5 :: T6
-                    a5, ok5 := decode_arg(A5, call, args, 5)
-                    if !ok5 { return nil, arg_error(5) }
-        when NRETS == 0 {
-            h.fn(call.ctx, a0, a1, a2, a3, a4, a5, call.loc)
-            return nil, {}
-        }
-        else when NRETS == 1 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            when R0 == Error {
-                e := h.fn(call.ctx, a0, a1, a2, a3, a4, a5, call.loc)
-                if e.message != "" { return nil, e }
-                return nil, {}
-            } else {
-                v0 := h.fn(call.ctx, a0, a1, a2, a3, a4, a5, call.loc)
-                res := result_list(call, 1)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 2 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            when R1 == Error {
-                v0, e := h.fn(call.ctx, a0, a1, a2, a3, a4, a5, call.loc)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 1)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1 := h.fn(call.ctx, a0, a1, a2, a3, a4, a5, call.loc)
-                res := result_list(call, 2)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 3 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            R2 :: intrinsics.type_proc_return_type(F, 2)
-            when R2 == Error {
-                v0, v1, e := h.fn(call.ctx, a0, a1, a2, a3, a4, a5, call.loc)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 2)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1, v2 := h.fn(call.ctx, a0, a1, a2, a3, a4, a5, call.loc)
-                res := result_list(call, 3)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 4 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            R2 :: intrinsics.type_proc_return_type(F, 2)
-            R3 :: intrinsics.type_proc_return_type(F, 3)
-            when R3 == Error {
-                v0, v1, v2, e := h.fn(call.ctx, a0, a1, a2, a3, a4, a5, call.loc)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 3)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1, v2, v3 := h.fn(call.ctx, a0, a1, a2, a3, a4, a5, call.loc)
-                res := result_list(call, 4)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                res[3] = to_value(v3, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else {
-            return nil, Error{message = "bindings: typed procedure returns more than 4 values"}
-        }
+                    P1 :: intrinsics.type_proc_parameter_type(F, 1)
+                    a1, ok1 := decode_arg(P1, call, args, 0)
+                    if !ok1 { return nil, arg_error(0) }
+                    P2 :: intrinsics.type_proc_parameter_type(F, 2)
+                    a2, ok2 := decode_arg(P2, call, args, 1)
+                    if !ok2 { return nil, arg_error(1) }
+                    P3 :: intrinsics.type_proc_parameter_type(F, 3)
+                    a3, ok3 := decode_arg(P3, call, args, 2)
+                    if !ok3 { return nil, arg_error(2) }
+                    P4 :: intrinsics.type_proc_parameter_type(F, 4)
+                    a4, ok4 := decode_arg(P4, call, args, 3)
+                    if !ok4 { return nil, arg_error(3) }
+                    P5 :: intrinsics.type_proc_parameter_type(F, 5)
+                    a5, ok5 := decode_arg(P5, call, args, 4)
+                    if !ok5 { return nil, arg_error(4) }
+                    P6 :: intrinsics.type_proc_parameter_type(F, 6)
+                    a6, ok6 := decode_arg(P6, call, args, 5)
+                    if !ok6 { return nil, arg_error(5) }
+                    P7 :: intrinsics.type_proc_parameter_type(F, 7)
+                    a7, ok7 := decode_arg(P7, call, args, 6)
+                    if !ok7 { return nil, arg_error(6) }
+                    when NRETS == 0 {
+                        h.fn(call, a1, a2, a3, a4, a5, a6, a7)
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6) + inout_count(a7)
+                            if io_n == 0 { return nil, {} }
+                            res := result_list(call, io_n)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            inout_write(res, &ri, call, a5)
+                            inout_write(res, &ri, call, a6)
+                            inout_write(res, &ri, call, a7)
+                            return res, {}
+                    }
+                    else when NRETS == 1 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        when R0 == Error {
+                            e := h.fn(call, a1, a2, a3, a4, a5, a6, a7)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6) + inout_count(a7)
+                            if io_n == 0 { return nil, {} }
+                            res := result_list(call, io_n)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            inout_write(res, &ri, call, a5)
+                            inout_write(res, &ri, call, a6)
+                            inout_write(res, &ri, call, a7)
+                            return res, {}
+                        } else {
+                            v0 := h.fn(call, a1, a2, a3, a4, a5, a6, a7)
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6) + inout_count(a7)
+                            res := result_list(call, io_n + 1)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            inout_write(res, &ri, call, a5)
+                            inout_write(res, &ri, call, a6)
+                            inout_write(res, &ri, call, a7)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else when NRETS == 2 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        R1 :: intrinsics.type_proc_return_type(F, 1)
+                        when R1 == Error {
+                            v0, e := h.fn(call, a1, a2, a3, a4, a5, a6, a7)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6) + inout_count(a7)
+                            res := result_list(call, io_n + 1)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            inout_write(res, &ri, call, a5)
+                            inout_write(res, &ri, call, a6)
+                            inout_write(res, &ri, call, a7)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        } else {
+                            v0, v1 := h.fn(call, a1, a2, a3, a4, a5, a6, a7)
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6) + inout_count(a7)
+                            res := result_list(call, io_n + 2)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            inout_write(res, &ri, call, a5)
+                            inout_write(res, &ri, call, a6)
+                            inout_write(res, &ri, call, a7)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else when NRETS == 3 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        R1 :: intrinsics.type_proc_return_type(F, 1)
+                        R2 :: intrinsics.type_proc_return_type(F, 2)
+                        when R2 == Error {
+                            v0, v1, e := h.fn(call, a1, a2, a3, a4, a5, a6, a7)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6) + inout_count(a7)
+                            res := result_list(call, io_n + 2)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            inout_write(res, &ri, call, a5)
+                            inout_write(res, &ri, call, a6)
+                            inout_write(res, &ri, call, a7)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        } else {
+                            v0, v1, v2 := h.fn(call, a1, a2, a3, a4, a5, a6, a7)
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6) + inout_count(a7)
+                            res := result_list(call, io_n + 3)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            inout_write(res, &ri, call, a5)
+                            inout_write(res, &ri, call, a6)
+                            inout_write(res, &ri, call, a7)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else when NRETS == 4 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        R1 :: intrinsics.type_proc_return_type(F, 1)
+                        R2 :: intrinsics.type_proc_return_type(F, 2)
+                        R3 :: intrinsics.type_proc_return_type(F, 3)
+                        when R3 == Error {
+                            v0, v1, v2, e := h.fn(call, a1, a2, a3, a4, a5, a6, a7)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6) + inout_count(a7)
+                            res := result_list(call, io_n + 3)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            inout_write(res, &ri, call, a5)
+                            inout_write(res, &ri, call, a6)
+                            inout_write(res, &ri, call, a7)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        } else {
+                            v0, v1, v2, v3 := h.fn(call, a1, a2, a3, a4, a5, a6, a7)
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6) + inout_count(a7)
+                            res := result_list(call, io_n + 4)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            inout_write(res, &ri, call, a5)
+                            inout_write(res, &ri, call, a6)
+                            inout_write(res, &ri, call, a7)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v3, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else {
+                        return nil, Error{message = "bindings: typed procedure returns more than 4 values"}
+                    }
                 }
-            } else when TL == rawptr {
-                when T0 == ^Call {
-                    A0 :: T1
-                    a0, ok0 := decode_arg(A0, call, args, 0)
-                    if !ok0 { return nil, arg_error(0) }
-                    A1 :: T2
-                    a1, ok1 := decode_arg(A1, call, args, 1)
-                    if !ok1 { return nil, arg_error(1) }
-                    A2 :: T3
-                    a2, ok2 := decode_arg(A2, call, args, 2)
-                    if !ok2 { return nil, arg_error(2) }
-                    A3 :: T4
-                    a3, ok3 := decode_arg(A3, call, args, 3)
-                    if !ok3 { return nil, arg_error(3) }
-                    A4 :: T5
-                    a4, ok4 := decode_arg(A4, call, args, 4)
-                    if !ok4 { return nil, arg_error(4) }
-                    A5 :: T6
-                    a5, ok5 := decode_arg(A5, call, args, 5)
-                    if !ok5 { return nil, arg_error(5) }
-        when NRETS == 0 {
-            h.fn(call, a0, a1, a2, a3, a4, a5, nil)
-            return nil, {}
-        }
-        else when NRETS == 1 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            when R0 == Error {
-                e := h.fn(call, a0, a1, a2, a3, a4, a5, nil)
-                if e.message != "" { return nil, e }
-                return nil, {}
             } else {
-                v0 := h.fn(call, a0, a1, a2, a3, a4, a5, nil)
-                res := result_list(call, 1)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 2 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            when R1 == Error {
-                v0, e := h.fn(call, a0, a1, a2, a3, a4, a5, nil)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 1)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1 := h.fn(call, a0, a1, a2, a3, a4, a5, nil)
-                res := result_list(call, 2)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 3 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            R2 :: intrinsics.type_proc_return_type(F, 2)
-            when R2 == Error {
-                v0, v1, e := h.fn(call, a0, a1, a2, a3, a4, a5, nil)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 2)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1, v2 := h.fn(call, a0, a1, a2, a3, a4, a5, nil)
-                res := result_list(call, 3)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 4 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            R2 :: intrinsics.type_proc_return_type(F, 2)
-            R3 :: intrinsics.type_proc_return_type(F, 3)
-            when R3 == Error {
-                v0, v1, v2, e := h.fn(call, a0, a1, a2, a3, a4, a5, nil)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 3)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1, v2, v3 := h.fn(call, a0, a1, a2, a3, a4, a5, nil)
-                res := result_list(call, 4)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                res[3] = to_value(v3, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else {
-            return nil, Error{message = "bindings: typed procedure returns more than 4 values"}
-        }
+                TL :: intrinsics.type_proc_parameter_type(F, 7)
+                when TL == runtime.Source_Code_Location {
+                    P1 :: intrinsics.type_proc_parameter_type(F, 1)
+                    a1, ok1 := decode_arg(P1, call, args, 0)
+                    if !ok1 { return nil, arg_error(0) }
+                    P2 :: intrinsics.type_proc_parameter_type(F, 2)
+                    a2, ok2 := decode_arg(P2, call, args, 1)
+                    if !ok2 { return nil, arg_error(1) }
+                    P3 :: intrinsics.type_proc_parameter_type(F, 3)
+                    a3, ok3 := decode_arg(P3, call, args, 2)
+                    if !ok3 { return nil, arg_error(2) }
+                    P4 :: intrinsics.type_proc_parameter_type(F, 4)
+                    a4, ok4 := decode_arg(P4, call, args, 3)
+                    if !ok4 { return nil, arg_error(3) }
+                    P5 :: intrinsics.type_proc_parameter_type(F, 5)
+                    a5, ok5 := decode_arg(P5, call, args, 4)
+                    if !ok5 { return nil, arg_error(4) }
+                    P6 :: intrinsics.type_proc_parameter_type(F, 6)
+                    a6, ok6 := decode_arg(P6, call, args, 5)
+                    if !ok6 { return nil, arg_error(5) }
+                    when NRETS == 0 {
+                        h.fn(call.ctx, a1, a2, a3, a4, a5, a6, call.loc)
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
+                            if io_n == 0 { return nil, {} }
+                            res := result_list(call, io_n)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            inout_write(res, &ri, call, a5)
+                            inout_write(res, &ri, call, a6)
+                            return res, {}
+                    }
+                    else when NRETS == 1 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        when R0 == Error {
+                            e := h.fn(call.ctx, a1, a2, a3, a4, a5, a6, call.loc)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
+                            if io_n == 0 { return nil, {} }
+                            res := result_list(call, io_n)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            inout_write(res, &ri, call, a5)
+                            inout_write(res, &ri, call, a6)
+                            return res, {}
+                        } else {
+                            v0 := h.fn(call.ctx, a1, a2, a3, a4, a5, a6, call.loc)
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
+                            res := result_list(call, io_n + 1)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            inout_write(res, &ri, call, a5)
+                            inout_write(res, &ri, call, a6)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else when NRETS == 2 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        R1 :: intrinsics.type_proc_return_type(F, 1)
+                        when R1 == Error {
+                            v0, e := h.fn(call.ctx, a1, a2, a3, a4, a5, a6, call.loc)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
+                            res := result_list(call, io_n + 1)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            inout_write(res, &ri, call, a5)
+                            inout_write(res, &ri, call, a6)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        } else {
+                            v0, v1 := h.fn(call.ctx, a1, a2, a3, a4, a5, a6, call.loc)
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
+                            res := result_list(call, io_n + 2)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            inout_write(res, &ri, call, a5)
+                            inout_write(res, &ri, call, a6)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else when NRETS == 3 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        R1 :: intrinsics.type_proc_return_type(F, 1)
+                        R2 :: intrinsics.type_proc_return_type(F, 2)
+                        when R2 == Error {
+                            v0, v1, e := h.fn(call.ctx, a1, a2, a3, a4, a5, a6, call.loc)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
+                            res := result_list(call, io_n + 2)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            inout_write(res, &ri, call, a5)
+                            inout_write(res, &ri, call, a6)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        } else {
+                            v0, v1, v2 := h.fn(call.ctx, a1, a2, a3, a4, a5, a6, call.loc)
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
+                            res := result_list(call, io_n + 3)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            inout_write(res, &ri, call, a5)
+                            inout_write(res, &ri, call, a6)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else when NRETS == 4 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        R1 :: intrinsics.type_proc_return_type(F, 1)
+                        R2 :: intrinsics.type_proc_return_type(F, 2)
+                        R3 :: intrinsics.type_proc_return_type(F, 3)
+                        when R3 == Error {
+                            v0, v1, v2, e := h.fn(call.ctx, a1, a2, a3, a4, a5, a6, call.loc)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
+                            res := result_list(call, io_n + 3)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            inout_write(res, &ri, call, a5)
+                            inout_write(res, &ri, call, a6)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        } else {
+                            v0, v1, v2, v3 := h.fn(call.ctx, a1, a2, a3, a4, a5, a6, call.loc)
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
+                            res := result_list(call, io_n + 4)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            inout_write(res, &ri, call, a5)
+                            inout_write(res, &ri, call, a6)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v3, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else {
+                        return nil, Error{message = "bindings: typed procedure returns more than 4 values"}
+                    }
+                } else when TL == rawptr {
+                    P1 :: intrinsics.type_proc_parameter_type(F, 1)
+                    a1, ok1 := decode_arg(P1, call, args, 0)
+                    if !ok1 { return nil, arg_error(0) }
+                    P2 :: intrinsics.type_proc_parameter_type(F, 2)
+                    a2, ok2 := decode_arg(P2, call, args, 1)
+                    if !ok2 { return nil, arg_error(1) }
+                    P3 :: intrinsics.type_proc_parameter_type(F, 3)
+                    a3, ok3 := decode_arg(P3, call, args, 2)
+                    if !ok3 { return nil, arg_error(2) }
+                    P4 :: intrinsics.type_proc_parameter_type(F, 4)
+                    a4, ok4 := decode_arg(P4, call, args, 3)
+                    if !ok4 { return nil, arg_error(3) }
+                    P5 :: intrinsics.type_proc_parameter_type(F, 5)
+                    a5, ok5 := decode_arg(P5, call, args, 4)
+                    if !ok5 { return nil, arg_error(4) }
+                    P6 :: intrinsics.type_proc_parameter_type(F, 6)
+                    a6, ok6 := decode_arg(P6, call, args, 5)
+                    if !ok6 { return nil, arg_error(5) }
+                    when NRETS == 0 {
+                        h.fn(call.ctx, a1, a2, a3, a4, a5, a6, call.user)
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
+                            if io_n == 0 { return nil, {} }
+                            res := result_list(call, io_n)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            inout_write(res, &ri, call, a5)
+                            inout_write(res, &ri, call, a6)
+                            return res, {}
+                    }
+                    else when NRETS == 1 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        when R0 == Error {
+                            e := h.fn(call.ctx, a1, a2, a3, a4, a5, a6, call.user)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
+                            if io_n == 0 { return nil, {} }
+                            res := result_list(call, io_n)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            inout_write(res, &ri, call, a5)
+                            inout_write(res, &ri, call, a6)
+                            return res, {}
+                        } else {
+                            v0 := h.fn(call.ctx, a1, a2, a3, a4, a5, a6, call.user)
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
+                            res := result_list(call, io_n + 1)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            inout_write(res, &ri, call, a5)
+                            inout_write(res, &ri, call, a6)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else when NRETS == 2 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        R1 :: intrinsics.type_proc_return_type(F, 1)
+                        when R1 == Error {
+                            v0, e := h.fn(call.ctx, a1, a2, a3, a4, a5, a6, call.user)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
+                            res := result_list(call, io_n + 1)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            inout_write(res, &ri, call, a5)
+                            inout_write(res, &ri, call, a6)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        } else {
+                            v0, v1 := h.fn(call.ctx, a1, a2, a3, a4, a5, a6, call.user)
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
+                            res := result_list(call, io_n + 2)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            inout_write(res, &ri, call, a5)
+                            inout_write(res, &ri, call, a6)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else when NRETS == 3 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        R1 :: intrinsics.type_proc_return_type(F, 1)
+                        R2 :: intrinsics.type_proc_return_type(F, 2)
+                        when R2 == Error {
+                            v0, v1, e := h.fn(call.ctx, a1, a2, a3, a4, a5, a6, call.user)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
+                            res := result_list(call, io_n + 2)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            inout_write(res, &ri, call, a5)
+                            inout_write(res, &ri, call, a6)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        } else {
+                            v0, v1, v2 := h.fn(call.ctx, a1, a2, a3, a4, a5, a6, call.user)
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
+                            res := result_list(call, io_n + 3)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            inout_write(res, &ri, call, a5)
+                            inout_write(res, &ri, call, a6)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else when NRETS == 4 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        R1 :: intrinsics.type_proc_return_type(F, 1)
+                        R2 :: intrinsics.type_proc_return_type(F, 2)
+                        R3 :: intrinsics.type_proc_return_type(F, 3)
+                        when R3 == Error {
+                            v0, v1, v2, e := h.fn(call.ctx, a1, a2, a3, a4, a5, a6, call.user)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
+                            res := result_list(call, io_n + 3)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            inout_write(res, &ri, call, a5)
+                            inout_write(res, &ri, call, a6)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        } else {
+                            v0, v1, v2, v3 := h.fn(call.ctx, a1, a2, a3, a4, a5, a6, call.user)
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
+                            res := result_list(call, io_n + 4)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            inout_write(res, &ri, call, a5)
+                            inout_write(res, &ri, call, a6)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v3, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else {
+                        return nil, Error{message = "bindings: typed procedure returns more than 4 values"}
+                    }
                 } else {
-                    A0 :: T1
-                    a0, ok0 := decode_arg(A0, call, args, 0)
-                    if !ok0 { return nil, arg_error(0) }
-                    A1 :: T2
-                    a1, ok1 := decode_arg(A1, call, args, 1)
-                    if !ok1 { return nil, arg_error(1) }
-                    A2 :: T3
-                    a2, ok2 := decode_arg(A2, call, args, 2)
-                    if !ok2 { return nil, arg_error(2) }
-                    A3 :: T4
-                    a3, ok3 := decode_arg(A3, call, args, 3)
-                    if !ok3 { return nil, arg_error(3) }
-                    A4 :: T5
-                    a4, ok4 := decode_arg(A4, call, args, 4)
-                    if !ok4 { return nil, arg_error(4) }
-                    A5 :: T6
-                    a5, ok5 := decode_arg(A5, call, args, 5)
-                    if !ok5 { return nil, arg_error(5) }
-        when NRETS == 0 {
-            h.fn(call.ctx, a0, a1, a2, a3, a4, a5, nil)
-            return nil, {}
-        }
-        else when NRETS == 1 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            when R0 == Error {
-                e := h.fn(call.ctx, a0, a1, a2, a3, a4, a5, nil)
-                if e.message != "" { return nil, e }
-                return nil, {}
-            } else {
-                v0 := h.fn(call.ctx, a0, a1, a2, a3, a4, a5, nil)
-                res := result_list(call, 1)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 2 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            when R1 == Error {
-                v0, e := h.fn(call.ctx, a0, a1, a2, a3, a4, a5, nil)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 1)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1 := h.fn(call.ctx, a0, a1, a2, a3, a4, a5, nil)
-                res := result_list(call, 2)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 3 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            R2 :: intrinsics.type_proc_return_type(F, 2)
-            when R2 == Error {
-                v0, v1, e := h.fn(call.ctx, a0, a1, a2, a3, a4, a5, nil)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 2)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1, v2 := h.fn(call.ctx, a0, a1, a2, a3, a4, a5, nil)
-                res := result_list(call, 3)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 4 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            R2 :: intrinsics.type_proc_return_type(F, 2)
-            R3 :: intrinsics.type_proc_return_type(F, 3)
-            when R3 == Error {
-                v0, v1, v2, e := h.fn(call.ctx, a0, a1, a2, a3, a4, a5, nil)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 3)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1, v2, v3 := h.fn(call.ctx, a0, a1, a2, a3, a4, a5, nil)
-                res := result_list(call, 4)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                res[3] = to_value(v3, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else {
-            return nil, Error{message = "bindings: typed procedure returns more than 4 values"}
-        }
-                }
-            } else {
-                when T0 == ^Call {
-                    A0 :: T1
-                    a0, ok0 := decode_arg(A0, call, args, 0)
-                    if !ok0 { return nil, arg_error(0) }
-                    A1 :: T2
-                    a1, ok1 := decode_arg(A1, call, args, 1)
-                    if !ok1 { return nil, arg_error(1) }
-                    A2 :: T3
-                    a2, ok2 := decode_arg(A2, call, args, 2)
-                    if !ok2 { return nil, arg_error(2) }
-                    A3 :: T4
-                    a3, ok3 := decode_arg(A3, call, args, 3)
-                    if !ok3 { return nil, arg_error(3) }
-                    A4 :: T5
-                    a4, ok4 := decode_arg(A4, call, args, 4)
-                    if !ok4 { return nil, arg_error(4) }
-                    A5 :: T6
-                    a5, ok5 := decode_arg(A5, call, args, 5)
-                    if !ok5 { return nil, arg_error(5) }
-                    A6 :: T7
-                    a6, ok6 := decode_arg(A6, call, args, 6)
-                    if !ok6 { return nil, arg_error(6) }
-        when NRETS == 0 {
-            h.fn(call, a0, a1, a2, a3, a4, a5, a6)
-            return nil, {}
-        }
-        else when NRETS == 1 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            when R0 == Error {
-                e := h.fn(call, a0, a1, a2, a3, a4, a5, a6)
-                if e.message != "" { return nil, e }
-                return nil, {}
-            } else {
-                v0 := h.fn(call, a0, a1, a2, a3, a4, a5, a6)
-                res := result_list(call, 1)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 2 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            when R1 == Error {
-                v0, e := h.fn(call, a0, a1, a2, a3, a4, a5, a6)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 1)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1 := h.fn(call, a0, a1, a2, a3, a4, a5, a6)
-                res := result_list(call, 2)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 3 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            R2 :: intrinsics.type_proc_return_type(F, 2)
-            when R2 == Error {
-                v0, v1, e := h.fn(call, a0, a1, a2, a3, a4, a5, a6)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 2)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1, v2 := h.fn(call, a0, a1, a2, a3, a4, a5, a6)
-                res := result_list(call, 3)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 4 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            R2 :: intrinsics.type_proc_return_type(F, 2)
-            R3 :: intrinsics.type_proc_return_type(F, 3)
-            when R3 == Error {
-                v0, v1, v2, e := h.fn(call, a0, a1, a2, a3, a4, a5, a6)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 3)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1, v2, v3 := h.fn(call, a0, a1, a2, a3, a4, a5, a6)
-                res := result_list(call, 4)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                res[3] = to_value(v3, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else {
-            return nil, Error{message = "bindings: typed procedure returns more than 4 values"}
-        }
-                } else {
-                    A0 :: T1
-                    a0, ok0 := decode_arg(A0, call, args, 0)
-                    if !ok0 { return nil, arg_error(0) }
-                    A1 :: T2
-                    a1, ok1 := decode_arg(A1, call, args, 1)
-                    if !ok1 { return nil, arg_error(1) }
-                    A2 :: T3
-                    a2, ok2 := decode_arg(A2, call, args, 2)
-                    if !ok2 { return nil, arg_error(2) }
-                    A3 :: T4
-                    a3, ok3 := decode_arg(A3, call, args, 3)
-                    if !ok3 { return nil, arg_error(3) }
-                    A4 :: T5
-                    a4, ok4 := decode_arg(A4, call, args, 4)
-                    if !ok4 { return nil, arg_error(4) }
-                    A5 :: T6
-                    a5, ok5 := decode_arg(A5, call, args, 5)
-                    if !ok5 { return nil, arg_error(5) }
-                    A6 :: T7
-                    a6, ok6 := decode_arg(A6, call, args, 6)
-                    if !ok6 { return nil, arg_error(6) }
-        when NRETS == 0 {
-            h.fn(call.ctx, a0, a1, a2, a3, a4, a5, a6)
-            return nil, {}
-        }
-        else when NRETS == 1 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            when R0 == Error {
-                e := h.fn(call.ctx, a0, a1, a2, a3, a4, a5, a6)
-                if e.message != "" { return nil, e }
-                return nil, {}
-            } else {
-                v0 := h.fn(call.ctx, a0, a1, a2, a3, a4, a5, a6)
-                res := result_list(call, 1)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 2 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            when R1 == Error {
-                v0, e := h.fn(call.ctx, a0, a1, a2, a3, a4, a5, a6)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 1)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1 := h.fn(call.ctx, a0, a1, a2, a3, a4, a5, a6)
-                res := result_list(call, 2)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 3 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            R2 :: intrinsics.type_proc_return_type(F, 2)
-            when R2 == Error {
-                v0, v1, e := h.fn(call.ctx, a0, a1, a2, a3, a4, a5, a6)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 2)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1, v2 := h.fn(call.ctx, a0, a1, a2, a3, a4, a5, a6)
-                res := result_list(call, 3)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 4 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            R2 :: intrinsics.type_proc_return_type(F, 2)
-            R3 :: intrinsics.type_proc_return_type(F, 3)
-            when R3 == Error {
-                v0, v1, v2, e := h.fn(call.ctx, a0, a1, a2, a3, a4, a5, a6)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 3)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1, v2, v3 := h.fn(call.ctx, a0, a1, a2, a3, a4, a5, a6)
-                res := result_list(call, 4)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                res[3] = to_value(v3, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else {
-            return nil, Error{message = "bindings: typed procedure returns more than 4 values"}
-        }
+                    P1 :: intrinsics.type_proc_parameter_type(F, 1)
+                    a1, ok1 := decode_arg(P1, call, args, 0)
+                    if !ok1 { return nil, arg_error(0) }
+                    P2 :: intrinsics.type_proc_parameter_type(F, 2)
+                    a2, ok2 := decode_arg(P2, call, args, 1)
+                    if !ok2 { return nil, arg_error(1) }
+                    P3 :: intrinsics.type_proc_parameter_type(F, 3)
+                    a3, ok3 := decode_arg(P3, call, args, 2)
+                    if !ok3 { return nil, arg_error(2) }
+                    P4 :: intrinsics.type_proc_parameter_type(F, 4)
+                    a4, ok4 := decode_arg(P4, call, args, 3)
+                    if !ok4 { return nil, arg_error(3) }
+                    P5 :: intrinsics.type_proc_parameter_type(F, 5)
+                    a5, ok5 := decode_arg(P5, call, args, 4)
+                    if !ok5 { return nil, arg_error(4) }
+                    P6 :: intrinsics.type_proc_parameter_type(F, 6)
+                    a6, ok6 := decode_arg(P6, call, args, 5)
+                    if !ok6 { return nil, arg_error(5) }
+                    P7 :: intrinsics.type_proc_parameter_type(F, 7)
+                    a7, ok7 := decode_arg(P7, call, args, 6)
+                    if !ok7 { return nil, arg_error(6) }
+                    when NRETS == 0 {
+                        h.fn(call.ctx, a1, a2, a3, a4, a5, a6, a7)
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6) + inout_count(a7)
+                            if io_n == 0 { return nil, {} }
+                            res := result_list(call, io_n)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            inout_write(res, &ri, call, a5)
+                            inout_write(res, &ri, call, a6)
+                            inout_write(res, &ri, call, a7)
+                            return res, {}
+                    }
+                    else when NRETS == 1 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        when R0 == Error {
+                            e := h.fn(call.ctx, a1, a2, a3, a4, a5, a6, a7)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6) + inout_count(a7)
+                            if io_n == 0 { return nil, {} }
+                            res := result_list(call, io_n)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            inout_write(res, &ri, call, a5)
+                            inout_write(res, &ri, call, a6)
+                            inout_write(res, &ri, call, a7)
+                            return res, {}
+                        } else {
+                            v0 := h.fn(call.ctx, a1, a2, a3, a4, a5, a6, a7)
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6) + inout_count(a7)
+                            res := result_list(call, io_n + 1)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            inout_write(res, &ri, call, a5)
+                            inout_write(res, &ri, call, a6)
+                            inout_write(res, &ri, call, a7)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else when NRETS == 2 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        R1 :: intrinsics.type_proc_return_type(F, 1)
+                        when R1 == Error {
+                            v0, e := h.fn(call.ctx, a1, a2, a3, a4, a5, a6, a7)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6) + inout_count(a7)
+                            res := result_list(call, io_n + 1)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            inout_write(res, &ri, call, a5)
+                            inout_write(res, &ri, call, a6)
+                            inout_write(res, &ri, call, a7)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        } else {
+                            v0, v1 := h.fn(call.ctx, a1, a2, a3, a4, a5, a6, a7)
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6) + inout_count(a7)
+                            res := result_list(call, io_n + 2)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            inout_write(res, &ri, call, a5)
+                            inout_write(res, &ri, call, a6)
+                            inout_write(res, &ri, call, a7)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else when NRETS == 3 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        R1 :: intrinsics.type_proc_return_type(F, 1)
+                        R2 :: intrinsics.type_proc_return_type(F, 2)
+                        when R2 == Error {
+                            v0, v1, e := h.fn(call.ctx, a1, a2, a3, a4, a5, a6, a7)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6) + inout_count(a7)
+                            res := result_list(call, io_n + 2)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            inout_write(res, &ri, call, a5)
+                            inout_write(res, &ri, call, a6)
+                            inout_write(res, &ri, call, a7)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        } else {
+                            v0, v1, v2 := h.fn(call.ctx, a1, a2, a3, a4, a5, a6, a7)
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6) + inout_count(a7)
+                            res := result_list(call, io_n + 3)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            inout_write(res, &ri, call, a5)
+                            inout_write(res, &ri, call, a6)
+                            inout_write(res, &ri, call, a7)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else when NRETS == 4 {
+                        R0 :: intrinsics.type_proc_return_type(F, 0)
+                        R1 :: intrinsics.type_proc_return_type(F, 1)
+                        R2 :: intrinsics.type_proc_return_type(F, 2)
+                        R3 :: intrinsics.type_proc_return_type(F, 3)
+                        when R3 == Error {
+                            v0, v1, v2, e := h.fn(call.ctx, a1, a2, a3, a4, a5, a6, a7)
+                            if e.message != "" { return nil, e }
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6) + inout_count(a7)
+                            res := result_list(call, io_n + 3)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            inout_write(res, &ri, call, a5)
+                            inout_write(res, &ri, call, a6)
+                            inout_write(res, &ri, call, a7)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        } else {
+                            v0, v1, v2, v3 := h.fn(call.ctx, a1, a2, a3, a4, a5, a6, a7)
+                            io_n := inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6) + inout_count(a7)
+                            res := result_list(call, io_n + 4)
+                            ri := 0
+                            inout_write(res, &ri, call, a1)
+                            inout_write(res, &ri, call, a2)
+                            inout_write(res, &ri, call, a3)
+                            inout_write(res, &ri, call, a4)
+                            inout_write(res, &ri, call, a5)
+                            inout_write(res, &ri, call, a6)
+                            inout_write(res, &ri, call, a7)
+                            res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                            res[ri] = to_value(v3, call.allocator, call.ctx); ri += 1
+                            return res, {}
+                        }
+                    }
+                    else {
+                        return nil, Error{message = "bindings: typed procedure returns more than 4 values"}
+                    }
                 }
             }
         } else {
             TL :: intrinsics.type_proc_parameter_type(F, 7)
             when TL == runtime.Source_Code_Location {
-                A0 :: T0
-                a0, ok0 := decode_arg(A0, call, args, 0)
+                P0 :: intrinsics.type_proc_parameter_type(F, 0)
+                a0, ok0 := decode_arg(P0, call, args, 0)
                 if !ok0 { return nil, arg_error(0) }
-                A1 :: T1
-                a1, ok1 := decode_arg(A1, call, args, 1)
+                P1 :: intrinsics.type_proc_parameter_type(F, 1)
+                a1, ok1 := decode_arg(P1, call, args, 1)
                 if !ok1 { return nil, arg_error(1) }
-                A2 :: T2
-                a2, ok2 := decode_arg(A2, call, args, 2)
+                P2 :: intrinsics.type_proc_parameter_type(F, 2)
+                a2, ok2 := decode_arg(P2, call, args, 2)
                 if !ok2 { return nil, arg_error(2) }
-                A3 :: T3
-                a3, ok3 := decode_arg(A3, call, args, 3)
+                P3 :: intrinsics.type_proc_parameter_type(F, 3)
+                a3, ok3 := decode_arg(P3, call, args, 3)
                 if !ok3 { return nil, arg_error(3) }
-                A4 :: T4
-                a4, ok4 := decode_arg(A4, call, args, 4)
+                P4 :: intrinsics.type_proc_parameter_type(F, 4)
+                a4, ok4 := decode_arg(P4, call, args, 4)
                 if !ok4 { return nil, arg_error(4) }
-                A5 :: T5
-                a5, ok5 := decode_arg(A5, call, args, 5)
+                P5 :: intrinsics.type_proc_parameter_type(F, 5)
+                a5, ok5 := decode_arg(P5, call, args, 5)
                 if !ok5 { return nil, arg_error(5) }
-                A6 :: T6
-                a6, ok6 := decode_arg(A6, call, args, 6)
+                P6 :: intrinsics.type_proc_parameter_type(F, 6)
+                a6, ok6 := decode_arg(P6, call, args, 6)
                 if !ok6 { return nil, arg_error(6) }
-        when NRETS == 0 {
-            h.fn(a0, a1, a2, a3, a4, a5, a6, call.loc)
-            return nil, {}
-        }
-        else when NRETS == 1 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            when R0 == Error {
-                e := h.fn(a0, a1, a2, a3, a4, a5, a6, call.loc)
-                if e.message != "" { return nil, e }
-                return nil, {}
-            } else {
-                v0 := h.fn(a0, a1, a2, a3, a4, a5, a6, call.loc)
-                res := result_list(call, 1)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 2 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            when R1 == Error {
-                v0, e := h.fn(a0, a1, a2, a3, a4, a5, a6, call.loc)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 1)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1 := h.fn(a0, a1, a2, a3, a4, a5, a6, call.loc)
-                res := result_list(call, 2)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 3 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            R2 :: intrinsics.type_proc_return_type(F, 2)
-            when R2 == Error {
-                v0, v1, e := h.fn(a0, a1, a2, a3, a4, a5, a6, call.loc)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 2)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1, v2 := h.fn(a0, a1, a2, a3, a4, a5, a6, call.loc)
-                res := result_list(call, 3)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 4 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            R2 :: intrinsics.type_proc_return_type(F, 2)
-            R3 :: intrinsics.type_proc_return_type(F, 3)
-            when R3 == Error {
-                v0, v1, v2, e := h.fn(a0, a1, a2, a3, a4, a5, a6, call.loc)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 3)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1, v2, v3 := h.fn(a0, a1, a2, a3, a4, a5, a6, call.loc)
-                res := result_list(call, 4)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                res[3] = to_value(v3, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else {
-            return nil, Error{message = "bindings: typed procedure returns more than 4 values"}
-        }
+                when NRETS == 0 {
+                    h.fn(a0, a1, a2, a3, a4, a5, a6, call.loc)
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
+                        if io_n == 0 { return nil, {} }
+                        res := result_list(call, io_n)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        inout_write(res, &ri, call, a3)
+                        inout_write(res, &ri, call, a4)
+                        inout_write(res, &ri, call, a5)
+                        inout_write(res, &ri, call, a6)
+                        return res, {}
+                }
+                else when NRETS == 1 {
+                    R0 :: intrinsics.type_proc_return_type(F, 0)
+                    when R0 == Error {
+                        e := h.fn(a0, a1, a2, a3, a4, a5, a6, call.loc)
+                        if e.message != "" { return nil, e }
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
+                        if io_n == 0 { return nil, {} }
+                        res := result_list(call, io_n)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        inout_write(res, &ri, call, a3)
+                        inout_write(res, &ri, call, a4)
+                        inout_write(res, &ri, call, a5)
+                        inout_write(res, &ri, call, a6)
+                        return res, {}
+                    } else {
+                        v0 := h.fn(a0, a1, a2, a3, a4, a5, a6, call.loc)
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
+                        res := result_list(call, io_n + 1)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        inout_write(res, &ri, call, a3)
+                        inout_write(res, &ri, call, a4)
+                        inout_write(res, &ri, call, a5)
+                        inout_write(res, &ri, call, a6)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    }
+                }
+                else when NRETS == 2 {
+                    R0 :: intrinsics.type_proc_return_type(F, 0)
+                    R1 :: intrinsics.type_proc_return_type(F, 1)
+                    when R1 == Error {
+                        v0, e := h.fn(a0, a1, a2, a3, a4, a5, a6, call.loc)
+                        if e.message != "" { return nil, e }
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
+                        res := result_list(call, io_n + 1)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        inout_write(res, &ri, call, a3)
+                        inout_write(res, &ri, call, a4)
+                        inout_write(res, &ri, call, a5)
+                        inout_write(res, &ri, call, a6)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    } else {
+                        v0, v1 := h.fn(a0, a1, a2, a3, a4, a5, a6, call.loc)
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
+                        res := result_list(call, io_n + 2)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        inout_write(res, &ri, call, a3)
+                        inout_write(res, &ri, call, a4)
+                        inout_write(res, &ri, call, a5)
+                        inout_write(res, &ri, call, a6)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    }
+                }
+                else when NRETS == 3 {
+                    R0 :: intrinsics.type_proc_return_type(F, 0)
+                    R1 :: intrinsics.type_proc_return_type(F, 1)
+                    R2 :: intrinsics.type_proc_return_type(F, 2)
+                    when R2 == Error {
+                        v0, v1, e := h.fn(a0, a1, a2, a3, a4, a5, a6, call.loc)
+                        if e.message != "" { return nil, e }
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
+                        res := result_list(call, io_n + 2)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        inout_write(res, &ri, call, a3)
+                        inout_write(res, &ri, call, a4)
+                        inout_write(res, &ri, call, a5)
+                        inout_write(res, &ri, call, a6)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    } else {
+                        v0, v1, v2 := h.fn(a0, a1, a2, a3, a4, a5, a6, call.loc)
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
+                        res := result_list(call, io_n + 3)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        inout_write(res, &ri, call, a3)
+                        inout_write(res, &ri, call, a4)
+                        inout_write(res, &ri, call, a5)
+                        inout_write(res, &ri, call, a6)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    }
+                }
+                else when NRETS == 4 {
+                    R0 :: intrinsics.type_proc_return_type(F, 0)
+                    R1 :: intrinsics.type_proc_return_type(F, 1)
+                    R2 :: intrinsics.type_proc_return_type(F, 2)
+                    R3 :: intrinsics.type_proc_return_type(F, 3)
+                    when R3 == Error {
+                        v0, v1, v2, e := h.fn(a0, a1, a2, a3, a4, a5, a6, call.loc)
+                        if e.message != "" { return nil, e }
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
+                        res := result_list(call, io_n + 3)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        inout_write(res, &ri, call, a3)
+                        inout_write(res, &ri, call, a4)
+                        inout_write(res, &ri, call, a5)
+                        inout_write(res, &ri, call, a6)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    } else {
+                        v0, v1, v2, v3 := h.fn(a0, a1, a2, a3, a4, a5, a6, call.loc)
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
+                        res := result_list(call, io_n + 4)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        inout_write(res, &ri, call, a3)
+                        inout_write(res, &ri, call, a4)
+                        inout_write(res, &ri, call, a5)
+                        inout_write(res, &ri, call, a6)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v3, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    }
+                }
+                else {
+                    return nil, Error{message = "bindings: typed procedure returns more than 4 values"}
+                }
             } else when TL == rawptr {
-                A0 :: T0
-                a0, ok0 := decode_arg(A0, call, args, 0)
+                P0 :: intrinsics.type_proc_parameter_type(F, 0)
+                a0, ok0 := decode_arg(P0, call, args, 0)
                 if !ok0 { return nil, arg_error(0) }
-                A1 :: T1
-                a1, ok1 := decode_arg(A1, call, args, 1)
+                P1 :: intrinsics.type_proc_parameter_type(F, 1)
+                a1, ok1 := decode_arg(P1, call, args, 1)
                 if !ok1 { return nil, arg_error(1) }
-                A2 :: T2
-                a2, ok2 := decode_arg(A2, call, args, 2)
+                P2 :: intrinsics.type_proc_parameter_type(F, 2)
+                a2, ok2 := decode_arg(P2, call, args, 2)
                 if !ok2 { return nil, arg_error(2) }
-                A3 :: T3
-                a3, ok3 := decode_arg(A3, call, args, 3)
+                P3 :: intrinsics.type_proc_parameter_type(F, 3)
+                a3, ok3 := decode_arg(P3, call, args, 3)
                 if !ok3 { return nil, arg_error(3) }
-                A4 :: T4
-                a4, ok4 := decode_arg(A4, call, args, 4)
+                P4 :: intrinsics.type_proc_parameter_type(F, 4)
+                a4, ok4 := decode_arg(P4, call, args, 4)
                 if !ok4 { return nil, arg_error(4) }
-                A5 :: T5
-                a5, ok5 := decode_arg(A5, call, args, 5)
+                P5 :: intrinsics.type_proc_parameter_type(F, 5)
+                a5, ok5 := decode_arg(P5, call, args, 5)
                 if !ok5 { return nil, arg_error(5) }
-                A6 :: T6
-                a6, ok6 := decode_arg(A6, call, args, 6)
+                P6 :: intrinsics.type_proc_parameter_type(F, 6)
+                a6, ok6 := decode_arg(P6, call, args, 6)
                 if !ok6 { return nil, arg_error(6) }
-        when NRETS == 0 {
-            h.fn(a0, a1, a2, a3, a4, a5, a6, nil)
-            return nil, {}
-        }
-        else when NRETS == 1 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            when R0 == Error {
-                e := h.fn(a0, a1, a2, a3, a4, a5, a6, nil)
-                if e.message != "" { return nil, e }
-                return nil, {}
+                when NRETS == 0 {
+                    h.fn(a0, a1, a2, a3, a4, a5, a6, call.user)
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
+                        if io_n == 0 { return nil, {} }
+                        res := result_list(call, io_n)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        inout_write(res, &ri, call, a3)
+                        inout_write(res, &ri, call, a4)
+                        inout_write(res, &ri, call, a5)
+                        inout_write(res, &ri, call, a6)
+                        return res, {}
+                }
+                else when NRETS == 1 {
+                    R0 :: intrinsics.type_proc_return_type(F, 0)
+                    when R0 == Error {
+                        e := h.fn(a0, a1, a2, a3, a4, a5, a6, call.user)
+                        if e.message != "" { return nil, e }
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
+                        if io_n == 0 { return nil, {} }
+                        res := result_list(call, io_n)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        inout_write(res, &ri, call, a3)
+                        inout_write(res, &ri, call, a4)
+                        inout_write(res, &ri, call, a5)
+                        inout_write(res, &ri, call, a6)
+                        return res, {}
+                    } else {
+                        v0 := h.fn(a0, a1, a2, a3, a4, a5, a6, call.user)
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
+                        res := result_list(call, io_n + 1)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        inout_write(res, &ri, call, a3)
+                        inout_write(res, &ri, call, a4)
+                        inout_write(res, &ri, call, a5)
+                        inout_write(res, &ri, call, a6)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    }
+                }
+                else when NRETS == 2 {
+                    R0 :: intrinsics.type_proc_return_type(F, 0)
+                    R1 :: intrinsics.type_proc_return_type(F, 1)
+                    when R1 == Error {
+                        v0, e := h.fn(a0, a1, a2, a3, a4, a5, a6, call.user)
+                        if e.message != "" { return nil, e }
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
+                        res := result_list(call, io_n + 1)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        inout_write(res, &ri, call, a3)
+                        inout_write(res, &ri, call, a4)
+                        inout_write(res, &ri, call, a5)
+                        inout_write(res, &ri, call, a6)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    } else {
+                        v0, v1 := h.fn(a0, a1, a2, a3, a4, a5, a6, call.user)
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
+                        res := result_list(call, io_n + 2)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        inout_write(res, &ri, call, a3)
+                        inout_write(res, &ri, call, a4)
+                        inout_write(res, &ri, call, a5)
+                        inout_write(res, &ri, call, a6)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    }
+                }
+                else when NRETS == 3 {
+                    R0 :: intrinsics.type_proc_return_type(F, 0)
+                    R1 :: intrinsics.type_proc_return_type(F, 1)
+                    R2 :: intrinsics.type_proc_return_type(F, 2)
+                    when R2 == Error {
+                        v0, v1, e := h.fn(a0, a1, a2, a3, a4, a5, a6, call.user)
+                        if e.message != "" { return nil, e }
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
+                        res := result_list(call, io_n + 2)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        inout_write(res, &ri, call, a3)
+                        inout_write(res, &ri, call, a4)
+                        inout_write(res, &ri, call, a5)
+                        inout_write(res, &ri, call, a6)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    } else {
+                        v0, v1, v2 := h.fn(a0, a1, a2, a3, a4, a5, a6, call.user)
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
+                        res := result_list(call, io_n + 3)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        inout_write(res, &ri, call, a3)
+                        inout_write(res, &ri, call, a4)
+                        inout_write(res, &ri, call, a5)
+                        inout_write(res, &ri, call, a6)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    }
+                }
+                else when NRETS == 4 {
+                    R0 :: intrinsics.type_proc_return_type(F, 0)
+                    R1 :: intrinsics.type_proc_return_type(F, 1)
+                    R2 :: intrinsics.type_proc_return_type(F, 2)
+                    R3 :: intrinsics.type_proc_return_type(F, 3)
+                    when R3 == Error {
+                        v0, v1, v2, e := h.fn(a0, a1, a2, a3, a4, a5, a6, call.user)
+                        if e.message != "" { return nil, e }
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
+                        res := result_list(call, io_n + 3)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        inout_write(res, &ri, call, a3)
+                        inout_write(res, &ri, call, a4)
+                        inout_write(res, &ri, call, a5)
+                        inout_write(res, &ri, call, a6)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    } else {
+                        v0, v1, v2, v3 := h.fn(a0, a1, a2, a3, a4, a5, a6, call.user)
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6)
+                        res := result_list(call, io_n + 4)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        inout_write(res, &ri, call, a3)
+                        inout_write(res, &ri, call, a4)
+                        inout_write(res, &ri, call, a5)
+                        inout_write(res, &ri, call, a6)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v3, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    }
+                }
+                else {
+                    return nil, Error{message = "bindings: typed procedure returns more than 4 values"}
+                }
             } else {
-                v0 := h.fn(a0, a1, a2, a3, a4, a5, a6, nil)
-                res := result_list(call, 1)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 2 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            when R1 == Error {
-                v0, e := h.fn(a0, a1, a2, a3, a4, a5, a6, nil)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 1)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1 := h.fn(a0, a1, a2, a3, a4, a5, a6, nil)
-                res := result_list(call, 2)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 3 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            R2 :: intrinsics.type_proc_return_type(F, 2)
-            when R2 == Error {
-                v0, v1, e := h.fn(a0, a1, a2, a3, a4, a5, a6, nil)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 2)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1, v2 := h.fn(a0, a1, a2, a3, a4, a5, a6, nil)
-                res := result_list(call, 3)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 4 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            R2 :: intrinsics.type_proc_return_type(F, 2)
-            R3 :: intrinsics.type_proc_return_type(F, 3)
-            when R3 == Error {
-                v0, v1, v2, e := h.fn(a0, a1, a2, a3, a4, a5, a6, nil)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 3)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1, v2, v3 := h.fn(a0, a1, a2, a3, a4, a5, a6, nil)
-                res := result_list(call, 4)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                res[3] = to_value(v3, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else {
-            return nil, Error{message = "bindings: typed procedure returns more than 4 values"}
-        }
-            } else {
-                A0 :: T0
-                a0, ok0 := decode_arg(A0, call, args, 0)
+                P0 :: intrinsics.type_proc_parameter_type(F, 0)
+                a0, ok0 := decode_arg(P0, call, args, 0)
                 if !ok0 { return nil, arg_error(0) }
-                A1 :: T1
-                a1, ok1 := decode_arg(A1, call, args, 1)
+                P1 :: intrinsics.type_proc_parameter_type(F, 1)
+                a1, ok1 := decode_arg(P1, call, args, 1)
                 if !ok1 { return nil, arg_error(1) }
-                A2 :: T2
-                a2, ok2 := decode_arg(A2, call, args, 2)
+                P2 :: intrinsics.type_proc_parameter_type(F, 2)
+                a2, ok2 := decode_arg(P2, call, args, 2)
                 if !ok2 { return nil, arg_error(2) }
-                A3 :: T3
-                a3, ok3 := decode_arg(A3, call, args, 3)
+                P3 :: intrinsics.type_proc_parameter_type(F, 3)
+                a3, ok3 := decode_arg(P3, call, args, 3)
                 if !ok3 { return nil, arg_error(3) }
-                A4 :: T4
-                a4, ok4 := decode_arg(A4, call, args, 4)
+                P4 :: intrinsics.type_proc_parameter_type(F, 4)
+                a4, ok4 := decode_arg(P4, call, args, 4)
                 if !ok4 { return nil, arg_error(4) }
-                A5 :: T5
-                a5, ok5 := decode_arg(A5, call, args, 5)
+                P5 :: intrinsics.type_proc_parameter_type(F, 5)
+                a5, ok5 := decode_arg(P5, call, args, 5)
                 if !ok5 { return nil, arg_error(5) }
-                A6 :: T6
-                a6, ok6 := decode_arg(A6, call, args, 6)
+                P6 :: intrinsics.type_proc_parameter_type(F, 6)
+                a6, ok6 := decode_arg(P6, call, args, 6)
                 if !ok6 { return nil, arg_error(6) }
-                A7 :: T7
-                a7, ok7 := decode_arg(A7, call, args, 7)
+                P7 :: intrinsics.type_proc_parameter_type(F, 7)
+                a7, ok7 := decode_arg(P7, call, args, 7)
                 if !ok7 { return nil, arg_error(7) }
-        when NRETS == 0 {
-            h.fn(a0, a1, a2, a3, a4, a5, a6, a7)
-            return nil, {}
-        }
-        else when NRETS == 1 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            when R0 == Error {
-                e := h.fn(a0, a1, a2, a3, a4, a5, a6, a7)
-                if e.message != "" { return nil, e }
-                return nil, {}
-            } else {
-                v0 := h.fn(a0, a1, a2, a3, a4, a5, a6, a7)
-                res := result_list(call, 1)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 2 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            when R1 == Error {
-                v0, e := h.fn(a0, a1, a2, a3, a4, a5, a6, a7)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 1)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1 := h.fn(a0, a1, a2, a3, a4, a5, a6, a7)
-                res := result_list(call, 2)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 3 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            R2 :: intrinsics.type_proc_return_type(F, 2)
-            when R2 == Error {
-                v0, v1, e := h.fn(a0, a1, a2, a3, a4, a5, a6, a7)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 2)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1, v2 := h.fn(a0, a1, a2, a3, a4, a5, a6, a7)
-                res := result_list(call, 3)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else when NRETS == 4 {
-            R0 :: intrinsics.type_proc_return_type(F, 0)
-            R1 :: intrinsics.type_proc_return_type(F, 1)
-            R2 :: intrinsics.type_proc_return_type(F, 2)
-            R3 :: intrinsics.type_proc_return_type(F, 3)
-            when R3 == Error {
-                v0, v1, v2, e := h.fn(a0, a1, a2, a3, a4, a5, a6, a7)
-                if e.message != "" { return nil, e }
-                res := result_list(call, 3)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                return res, {}
-            } else {
-                v0, v1, v2, v3 := h.fn(a0, a1, a2, a3, a4, a5, a6, a7)
-                res := result_list(call, 4)
-                res[0] = to_value(v0, call.allocator, call.ctx)
-                res[1] = to_value(v1, call.allocator, call.ctx)
-                res[2] = to_value(v2, call.allocator, call.ctx)
-                res[3] = to_value(v3, call.allocator, call.ctx)
-                return res, {}
-            }
-        }
-        else {
-            return nil, Error{message = "bindings: typed procedure returns more than 4 values"}
-        }
+                when NRETS == 0 {
+                    h.fn(a0, a1, a2, a3, a4, a5, a6, a7)
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6) + inout_count(a7)
+                        if io_n == 0 { return nil, {} }
+                        res := result_list(call, io_n)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        inout_write(res, &ri, call, a3)
+                        inout_write(res, &ri, call, a4)
+                        inout_write(res, &ri, call, a5)
+                        inout_write(res, &ri, call, a6)
+                        inout_write(res, &ri, call, a7)
+                        return res, {}
+                }
+                else when NRETS == 1 {
+                    R0 :: intrinsics.type_proc_return_type(F, 0)
+                    when R0 == Error {
+                        e := h.fn(a0, a1, a2, a3, a4, a5, a6, a7)
+                        if e.message != "" { return nil, e }
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6) + inout_count(a7)
+                        if io_n == 0 { return nil, {} }
+                        res := result_list(call, io_n)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        inout_write(res, &ri, call, a3)
+                        inout_write(res, &ri, call, a4)
+                        inout_write(res, &ri, call, a5)
+                        inout_write(res, &ri, call, a6)
+                        inout_write(res, &ri, call, a7)
+                        return res, {}
+                    } else {
+                        v0 := h.fn(a0, a1, a2, a3, a4, a5, a6, a7)
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6) + inout_count(a7)
+                        res := result_list(call, io_n + 1)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        inout_write(res, &ri, call, a3)
+                        inout_write(res, &ri, call, a4)
+                        inout_write(res, &ri, call, a5)
+                        inout_write(res, &ri, call, a6)
+                        inout_write(res, &ri, call, a7)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    }
+                }
+                else when NRETS == 2 {
+                    R0 :: intrinsics.type_proc_return_type(F, 0)
+                    R1 :: intrinsics.type_proc_return_type(F, 1)
+                    when R1 == Error {
+                        v0, e := h.fn(a0, a1, a2, a3, a4, a5, a6, a7)
+                        if e.message != "" { return nil, e }
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6) + inout_count(a7)
+                        res := result_list(call, io_n + 1)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        inout_write(res, &ri, call, a3)
+                        inout_write(res, &ri, call, a4)
+                        inout_write(res, &ri, call, a5)
+                        inout_write(res, &ri, call, a6)
+                        inout_write(res, &ri, call, a7)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    } else {
+                        v0, v1 := h.fn(a0, a1, a2, a3, a4, a5, a6, a7)
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6) + inout_count(a7)
+                        res := result_list(call, io_n + 2)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        inout_write(res, &ri, call, a3)
+                        inout_write(res, &ri, call, a4)
+                        inout_write(res, &ri, call, a5)
+                        inout_write(res, &ri, call, a6)
+                        inout_write(res, &ri, call, a7)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    }
+                }
+                else when NRETS == 3 {
+                    R0 :: intrinsics.type_proc_return_type(F, 0)
+                    R1 :: intrinsics.type_proc_return_type(F, 1)
+                    R2 :: intrinsics.type_proc_return_type(F, 2)
+                    when R2 == Error {
+                        v0, v1, e := h.fn(a0, a1, a2, a3, a4, a5, a6, a7)
+                        if e.message != "" { return nil, e }
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6) + inout_count(a7)
+                        res := result_list(call, io_n + 2)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        inout_write(res, &ri, call, a3)
+                        inout_write(res, &ri, call, a4)
+                        inout_write(res, &ri, call, a5)
+                        inout_write(res, &ri, call, a6)
+                        inout_write(res, &ri, call, a7)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    } else {
+                        v0, v1, v2 := h.fn(a0, a1, a2, a3, a4, a5, a6, a7)
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6) + inout_count(a7)
+                        res := result_list(call, io_n + 3)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        inout_write(res, &ri, call, a3)
+                        inout_write(res, &ri, call, a4)
+                        inout_write(res, &ri, call, a5)
+                        inout_write(res, &ri, call, a6)
+                        inout_write(res, &ri, call, a7)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    }
+                }
+                else when NRETS == 4 {
+                    R0 :: intrinsics.type_proc_return_type(F, 0)
+                    R1 :: intrinsics.type_proc_return_type(F, 1)
+                    R2 :: intrinsics.type_proc_return_type(F, 2)
+                    R3 :: intrinsics.type_proc_return_type(F, 3)
+                    when R3 == Error {
+                        v0, v1, v2, e := h.fn(a0, a1, a2, a3, a4, a5, a6, a7)
+                        if e.message != "" { return nil, e }
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6) + inout_count(a7)
+                        res := result_list(call, io_n + 3)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        inout_write(res, &ri, call, a3)
+                        inout_write(res, &ri, call, a4)
+                        inout_write(res, &ri, call, a5)
+                        inout_write(res, &ri, call, a6)
+                        inout_write(res, &ri, call, a7)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    } else {
+                        v0, v1, v2, v3 := h.fn(a0, a1, a2, a3, a4, a5, a6, a7)
+                        io_n := inout_count(a0) + inout_count(a1) + inout_count(a2) + inout_count(a3) + inout_count(a4) + inout_count(a5) + inout_count(a6) + inout_count(a7)
+                        res := result_list(call, io_n + 4)
+                        ri := 0
+                        inout_write(res, &ri, call, a0)
+                        inout_write(res, &ri, call, a1)
+                        inout_write(res, &ri, call, a2)
+                        inout_write(res, &ri, call, a3)
+                        inout_write(res, &ri, call, a4)
+                        inout_write(res, &ri, call, a5)
+                        inout_write(res, &ri, call, a6)
+                        inout_write(res, &ri, call, a7)
+                        res[ri] = to_value(v0, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v1, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v2, call.allocator, call.ctx); ri += 1
+                        res[ri] = to_value(v3, call.allocator, call.ctx); ri += 1
+                        return res, {}
+                    }
+                }
+                else {
+                    return nil, Error{message = "bindings: typed procedure returns more than 4 values"}
+                }
             }
         }
     }

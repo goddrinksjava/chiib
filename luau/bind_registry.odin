@@ -106,29 +106,35 @@ l_registry_scope :: proc "c" (L: ^Lua_State) -> c.int {
 }
 
 @(private)
+mount_binding_module_into_table :: proc(L: ^Lua_State, mod: ^bind.Module) {
+	if L == nil || mod == nil { return }
+	for val in mod.values {
+		cname := strings.clone_to_cstring(val.name, context.temp_allocator)
+		push_plugin_value(L, val.value)
+		setfield(L, -2, cname)
+	}
+	for p in mod.procs {
+		cname := strings.clone_to_cstring(p.name, context.temp_allocator)
+		pushlightuserdata(L, rawptr(p))
+		pushcclosure(L, l_registry_proc, cname, 1)
+		setfield(L, -2, cname)
+	}
+	for sc in mod.scopes {
+		cname := strings.clone_to_cstring(sc.name, context.temp_allocator)
+		pushlightuserdata(L, rawptr(sc))
+		pushcclosure(L, l_registry_scope, cname, 1)
+		setfield(L, -2, cname)
+	}
+}
+
+@(private)
 register_binding_modules :: proc(rt: ^Runtime) {
 	if rt == nil || rt.L == nil || rt.bindings == nil { return }
 	L := rt.L
 	for mod in rt.bindings.modules {
 		if mod == nil { continue }
 		createtable(L, 0, c.int(len(mod.procs) + len(mod.values)))
-		for val in mod.values {
-			cname := strings.clone_to_cstring(val.name, context.temp_allocator)
-			push_plugin_value(L, val.value)
-			setfield(L, -2, cname)
-		}
-		for p in mod.procs {
-			cname := strings.clone_to_cstring(p.name, context.temp_allocator)
-			pushlightuserdata(L, rawptr(p))
-			pushcclosure(L, l_registry_proc, cname, 1)
-			setfield(L, -2, cname)
-		}
-		for sc in mod.scopes {
-			cname := strings.clone_to_cstring(sc.name, context.temp_allocator)
-			pushlightuserdata(L, rawptr(sc))
-			pushcclosure(L, l_registry_scope, cname, 1)
-			setfield(L, -2, cname)
-		}
+		mount_binding_module_into_table(L, mod)
 		setreadonly(L, -1, 1)
 		mname := strings.clone_to_cstring(mod.name, context.temp_allocator)
 		setglobal(L, mname)

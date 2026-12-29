@@ -53,19 +53,78 @@ text_input_state_destroy :: proc(st: ^Text_Input_State) {
 // clear button, unit suffix).
 Text_Input_Slot_Proc :: #type proc(ctx: ^ui.Context, user: rawptr)
 
+// Text_Filter_Proc intercepts a proposed text edit before it commits.
+// `old_text` is the UTF-8 text before the edit; `proposed` holds the candidate
+// bytes and may be mutated in place (e.g. uppercasing or stripping invalid
+// bytes). Return true to accept `proposed`, or false to reject the edit and
+// restore `old_text` along with the previous caret/selection.
+Text_Filter_Proc :: #type proc(old_text: string, proposed: ^[dynamic]u8, user: rawptr) -> bool
+
 // Text_Input_Opts is the field's behavior (style is Text_Input_Style).
 // Zero value is ready to use: Escape unfocuses by default (set no_esc_unfocus
 // to keep focus on Escape when an enclosing popup owns Escape).
 Text_Input_Opts :: struct {
 	no_esc_unfocus: bool, // false (default) = Escape unfocuses; true = Escape left untouched
 	password:       bool, // mask glyphs as bullets (text never leaves state)
-	placeholder:   string,
-	max_len:       int, // byte ceiling; <= 0 = unbounded
-	leading:       Text_Input_Slot_Proc,
-	leading_user:  rawptr,
-	trailing:      Text_Input_Slot_Proc,
-	trailing_user: rawptr,
-	slot_gap:      ui.Px, // gap between slots and text area (0 = default 6 dp)
+	placeholder:    string,
+	max_len:        int, // byte ceiling; <= 0 = unbounded
+	on_filter:      Text_Filter_Proc,
+	filter_user:    rawptr,
+	leading:        Text_Input_Slot_Proc,
+	leading_user:   rawptr,
+	trailing:       Text_Input_Slot_Proc,
+	trailing_user:  rawptr,
+	slot_gap:       ui.Px, // gap between slots and text area (0 = default 6 dp)
+}
+
+// text_filter_digits accepts only ASCII digits `'0'..'9'`.
+text_filter_digits :: proc(_: string, proposed: ^[dynamic]u8, _: rawptr) -> bool {
+	for b in proposed {
+		if b < '0' || b > '9' { return false }
+	}
+	return true
+}
+
+// text_filter_int accepts an optional leading `'-'` followed by ASCII digits.
+text_filter_int :: proc(_: string, proposed: ^[dynamic]u8, _: rawptr) -> bool {
+	for b, i in proposed {
+		if i == 0 && b == '-' { continue }
+		if b < '0' || b > '9' { return false }
+	}
+	return true
+}
+
+// text_filter_decimal accepts an optional leading `'-'`, ASCII digits, at most
+// one `'.'`, and at most `max_decimals` fractional digits when `user` points
+// to an `^int` (nil = unlimited fractional digits).
+text_filter_decimal :: proc(_: string, proposed: ^[dynamic]u8, user: rawptr) -> bool {
+	max_dec := -1
+	if user != nil { max_dec = (cast(^int)user)^ }
+	dot_seen := false
+	dec_cnt := 0
+	for b, i in proposed {
+		if i == 0 && b == '-' { continue }
+		if b == '.' {
+			if dot_seen || max_dec == 0 { return false }
+			dot_seen = true
+			continue
+		}
+		if b < '0' || b > '9' { return false }
+		if dot_seen {
+			dec_cnt += 1
+			if max_dec >= 0 && dec_cnt > max_dec { return false }
+		}
+	}
+	return true
+}
+
+// text_filter_uppercase converts ASCII lowercase letters in `proposed` to
+// uppercase in place and always accepts.
+text_filter_uppercase :: proc(_: string, proposed: ^[dynamic]u8, _: rawptr) -> bool {
+	for &b in proposed {
+		if b >= 'a' && b <= 'z' { b -= 32 }
+	}
+	return true
 }
 
 // Text_Input_Style is the field's look. Lengths are physical px; zero colors
@@ -390,7 +449,27 @@ text_input :: proc(ctx: ^ui.Context, key: u64, o: ui.Options, topts: Text_Input_
 		if focus_gained { ui.caret_blink_restart(ctx) }
 		prev_head := st.head
 		prev_anchor := st.anchor
+		old_snap: []u8
+		if topts.on_filter != nil && len(st.text) > 0 {
+			old_snap = make([]u8, len(st.text), context.temp_allocator)
+			copy(old_snap, st.text[:])
+		}
 		process_text_edits(ctx, key, st, topts)
+		if topts.on_filter != nil && st.changed {
+			old_str := string(old_snap)
+			if !topts.on_filter(old_str, &st.text, topts.filter_user) {
+				clear(&st.text)
+				append(&st.text, ..old_snap)
+				st.head = prev_head
+				st.anchor = prev_anchor
+				st.changed = false
+			} else {
+				n := i32(len(st.text))
+				st.head = clamp(st.head, 0, n)
+				st.anchor = clamp(st.anchor, 0, n)
+				st.changed = string(st.text[:]) != old_str
+			}
+		}
 		if st.changed || st.head != prev_head || st.anchor != prev_anchor {
 			ui.caret_blink_restart(ctx)
 		}

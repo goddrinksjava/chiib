@@ -65,6 +65,7 @@ Tooltip_Style :: struct {
 	shadow_blur:   ui.Px,
 	shadow_dy:     ui.Px,
 	backdrop_blur: ui.Px,
+	backdrop_noise: f32,
 }
 
 tooltip_style_themed :: proc(ctx: ^ui.Context, theme: ^Theme) -> Tooltip_Style {
@@ -85,6 +86,7 @@ tooltip_style_themed :: proc(ctx: ^ui.Context, theme: ^Theme) -> Tooltip_Style {
 		shadow_blur = sh_blur,
 		shadow_dy = sh_dy,
 		backdrop_blur = blur_px,
+		backdrop_noise = overlay_surface_noise(theme),
 	}
 }
 
@@ -192,7 +194,7 @@ tooltip :: proc(ctx: ^ui.Context, key: u64, st: ^Tooltip_State, tip: Tip, has_ti
 		float = ui.Float_Spec{anchor = at.anchor, at = anchor_at, dy = sty.offset, keep_inside = true},
 		pad = sty.pad,
 	})
-	apply_overlay_backdrop(ctx, tip_node, sty.body_bg, blur_k)
+	apply_overlay_backdrop(ctx, tip_node, sty.body_bg, blur_k, sty.backdrop_noise * k)
 	ui.debug_name_static(ctx, "tooltip", tip_node, loc)
 	ui.label(ctx, string(st.label[:]), ui.Options{
 		font = sty.font,

@@ -252,6 +252,16 @@ paint_gradient :: proc(b: ^Backend, target: ^Pixmap, c: ^r.Cmd, p: ^r.Effect_Pay
 					col = lerp_color(top, bot, vv)
 				}
 			}
+			if p.noise_amount > 0 {
+				grain := effect_noise_sw(f32(x) + 0.5, f32(y) + 0.5, p.noise_scale, p.noise_phase) * clamp(p.noise_amount, 0, 1)
+				if p.noise_phase != 0 {
+					col.a = clamp01(col.a * (1.0 + grain))
+				} else {
+					col.r = clamp01(col.r + grain)
+					col.g = clamp01(col.g + grain)
+					col.b = clamp01(col.b + grain)
+				}
+			}
 			paint_straight(target.px, (row_off + int(x)) * 4, col, c.blend, cov * ck)
 		}
 	}
@@ -367,8 +377,30 @@ paint_backdrop_blur :: proc(b: ^Backend, target: ^Pixmap, c: ^r.Cmd, p: ^r.Effec
 			sg := p.tint.g * ta + bg * inv_ta
 			sb := p.tint.b * ta + bb * inv_ta
 			sa := ta + ba * inv_ta
+			if p.noise_amount > 0 {
+				grain := effect_noise_sw(f32(x) + 0.5, f32(y) + 0.5, p.noise_scale, p.noise_phase) * clamp(p.noise_amount, 0, 1)
+				sr = clamp01(sr + grain)
+				sg = clamp01(sg + grain)
+				sb = clamp01(sb + grain)
+			}
 			di := (int(y) * int(target.w) + int(x)) * 4
 			paint_span(target.px, di, sr, sg, sb, sa, c.blend, cov * ck)
 		}
 	}
+}
+
+@(private = "file")
+effect_noise_sw :: proc(px, py, scale, phase: f32) -> f32 {
+	s := max(scale, f32(1.0))
+	cx := math.floor_f32(px / s)
+	cy := math.floor_f32(py / s)
+	qx := cx * 0.1031 - math.floor_f32(cx * 0.1031)
+	qy := cy * 0.1030 - math.floor_f32(cy * 0.1030)
+	d := qx * (qy + 33.33) + qy * (qx + 33.33)
+	t1 := (qx + qy) * d
+	h1 := t1 - math.floor_f32(t1)
+	t2 := (qx * 1.37 + qy * 0.73 + 0.41) * (d + 19.19)
+	h2 := t2 - math.floor_f32(t2)
+	nv := phase != 0 ? 0.5 + 0.5 * math.sin_f32(h1 * 6.2831853 + phase * (3.0 + h2 * 4.0)) : h1
+	return nv * 2.0 - 1.0
 }

@@ -515,6 +515,16 @@ register_named_type_recursive :: proc(m: ^Module, ti: ^runtime.Type_Info, seen: 
 }
 
 @(private = "file")
+inout_pointer_elem :: proc(ti: ^runtime.Type_Info) -> (^runtime.Type_Info, bool) {
+	if is_context_param(ti) || is_rawptr_param(ti) { return nil, false }
+	base := runtime.type_info_base(ti)
+	if p, ok := base.variant.(^runtime.Type_Info_Pointer); ok && p.elem != nil {
+		return p.elem, true
+	}
+	return nil, false
+}
+
+@(private = "file")
 auto_spec_from_proc :: proc(m: ^Module, name, doc: string, fn_ti: ^runtime.Type_Info_Procedure) -> Proc_Spec {
 	al := m.registry.allocator
 	params: [dynamic]Param_Spec
@@ -532,11 +542,24 @@ auto_spec_from_proc :: proc(m: ^Module, name, doc: string, fn_ti: ^runtime.Type_
 		for i in start ..< end {
 			ti := pp.types[i]
 			pname := i < len(pp.names) && len(pp.names[i]) > 0 ? pp.names[i] : fmt.tprintf("arg%d", i - start)
-			append(&params, Param_Spec{
-				name     = strings.clone(pname, al),
-				type_str = strings.clone(type_name(ti, .Luau), al),
-			})
-			register_named_type_recursive(m, ti, &seen)
+			if elem, is_io := inout_pointer_elem(ti); is_io {
+				tstr := type_name(elem, .Luau)
+				append(&params, Param_Spec{
+					name     = strings.clone(pname, al),
+					type_str = strings.clone(tstr, al),
+				})
+				append(&results, Param_Spec{
+					name     = strings.clone(pname, al),
+					type_str = strings.clone(tstr, al),
+				})
+				register_named_type_recursive(m, elem, &seen)
+			} else {
+				append(&params, Param_Spec{
+					name     = strings.clone(pname, al),
+					type_str = strings.clone(type_name(ti, .Luau), al),
+				})
+				register_named_type_recursive(m, ti, &seen)
+			}
 		}
 		if fn_ti.results != nil {
 			rp := (^runtime.Type_Info_Parameters)(fn_ti.results)

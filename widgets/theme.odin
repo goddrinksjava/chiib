@@ -43,6 +43,7 @@ Colors :: struct {
 Overlay_Backdrop :: struct {
 	blur_radius:   f32, // logical px (dp)
 	surface_alpha: u8,  // 0..255 alpha applied to overlay surface bg when blur is active
+	noise:         f32, // frosted-glass grain amplitude in [0, 1] (0 = off)
 }
 
 // Syntax is the highlighter's color roles.
@@ -141,6 +142,7 @@ theme_base_metrics :: proc(fonts: Fonts) -> Theme {
 		overlay = Overlay_Backdrop{
 			blur_radius = 7,
 			surface_alpha = 204,
+			noise = 0.02,
 		},
 	}
 }
@@ -515,6 +517,15 @@ overlay_surface_style :: proc(ctx: ^ui.Context, theme: ^Theme, base_bg: ui.Packe
 	return base_bg, 0
 }
 
+// overlay_surface_noise returns the frosted-glass grain amplitude from
+// `theme.overlay.noise` when blur is active, else 0.
+overlay_surface_noise :: proc(theme: ^Theme) -> f32 {
+	if theme == nil || theme.overlay.blur_radius <= 0 || theme.overlay.surface_alpha == 0 || theme.overlay.surface_alpha == 255 {
+		return 0
+	}
+	return clamp(theme.overlay.noise, 0, 1)
+}
+
 // apply_overlay_backdrop attaches a Backdrop_Blur effect to an open overlay
 // container when `blur_px > 0` and `bg` has alpha < 255. Callers pass
 // `o.bg = overlay_blur_active(bg, blur_px) ? 0 : bg` when opening the container.
@@ -522,9 +533,9 @@ overlay_blur_active :: proc(bg: ui.Packed_Color, blur_px: ui.Px) -> bool {
 	return blur_px > 0 && (u32(bg) >> 24) < 255
 }
 
-apply_overlay_backdrop :: proc(ctx: ^ui.Context, node: i32, bg: ui.Packed_Color, blur_px: ui.Px) {
+apply_overlay_backdrop :: proc(ctx: ^ui.Context, node: i32, bg: ui.Packed_Color, blur_px: ui.Px, noise: f32 = 0) {
 	if !overlay_blur_active(bg, blur_px) { return }
-	ui.attach_effect(ctx, node, ui.effect_blur(blur_px, r.packed_srgb(u32(bg))))
+	ui.attach_effect(ctx, node, ui.effect_blur(blur_px, r.packed_srgb(u32(bg)), clamp(noise, 0, 1)))
 }
 
 // with_alpha replaces a packed color's alpha byte, keeping its rgb.

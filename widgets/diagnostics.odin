@@ -86,6 +86,7 @@ Diagnostics_Style :: struct {
 	shadow_blur:   ui.Px,
 	shadow_dy:     ui.Px,
 	backdrop_blur: ui.Px,
+	backdrop_noise: f32,
 }
 
 // diagnostics_style_themed derives a Diagnostics_Style from `theme`, scaled for `ctx`.
@@ -123,6 +124,7 @@ diagnostics_style_themed :: proc(ctx: ^ui.Context, theme: ^Theme) -> Diagnostics
 		shadow_blur   = sh_blur,
 		shadow_dy     = sh_dy,
 		backdrop_blur = blur_px,
+		backdrop_noise = overlay_surface_noise(theme),
 	}
 }
 
@@ -190,7 +192,7 @@ diagnostics_begin :: proc(
 			viewport    = opts.anchor_host == 0,
 		},
 	})
-	apply_overlay_backdrop(ctx, panel_node, sty.bg, sty.backdrop_blur)
+	apply_overlay_backdrop(ctx, panel_node, sty.bg, sty.backdrop_blur, sty.backdrop_noise)
 	ui.debug_name_static(ctx, "diagnostics", panel_node, loc)
 
 	// Header row: title (+ brief FPS when collapsed) + optional collapse toggle.

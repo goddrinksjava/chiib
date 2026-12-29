@@ -141,11 +141,14 @@ export type IconButtonOpts = {
 	icon_pad: number?,
 }
 
+export type TextFilterFn = (old_text: string, proposed: string) -> boolean | string
+
 export type TextInputOpts = {
 	no_esc_unfocus: boolean?,
 	password: boolean?,
 	placeholder: string?,
 	max_len: number?,
+	on_filter: TextFilterFn?,
 	slot_gap: number?,
 }
 
@@ -484,6 +487,14 @@ declare wdg: {
 	number_input: (key: Key, value: number, opts: { [string]: any }?) -> (number, boolean),
 	--- Declares a text input; returns (text, changed, committed).
 	text_input: (key: Key, value: string, opts: TextInputOpts?) -> (string, boolean, boolean),
+	--- Built-in text filter accepting ASCII digits only.
+	filter_digits: (old_text: string, proposed: string) -> boolean,
+	--- Built-in text filter accepting optional leading '-' and ASCII digits.
+	filter_int: (old_text: string, proposed: string) -> boolean,
+	--- Built-in text filter accepting decimals with optional max fractional digits.
+	filter_decimal: (old_text: string, proposed: string, max_decimals: number?) -> boolean,
+	--- Built-in text filter transforming ASCII lowercase letters to uppercase.
+	filter_uppercase: (old_text: string, proposed: string) -> string,
 	--- Declares a themed text label with an optional role and TextOptions.
 	text: (content: string, role: TextRole?, opts: TextOptions?) -> (),
 	--- Declares a themed title text label.
@@ -815,6 +826,72 @@ declare material3: {
 	snackbar_show: (message: string, action_label: string?, ttl_ms: number?) -> (),
 	--- Draws the active snackbar; returns true when its action is clicked.
 	snackbar: (key: Key?, bottom_offset_dp: number?) -> boolean,
+	--- Returns the Material 3 window width class ("compact" | "medium" | "expanded").
+	window_size_class: () -> "compact" | "medium" | "expanded",
+	--- Applies Material 3 typography overrides to the callback scope.
+	typography_scope: (overrides: { [string]: { [string]: any } }, body: () -> ()) -> (),
+	--- Applies Material 3 corner-radius shape overrides to the callback scope.
+	shapes_scope: (shapes: { extra_small: number?, small: number?, medium: number?, large: number?, extra_large: number? }, body: () -> ()) -> (),
+	--- Selects "standard" or "expressive" Material 3 spring motion for the scope.
+	motion_scope: (scheme: "standard" | "expressive", body: () -> ()) -> (),
+	--- Composable Material 3 button scope; returns true when clicked.
+	button_scope: (key: Key, variant: Material3ButtonVariant?, opts: { [string]: any }?, body: () -> ()) -> boolean,
+	--- Composable Material 3 card container; returns true when clickable and clicked.
+	card: (key: Key, variant: ("elevated" | "filled" | "outlined")?, opts: { [string]: any }?, body: () -> ()) -> boolean,
+	--- Composable Material 3 list tile scope; returns true when clicked.
+	list_tile_scope: (key: Key, opts: { selected: boolean?, show_divider: boolean?, height_dp: number?, bg: PackedColor? }?, body: () -> ()) -> boolean,
+	--- Composable Material 3 top bar scope (body holds trailing actions); returns back clicked.
+	top_bar_scope: (key: Key, title: string, opts: { subtitle: string?, show_back: boolean?, back_text: string?, bg: PackedColor? }?, body: () -> ()) -> boolean,
+	--- Declares a Material 3 icon button; returns true when clicked.
+	icon_button: (key: Key, variant: ("standard" | "filled" | "tonal" | "outlined")?, opts: { icon: string?, label: string?, selected: boolean?, toggleable: boolean?, disabled: boolean?, size_dp: number? }?) -> boolean,
+	--- Declares a Material 3 text field (outlined or filled); returns (text, changed, submitted).
+	text_field: (key: Key, value: string, variant: ("outlined" | "filled")?, opts: { label: string?, placeholder: string?, supporting_text: string?, error_text: string?, prefix: string?, suffix: string?, obscure: boolean?, max_length: number?, on_filter: TextFilterFn?, disabled: boolean?, read_only: boolean? }?) -> (string, boolean, boolean),
+	--- Declares a Material 3 switch; returns (value, changed).
+	toggle: (key: Key, label: string, value: boolean) -> (boolean, boolean),
+	--- Declares a Material 3 checkbox; returns (value, changed).
+	checkbox: (key: Key, label: string, value: boolean, disabled: boolean?) -> (boolean, boolean),
+	--- Declares a Material 3 tri-state checkbox; returns (state, changed).
+	checkbox_tristate: (key: Key, label: string, state: "unchecked" | "checked" | "indeterminate", disabled: boolean?) -> ("unchecked" | "checked" | "indeterminate", boolean),
+	--- Declares a Material 3 radio button; returns true when picked.
+	radio: (key: Key, label: string, selected: boolean, disabled: boolean?) -> boolean,
+	--- Declares a Material 3 slider; returns (value, changed).
+	slider: (key: Key, value: number, opts: { min: number?, max: number?, steps: number?, disabled: boolean?, label: string? }?) -> (number, boolean),
+	--- Declares a Material 3 two-thumb range slider; returns (lo, hi, changed).
+	range_slider: (key: Key, lo: number, hi: number, opts: { min: number?, max: number?, steps: number?, disabled: boolean?, label: string? }?) -> (number, number, boolean),
+	--- Declares a Material 3 linear progress indicator (value < 0 or omitted = indeterminate).
+	progress_linear: (key: Key, value: number?) -> (),
+	--- Declares a Material 3 circular progress indicator (value < 0 or omitted = indeterminate).
+	progress_circular: (key: Key, value: number?, size_dp: number?, stroke_dp: number?) -> (),
+	--- Declares a Material 3 assist chip; returns true when clicked.
+	assist_chip: (key: Key, label: string, opts: { icon: string?, elevated: boolean?, disabled: boolean? }?) -> boolean,
+	--- Declares a Material 3 suggestion chip; returns true when clicked.
+	suggestion_chip: (key: Key, label: string, opts: { icon: string?, elevated: boolean?, disabled: boolean? }?) -> boolean,
+	--- Declares a Material 3 input chip; returns (clicked, dismissed).
+	input_chip: (key: Key, label: string, selected: boolean?, dismissible: boolean?, opts: { icon: string?, disabled: boolean? }?) -> (boolean, boolean),
+	--- Declares a 6 dp Material 3 notification dot badge.
+	badge_dot: (color: PackedColor?) -> (),
+	--- Declares a Material 3 numeric count badge ("3", "99+").
+	badge_count: (count: number, max_count: number?) -> (),
+	--- Declares Material 3 primary or secondary tabs; returns (active 1-based, changed).
+	tabs: (key: Key, items: { string | { label: string, icon: string? } }, active: number, variant: ("primary" | "secondary")?) -> (number, boolean),
+	--- Declares a Material 3 standard or modal navigation drawer; returns (active 1-based, changed, open).
+	nav_drawer: (key: Key, items: { { label: string, icon: string?, badge: string? } }, active: number, opts: { open: boolean?, variant: ("standard" | "modal")?, header: string?, width_dp: number? }?) -> (number, boolean, boolean),
+	--- Declares a Material 3 dropdown menu; returns (picked 1-based or 0, open).
+	menu: (key: Key, anchor: Key, open: boolean, items: { string | { label: string, icon: string?, trailing: string?, disabled: boolean?, divider_after: boolean? } }, min_width_dp: number?) -> (number, boolean),
+	--- Declares a Material 3 plain or rich tooltip anchored to `anchor`.
+	tooltip: (key: Key, anchor: Key, message: string, title: string?, variant: ("plain" | "rich")?) -> (),
+	--- Declares a Material 3 date picker; returns ({ year, month, day }, changed).
+	date_picker: (key: Key, value: { year: number, month: number, day: number }) -> ({ year: number, month: number, day: number }, boolean),
+	--- Declares a Material 3 time picker; returns ({ hour, minute }, changed).
+	time_picker: (key: Key, value: { hour: number, minute: number }, use_24h: boolean?) -> ({ hour: number, minute: number }, boolean),
+	--- Built-in text filter accepting ASCII digits only.
+	filter_digits: (old_text: string, proposed: string) -> boolean,
+	--- Built-in text filter accepting optional leading '-' and ASCII digits.
+	filter_int: (old_text: string, proposed: string) -> boolean,
+	--- Built-in text filter accepting decimals with optional max fractional digits.
+	filter_decimal: (old_text: string, proposed: string, max_decimals: number?) -> boolean,
+	--- Built-in text filter transforming ASCII lowercase letters to uppercase.
+	filter_uppercase: (old_text: string, proposed: string) -> string,
 }
 
 declare platform: {

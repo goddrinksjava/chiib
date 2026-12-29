@@ -96,6 +96,7 @@ Config :: struct {
 	default_frame_budget_us: u32, // 0 -> 16,000 us
 	plugins:                 ^plug.Registry,
 	bindings:                ^bind.Registry,
+	builtin_bindings:        bind.Registry,
 	http_client:             ^http.Client,
 	on_log:                  Log_Proc,
 	log_user:                rawptr,
@@ -110,6 +111,7 @@ Runtime :: struct {
 	default_frame_budget_us: u32,
 	plugins:                 ^plug.Registry,
 	bindings:                ^bind.Registry,
+	builtin_bindings:        bind.Registry,
 	http_client:             ^http.Client,
 	on_log:                  Log_Proc,
 	log_user:                rawptr,
@@ -338,6 +340,7 @@ init :: proc(rt: ^Runtime, cfg: Config = {}, allocator := context.allocator) -> 
 	rt.default_frame_budget_us = cfg.default_frame_budget_us > 0 ? cfg.default_frame_budget_us : 16_000
 	rt.plugins = cfg.plugins
 	rt.bindings = cfg.bindings
+	bind.registry_init(&rt.builtin_bindings, rt.allocator)
 	rt.http_client = cfg.http_client
 	rt.on_log = cfg.on_log
 	rt.log_user = cfg.log_user
@@ -402,6 +405,7 @@ destroy :: proc(rt: ^Runtime) {
 	for k in rt.loc_intern { delete(k, rt.allocator) }
 	delete(rt.loc_intern)
 	bind.state_store_destroy(&rt.states)
+	bind.registry_destroy(&rt.builtin_bindings)
 	for _, &vl in rt.vlists { ui.vlist_free(&vl) }
 	delete(rt.vlists)
 	delete(rt.vgrids)

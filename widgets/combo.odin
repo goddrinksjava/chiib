@@ -246,6 +246,7 @@ Combo_Style :: struct {
 	shadow_blur:      ui.Px,
 	shadow_dy:        ui.Px,
 	backdrop_blur:    ui.Px,
+	backdrop_noise:   f32,
 }
 
 // combo_style_themed returns the look derived from theme, lengths scaled
@@ -283,6 +284,7 @@ combo_style_themed :: proc(ctx: ^ui.Context, theme: ^Theme) -> Combo_Style {
 		shadow_blur = sh_blur,
 		shadow_dy = sh_dy,
 		backdrop_blur = blur_px,
+		backdrop_noise = overlay_surface_noise(theme),
 	}
 }
 
@@ -776,7 +778,7 @@ combo :: proc(ctx: ^ui.Context, key: u64, opts: Combo_Opts, options: []Combo_Opt
 			gap = 0,
 			sem = ui.Sem_Opts{role = .List},
 		})
-		apply_overlay_backdrop(ctx, popup_node, sty.body_bg, blur_k)
+		apply_overlay_backdrop(ctx, popup_node, sty.body_bg, blur_k, sty.backdrop_noise * k)
 
 		sopts := ui.Scroll_Opts{
 			key = scroll_key,

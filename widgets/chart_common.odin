@@ -21,6 +21,7 @@ Chart_Style :: struct {
 	legend_bg:     ui.Packed_Color,
 	legend_border: ui.Packed_Color,
 	legend_blur:   ui.Px,
+	legend_noise:  f32,
 	palette:       [8]ui.Packed_Color,
 	font:          t.Font_Id,
 	font_size:     ui.Px,
@@ -49,6 +50,7 @@ chart_style_themed :: proc(ctx: ^ui.Context, theme: ^Theme) -> Chart_Style {
 		legend_bg     = legend_bg,
 		legend_border = c.border_raised,
 		legend_blur   = legend_blur,
+		legend_noise  = overlay_surface_noise(theme),
 		palette       = c.chart_palette,
 		font          = theme.fonts.mono != t.FONT_NONE ? theme.fonts.mono : theme.fonts.body,
 		font_size     = ui.dp(ctx, theme.text.caption),
@@ -338,7 +340,7 @@ chart_legend :: proc(
 		}
 	}
 	node := ui.row(ctx, opts)
-	apply_overlay_backdrop(ctx, node, sty.legend_bg, sty.legend_blur)
+	apply_overlay_backdrop(ctx, node, sty.legend_bg, sty.legend_blur, sty.legend_noise)
 	dot_sz := ui.dp(ctx, 8)
 	for e in entries {
 		ui.row(ctx, ui.Options{

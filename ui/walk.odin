@@ -744,6 +744,9 @@ emit_effect :: proc(ctx: ^Context, tt: ^Frame_Tree, idx: i32, ee: ^Effect_Extra,
 		kind = rec.kind,
 		p0 = {f32(rec.p0.x), f32(rec.p0.y)},
 		p1 = {f32(rec.p1.x), f32(rec.p1.y)},
+		noise_amount = rec.noise_amount,
+		noise_scale = rec.noise_scale,
+		noise_phase = rec.noise_phase,
 	}
 	half := min(f32(rect.w), f32(rect.h)) * 0.5
 	wd := node_walk_decor(tt, idx)

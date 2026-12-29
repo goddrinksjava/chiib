@@ -131,6 +131,7 @@ Palette_Style :: struct {
 	shadow_blur:     ui.Px,
 	shadow_dy:       ui.Px,
 	backdrop_blur:   ui.Px,
+	backdrop_noise:  f32,
 	kbd:             Kbd_Style,
 }
 
@@ -167,6 +168,7 @@ palette_style_themed :: proc(ctx: ^ui.Context, theme: ^Theme) -> Palette_Style {
 		shadow_blur = sh_blur,
 		shadow_dy = sh_dy,
 		backdrop_blur = blur_px,
+		backdrop_noise = overlay_surface_noise(theme),
 		kbd = kbd_style_themed(ctx, theme),
 	}
 }
@@ -363,7 +365,7 @@ palette :: proc(ctx: ^ui.Context, key: u64, entries: []Palette_Entry, style: Pal
 			states = {.Modal},
 		},
 	})
-	apply_overlay_backdrop(ctx, pal_node, sty.body_bg, blur_k)
+	apply_overlay_backdrop(ctx, pal_node, sty.body_bg, blur_k, sty.backdrop_noise * k)
 	ui.debug_name_static(ctx, "palette", pal_node, loc)
 
 	// query input + filtering (zero steady-state heap alloc via frame arena)

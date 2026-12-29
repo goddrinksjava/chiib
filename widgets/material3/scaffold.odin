@@ -57,75 +57,69 @@ draw_icon_or_glyph :: proc(
 }
 
 // top_bar declares a Material 3 Top App Bar (56 dp content height + top safe
-// area inset). Returns true when the back button is tapped.
-top_bar :: proc(ctx: ^ui.Context, key: u64, title: string, opts: Top_Bar_Opts = {}) -> (back_clicked: bool) {
+// top_bar_scope opens a composable Material 3 Top App Bar whose body holds
+// custom trailing action widgets (e.g. `icon_button`, `badge`, `filter_chip`).
+// Pass `back_clicked` to observe back-button taps.
+@(deferred_in = top_bar_scope_end)
+top_bar_scope :: proc(
+	ctx: ^ui.Context,
+	key: u64,
+	title: string,
+	opts: Top_Bar_Opts = {},
+	back_clicked: ^bool = nil,
+) -> bool {
 	th := current_scheme(ctx)
 	ins := ui.safe_insets(ctx)
 	bg := opts.bg != 0 ? opts.bg : th.surface
-	if opts.out_action != nil { opts.out_action^ = -1 }
+	if back_clicked != nil { back_clicked^ = false }
 
-	if ui.column_scope(ctx, ui.Options{
+	ui.column(ctx, ui.Options{
 		key    = key,
 		width  = ui.fill(),
 		height = ui.fit(),
 		bg     = bg,
 		pad    = {t = ui.Px(ins.top), l = ui.Px(ins.left), r = ui.Px(ins.right)},
-	}) {
-		if ui.row_scope(ctx, ui.Options{
-			width  = ui.fill(),
-			height = ui.fixed(ui.dp(ctx, 56)),
-			pad    = ui.dp_pad_xy(ctx, 8, 0),
-			gap    = ui.dp(ctx, 8),
-			cross  = .Center,
-		}) {
-			if opts.show_back {
-				bkey := ui.key_from(key, "back")
-				lbl := len(opts.back_text) > 0 ? opts.back_text : "<"
-				sig := ui.signal(ctx, bkey)
-				if sig.left_clicked { back_clicked = true }
-				hover_bg := ui.hovered(ctx, bkey) ? th.surface_container_high : ui.Packed_Color(0)
-				if ui.row_scope(ctx, ui.Options{
-					key       = bkey,
-					width     = ui.fixed(ui.dp(ctx, 48)),
-					height    = ui.fixed(ui.dp(ctx, 48)),
-					bg        = hover_bg,
-					radius    = ui.dp(ctx, 24),
-					justify   = .Center,
-					cross     = .Center,
-					clickable = true,
-					focusable = true,
-				}) {
-					draw_icon_or_glyph(ctx, opts.back_icon, opts.back_user, lbl, 18, th.on_surface)
-				}
-			}
-			if ui.column_scope(ctx, ui.Options{width = ui.grow(), height = ui.fit(), gap = ui.dp(ctx, 2)}) {
-				text(ctx, title, .Title_Large)
-				if len(opts.subtitle) > 0 {
-					text(ctx, opts.subtitle, .Body_Small)
-				}
-			}
-			for act, i in opts.actions {
-				akey := ui.key_from_i(key, "act", u64(i))
-				if ui.signal(ctx, akey).left_clicked && opts.out_action != nil {
-					opts.out_action^ = i32(i)
-				}
-				hover_bg := ui.hovered(ctx, akey) ? th.surface_container_high : ui.Packed_Color(0)
-				if ui.row_scope(ctx, ui.Options{
-					key       = akey,
-					width     = ui.fixed(ui.dp(ctx, 44)),
-					height    = ui.fixed(ui.dp(ctx, 44)),
-					bg        = hover_bg,
-					radius    = ui.dp(ctx, 22),
-					justify   = .Center,
-					cross     = .Center,
-					clickable = true,
-					focusable = true,
-				}) {
-					draw_icon_or_glyph(ctx, act.draw_icon, act.icon_user, act.icon, 18, th.on_surface)
-				}
+	})
+	ui.row(ctx, ui.Options{
+		width  = ui.fill(),
+		height = ui.fixed(ui.dp(ctx, 56)),
+		pad    = ui.dp_pad_xy(ctx, 8, 0),
+		gap    = ui.dp(ctx, 8),
+		cross  = .Center,
+	})
+	if opts.show_back {
+		bkey := ui.key_from(key, "back")
+		lbl := len(opts.back_text) > 0 ? opts.back_text : "<"
+		if icon_button(ctx, bkey, .Standard, {icon = lbl, draw_icon = opts.back_icon, icon_user = opts.back_user, label = "Back", size_dp = 48}) {
+			if back_clicked != nil { back_clicked^ = true }
+		}
+	}
+	if ui.column_scope(ctx, ui.Options{width = ui.grow(), height = ui.fit(), gap = ui.dp(ctx, 2)}) {
+		text(ctx, title, .Title_Large)
+		if len(opts.subtitle) > 0 {
+			text(ctx, opts.subtitle, .Body_Small)
+		}
+	}
+	return true
+}
+
+top_bar_scope_end :: proc(ctx: ^ui.Context, _: u64, _: string, _: Top_Bar_Opts, _: ^bool) {
+	ui.end(ctx) // row
+	divider(ctx)
+	ui.end(ctx) // column
+}
+
+// top_bar declares a Material 3 Top App Bar (thin wrapper over `top_bar_scope`)
+// with optional back button and trailing icon actions.
+top_bar :: proc(ctx: ^ui.Context, key: u64, title: string, opts: Top_Bar_Opts = {}) -> (back_clicked: bool) {
+	if opts.out_action != nil { opts.out_action^ = -1 }
+	if top_bar_scope(ctx, key, title, opts, &back_clicked) {
+		for act, i in opts.actions {
+			akey := ui.key_from_i(key, "act", u64(i))
+			if icon_button(ctx, akey, .Standard, {icon = act.icon, draw_icon = act.draw_icon, icon_user = act.icon_user, size_dp = 44}) {
+				if opts.out_action != nil { opts.out_action^ = i32(i) }
 			}
 		}
-		divider(ctx)
 	}
 	return back_clicked
 }
@@ -228,28 +222,34 @@ Fab_Opts :: struct {
 fab :: proc(ctx: ^ui.Context, key: u64, opts: Fab_Opts = {icon = "+"}) -> bool {
 	th := current_scheme(ctx)
 	sig := ui.signal(ctx, key)
-	bg := opts.bg != 0 ? opts.bg : th.primary
-	fg := opts.fg != 0 ? opts.fg : th.on_primary
+	bg := opts.bg != 0 ? opts.bg : th.primary_container
+	fg := opts.fg != 0 ? opts.fg : th.on_primary_container
+	bg = state_layer_bg(ctx, key, bg, fg, sig)
+	sh := elevation_shadow(ctx, th, sig.hovering ? .Level4 : .Level3)
 	extended := len(opts.label) > 0
 
-	if ui.row_scope(ctx, ui.Options{
-		key       = key,
-		width     = extended ? ui.fit() : ui.fixed(ui.dp(ctx, 56)),
-		height    = ui.fixed(ui.dp(ctx, 56)),
-		bg        = bg,
-		radius    = ui.dp(ctx, 16),
-		pad       = extended ? ui.dp_pad_xy(ctx, 20, 0) : ui.Inset{},
-		gap       = ui.dp(ctx, 8),
-		justify   = .Center,
-		cross     = .Center,
-		layer     = .Raised,
-		clickable = true,
-		focusable = true,
-	}) {
-		draw_icon_or_glyph(ctx, opts.draw_icon, opts.icon_user, opts.icon, 20, fg)
-		if extended {
-			ui.label(ctx, opts.label, ui.Options{font_size = ui.dp(ctx, 14), text_color = fg})
-		}
+	node := ui.row(ctx, ui.Options{
+		key         = key,
+		width       = extended ? ui.fit() : ui.fixed(ui.dp(ctx, 56)),
+		height      = ui.fixed(ui.dp(ctx, 56)),
+		bg          = bg,
+		radius      = ui.dp(ctx, 16),
+		shadow      = sh.color,
+		shadow_blur = sh.blur,
+		shadow_dy   = sh.dy,
+		pad         = extended ? ui.dp_pad_xy(ctx, 20, 0) : ui.Inset{},
+		gap         = ui.dp(ctx, 8),
+		justify     = .Center,
+		cross       = .Center,
+		layer       = .Raised,
+		clickable   = true,
+		focusable   = true,
+	})
+	ripple_attach(ctx, node, key, fg, sig)
+	draw_icon_or_glyph(ctx, opts.draw_icon, opts.icon_user, opts.icon, 20, fg)
+	if extended {
+		ui.label(ctx, opts.label, ui.Options{font_size = ui.dp(ctx, 14), text_color = fg})
 	}
+	ui.end(ctx)
 	return sig.left_clicked
 }

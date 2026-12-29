@@ -20,28 +20,32 @@ segmented_buttons :: proc(ctx: ^ui.Context, key: u64, labels: []string, selected
 		for lbl, i in labels {
 			ikey := ui.key_from_i(key, "seg", u64(i))
 			is_sel := selected^ == i32(i)
-			if ui.signal(ctx, ikey).left_clicked && !is_sel {
+			sig := ui.signal(ctx, ikey)
+			if sig.left_clicked && !is_sel {
 				selected^ = i32(i)
 				changed = true
 				is_sel = true
 			}
 			if i > 0 { divider(ctx, true) }
-			if ui.row_scope(ctx, ui.Options{
+			ink := is_sel ? th.on_secondary_container : th.on_surface
+			seg_bg := state_layer_bg(ctx, ikey, is_sel ? th.secondary_container : ui.Packed_Color(0), ink, sig)
+			node := ui.row(ctx, ui.Options{
 				key       = ikey,
 				width     = ui.grow(),
 				height    = ui.fill(),
-				bg        = is_sel ? th.secondary_container : ui.Packed_Color(0),
+				bg        = seg_bg,
 				justify   = .Center,
 				cross     = .Center,
 				clickable = true,
 				focusable = true,
-			}) {
-				txt := is_sel ? fmt.tprintf("✓ %s", lbl) : lbl
-				ui.label(ctx, txt, ui.Options{
-					font_size  = ui.dp(ctx, 13),
-					text_color = is_sel ? th.primary : th.on_surface,
-				})
-			}
+			})
+			ripple_attach(ctx, node, ikey, ink, sig)
+			txt := is_sel ? fmt.tprintf("✓ %s", lbl) : lbl
+			ui.label(ctx, txt, ui.Options{
+				font_size  = ui.dp(ctx, 13),
+				text_color = ink,
+			})
+			ui.end(ctx)
 		}
 	}
 	return changed

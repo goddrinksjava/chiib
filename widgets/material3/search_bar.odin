@@ -64,7 +64,7 @@ sb_next :: proc(st: ^Search_Bar_State, pos: int) -> int {
 	return p
 }
 
-@(private = "file")
+@(private = "package")
 sb_process_edits :: proc(ctx: ^ui.Context, key: u64, st: ^Search_Bar_State) -> (changed, submitted: bool) {
 	i := 0
 	for i < len(ctx.events) {

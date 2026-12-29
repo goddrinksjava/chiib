@@ -119,6 +119,23 @@ void main() {
         }
         col = eval_stops(t);
     }
+    if (head.params1.x > 0.0) {
+        float ns = max(head.params1.y, 1.0);
+        vec2 cell = floor(gl_FragCoord.xy / ns);
+        vec2 q = fract(cell * vec2(0.1031, 0.1030));
+        float d = dot(q, q.yx + 33.33);
+        float h1 = fract((q.x + q.y) * d);
+        float h2 = fract((q.x * 1.37 + q.y * 0.73 + 0.41) * (d + 19.19));
+        float nv = head.params1.z != 0.0
+            ? 0.5 + 0.5 * sin(h1 * 6.2831853 + head.params1.z * (3.0 + h2 * 4.0))
+            : h1;
+        float grain = (nv * 2.0 - 1.0) * head.params1.x;
+        if (head.params1.z != 0.0) {
+            col.a = clamp(col.a * (1.0 + grain), 0.0, 1.0);
+        } else {
+            col.rgb = clamp(col.rgb + vec3(grain), vec3(0.0), vec3(1.0));
+        }
+    }
     vec3 premult = col.rgb * col.a * cov;
     float alpha = col.a * cov;
     out_cov = vec4(0.0);

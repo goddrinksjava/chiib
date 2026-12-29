@@ -41,6 +41,7 @@ Modal_Style :: struct {
 	shadow_blur:   ui.Px,
 	shadow_dy:     ui.Px,
 	backdrop_blur: ui.Px,
+	backdrop_noise: f32,
 }
 
 modal_style_themed :: proc(ctx: ^ui.Context, theme: ^Theme) -> Modal_Style {
@@ -59,6 +60,7 @@ modal_style_themed :: proc(ctx: ^ui.Context, theme: ^Theme) -> Modal_Style {
 		shadow_blur = sh_blur,
 		shadow_dy = sh_dy,
 		backdrop_blur = blur_px,
+		backdrop_noise = overlay_surface_noise(theme),
 	}
 }
 
@@ -138,7 +140,7 @@ modal_begin :: proc(ctx: ^ui.Context, key: u64, st: ^Modal_State, style: Modal_S
 		float = ui.Float_Spec{anchor = host, viewport = host == 0, at = .TopLeft, dx = card_dx, dy = wh * 0.3, keep_inside = true},
 		sem = ui.Sem_Opts{role = .Dialog, states = {.Modal}},
 	})
-	apply_overlay_backdrop(ctx, modal_node, sty.body_bg, sty.backdrop_blur)
+	apply_overlay_backdrop(ctx, modal_node, sty.body_bg, sty.backdrop_blur, sty.backdrop_noise)
 	ui.debug_name_static(ctx, "modal", modal_node, loc)
 	return true
 }
