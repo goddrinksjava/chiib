@@ -2,7 +2,7 @@
   "name": "chiib-vscode",
   "displayName": "chiib DevTools",
   "description": "VS Code integration for chiib (Odin + Luau UI): target picker, Run/Stop, Hot Reload, explicit Luau push, native DevTools Companion, and luau-lsp wiring.",
-  "version": "0.9.0",
+  "version": "0.10.0",
   "publisher": "chiib",
   "license": "Zlib",
   "repository": {

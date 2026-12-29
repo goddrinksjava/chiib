@@ -38,7 +38,7 @@ let reloadStatus: vscode.StatusBarItem;
 let inspStatus: vscode.StatusBarItem;
 let output: vscode.OutputChannel | undefined;
 let globalVersionsRoot = '';
-let extensionVersion = '0.9.0';
+let extensionVersion = '0.10.0';
 let extensionRoot = '';
 let activeRunExecution: vscode.TaskExecution | undefined;
 let refreshTimer: NodeJS.Timeout | undefined;
