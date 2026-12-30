@@ -7,11 +7,6 @@ import pm "chiib:platform/mobile"
 import ui "chiib:ui"
 
 @(private = "file")
-Mobile_State :: struct {
-	nav: pm.Nav_Stack,
-}
-
-@(private = "file")
 parse_safe_edges :: proc(L: ^luau.Lua_State, idx: c.int) -> pm.Safe_Edges {
 	edges: pm.Safe_Edges
 	if luau.type(L, idx) != luau.LUA_TTABLE { return edges }
@@ -60,72 +55,17 @@ l_mob_safe_area :: proc "c" (L: ^luau.Lua_State) -> c.int {
 	return 0
 }
 
-@(private = "file")
-l_mob_nav_step :: proc "c" (L: ^luau.Lua_State) -> c.int {
-	context = luau.odin_context(L)
-	_, ctx := luau.require_active_ui(L)
-	st := cast(^Mobile_State)luau.touserdata(L, luau.upvalueindex(1))
-	route, _, _ := pm.nav_stack_step(ctx, &st.nav)
-	luau.push_string(L, route)
-	luau.pushinteger(L, i64(len(st.nav.entries)))
-	luau.pushboolean(L, pm.nav_can_pop(&st.nav) ? 1 : 0)
-	return 3
-}
-
-@(private = "file")
-l_mob_nav_push :: proc "c" (L: ^luau.Lua_State) -> c.int {
-	context = luau.odin_context(L)
-	st := cast(^Mobile_State)luau.touserdata(L, luau.upvalueindex(1))
-	id := pm.nav_push(&st.nav, luau.stack_string(L, 1))
-	luau.pushboolean(L, id != 0 ? 1 : 0)
-	return 1
-}
-
-@(private = "file")
-l_mob_nav_pop :: proc "c" (L: ^luau.Lua_State) -> c.int {
-	context = luau.odin_context(L)
-	st := cast(^Mobile_State)luau.touserdata(L, luau.upvalueindex(1))
-	ok := pm.nav_pop(&st.nav)
-	luau.pushboolean(L, ok ? 1 : 0)
-	return 1
-}
-
-@(private = "file")
-destroy_mobile :: proc(rt: ^luau.Runtime, user: rawptr) {
-	st := cast(^Mobile_State)user
-	if st == nil { return }
-	pm.nav_stack_destroy(&st.nav)
-	free(st, rt.allocator)
-}
-
 @(private = "package")
 install_mobile :: proc(rt: ^luau.Runtime, _: rawptr) {
 	L := rt.L
-	st := new(Mobile_State, rt.allocator)
-	pm.nav_stack_init(&st.nav, "home", rt.allocator)
-
-	luau.createtable(L, 0, 6)
+	luau.createtable(L, 0, 2)
 	luau.pushcclosure(L, l_mob_safe_area, "safe_area", 0)
 	luau.setfield(L, -2, "safe_area")
-
-	luau.pushlightuserdata(L, st)
-	luau.pushcclosure(L, l_mob_nav_step, "nav_step", 1)
-	luau.setfield(L, -2, "nav_step")
-
-	luau.pushlightuserdata(L, st)
-	luau.pushcclosure(L, l_mob_nav_push, "nav_push", 1)
-	luau.setfield(L, -2, "nav_push")
-
-	luau.pushlightuserdata(L, st)
-	luau.pushcclosure(L, l_mob_nav_pop, "nav_pop", 1)
-	luau.setfield(L, -2, "nav_pop")
-
 	luau.setglobal(L, "platform")
-	luau.add_destroy_hook(rt, {destroy = destroy_mobile, user = st})
 }
 
 // mobile returns a Module_Installer that mounts the `platform` global table
-// (`safe_area`, `nav_step`, `nav_push`, `nav_pop`).
+// (`safe_area`).
 mobile :: proc() -> luau.Module_Installer {
 	return luau.Module_Installer{install = install_mobile}
 }

@@ -258,8 +258,6 @@ return {
 			material3.color_scope({ primary = ui.hex(0xFF0000) }, function()
 				assert(material3.current_scheme().primary == ui.hex(0xFF0000))
 			end)
-			local route, depth, can_pop = platform.nav_step()
-			assert(type(route) == "string" and depth >= 0 and can_pop == false)
 			local back, act = material3.top_bar(ui.key("tb"), "Now in Chiib", { actions = { { icon = "search" }, { icon = "settings" } } })
 			assert(back == false and act == 0)
 			st.query = material3.search_bar(ui.key("sb"), "Search topics...", st.query)

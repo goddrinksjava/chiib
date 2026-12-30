@@ -32,6 +32,7 @@ Draw_List :: struct {
 	clip_idx:    i32,
 	clip:        r.ClipEntry,
 	has_clip:    bool,
+	base_xform:  r.Xform, // inherited node transform (used by node-local dl_push_clip)
 	xform:       r.Xform,
 	alpha:       f32,
 	layer:       u16,
@@ -74,18 +75,25 @@ dl_push_clip :: proc(dl: ^Draw_List, shape: Clip_Shape) {
 	case Clip_Rect:
 		own.kind = .Rect
 		own.rect = dl_local_rect(dl, s.rect)
+		own = clip_transform_axis_aligned(own, dl.base_xform)
 	case Clip_RRect:
 		own.kind = .RRect
 		own.rect = dl_local_rect(dl, s.rect)
 		for i in 0..<4 { own.radii[i] = f32(s.radii[i]) }
+		own = clip_transform_axis_aligned(own, dl.base_xform)
 	case Clip_Path:
 		own.kind = .Path
 		own.rect = dl_local_rect(dl, s.rect)
 		cl := &ctx.cmds
 		off := i32(len(cl.path_pts))
 		for p in s.pts {
-			append(&cl.path_pts, r.Vec2_Like{f32(dl.rect.x + p.x), f32(dl.rect.y + p.y)})
+			px, py := f32(dl.rect.x + p.x), f32(dl.rect.y + p.y)
+			if !r.xform_is_identity(dl.base_xform) && dl.base_xform.b == 0 && dl.base_xform.c == 0 {
+				px, py = r.xform_apply(dl.base_xform, px, py)
+			}
+			append(&cl.path_pts, r.Vec2_Like{px, py})
 		}
+		own = clip_transform_axis_aligned(own, dl.base_xform)
 		own.path_off = off
 		own.path_cnt = i32(len(s.pts))
 	}

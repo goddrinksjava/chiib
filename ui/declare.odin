@@ -110,6 +110,7 @@ Options :: struct {
 	clip:   Clip_Mode,
 	layer:  Layer, // semantic stacking tier (.Base = relative to parent via `z`)
 	z:      u8,    // relative z offset above parent (.Base), or sub-order within `layer`
+	isolate_z: bool, // opt-in stacking context: subtree paints/hits atomically at this box's (z, level)
 	// container params (ignored on leaves)
 	pad:    Inset,
 	gap:    Px,
@@ -173,9 +174,12 @@ Options :: struct {
 	shadow_dy:   Px,
 	shadow_dx:   Px,
 	// paint transforms: never layout or hit geometry.
-	rotation:  f32, // radians about rect center (y-down); 0 = none
-	squish:    f32, // 0..1 shrink at paint (scale = 1 - squish); 0 = none
-	squish_at: Squish_At,
+	rotation:          f32, // radians about rect center (y-down); 0 = none
+	squish:            f32, // 0..1 shrink at paint (scale = 1 - squish); 0 = none
+	squish_at:         Squish_At,
+	paint_offset:      Vec2, // paint-only translation in physical px; {0,0} = none
+	paint_offset_frac: Vec2, // paint-only translation as fraction of node solved size; {0,0} = none
+	paint_scale:       f32, // paint-only uniform scale about squish_at; 0 = 1.0 (none), >0 clamped >= 0.01
 	// anchored float: excluded from parent flow, placed
 	// post-layout from the anchor key's solved rect (this frame).
 	// Zero value (anchor == 0) = not a float.
@@ -270,12 +274,20 @@ make_box :: proc(ctx: ^Context, o: Options, loc := #caller_location) -> i32 {
 	}
 	if o.ellipsize { flags |= 1 << u32(Node_Flag.Ellipsize) }
 	if o.overlap.lead != 0 || o.overlap.trail != 0 { flags |= 1 << u32(Node_Flag.Has_Overlap) }
+	if o.isolate_z {
+		flags |= 1 << u32(Node_Flag.Isolate_Z)
+		t.has_isolate_z = true
+	}
 	// decor allocation: sparse entries only when non-default (the
 	// bare-box path pays nothing beyond the -1 index check). Both
 	// streams append in lockstep under one decor_idx (shared index
 	// space); presence is per-stream via flags.
 	is_float := o.float.anchor != 0 || o.float.viewport
-	has_walk_decor := o.radius != 0 || o.radii4_set || o.border != 0 || o.shadow != 0 || o.rotation != 0 || o.squish != 0
+	has_walk_decor := o.radius != 0 || o.radii4_set || o.border != 0 || o.shadow != 0 ||
+		o.rotation != 0 || o.squish != 0 ||
+		o.paint_offset.x != 0 || o.paint_offset.y != 0 ||
+		o.paint_offset_frac.x != 0 || o.paint_offset_frac.y != 0 ||
+		o.paint_scale != 0
 	has_pos_decor := is_float || o.fixed_pos.x != 0 || o.fixed_pos.y != 0 ||
 		o.sticky_top_set || o.sticky_bottom_set || o.overlap.lead != 0 || o.overlap.trail != 0
 	decor_idx: i32 = -1
@@ -291,6 +303,9 @@ make_box :: proc(ctx: ^Context, o: Options, loc := #caller_location) -> i32 {
 			shadow_color = o.shadow, shadow_blur = o.shadow_blur,
 			shadow_dy = o.shadow_dy, shadow_dx = o.shadow_dx,
 			rotation = o.rotation, squish = o.squish, squish_at = o.squish_at,
+			paint_offset = o.paint_offset,
+			paint_offset_frac = o.paint_offset_frac,
+			paint_scale = o.paint_scale,
 		}})
 		append(&t.pos_decor, Pos_Decor_Entry{node = idx, data = Pos_Decor{
 			fixed_pos = o.fixed_pos,
@@ -312,6 +327,7 @@ make_box :: proc(ctx: ^Context, o: Options, loc := #caller_location) -> i32 {
 	if .Pointer in resolved_inert { flags |= 1 << u32(Node_Flag.Inert_Pointer) }
 	if .Keyboard in resolved_inert { flags |= 1 << u32(Node_Flag.Inert_Keyboard) }
 	if .Wheel in resolved_inert { flags |= 1 << u32(Node_Flag.Inert_Wheel) }
+	if scope_sem_hidden(ctx) { flags |= 1 << u32(Node_Flag.Sem_Hidden) }
 	// sparse change-list: emit when resolved differs from the PREVIOUS
 	// node's resolved (declaration order == preorder, so the walk
 	// merge-scan applies absolutes in order — sibling restore after a
@@ -1023,6 +1039,56 @@ pop_inert :: proc(ctx: ^Context) {
 	ctx.inert = ctx.inert_stack[ctx.inert_depth]
 }
 
+// scope_sem_hidden reports whether subsequently declared nodes are hidden
+// from the emitted semantic snapshot.
+scope_sem_hidden :: proc(ctx: ^Context) -> bool {
+	return ctx.sem_hidden
+}
+
+// push_sem_hidden suppresses (`on = true`) or restores (`on = false`)
+// semantic emission for subsequently declared nodes until the matching
+// pop_sem_hidden(). Unlike Hidden, nodes still lay out and paint normally.
+// Depth is capped at 8 (overflow is error-bound).
+push_sem_hidden :: proc(ctx: ^Context, on: bool) {
+	if layout_mutation_blocked(ctx) { return }
+	if ctx.sem_hidden_depth >= len(ctx.sem_hidden_stack) {
+		ctx.sem_hidden_overflow += 1
+		record_error(ctx, .Layout_Contract)
+		return
+	}
+	ctx.sem_hidden_stack[ctx.sem_hidden_depth] = ctx.sem_hidden
+	ctx.sem_hidden_depth += 1
+	ctx.sem_hidden = on
+}
+
+// sem_hidden_scope hides (`on = true`) or reveals (`on = false`) nodes
+// declared inside the lexical block from semantic output.
+@(deferred_in=pop_sem_hidden_scope)
+sem_hidden_scope :: proc(ctx: ^Context, on: bool) -> bool {
+	push_sem_hidden(ctx, on)
+	return true
+}
+
+pop_sem_hidden_scope :: proc(ctx: ^Context, _: bool) {
+	pop_sem_hidden(ctx)
+}
+
+// pop_sem_hidden restores semantic visibility to the state before the
+// matching push_sem_hidden(). Pop past base is error-bound and a no-op.
+pop_sem_hidden :: proc(ctx: ^Context) {
+	if layout_mutation_blocked(ctx) { return }
+	if ctx.sem_hidden_overflow > 0 {
+		ctx.sem_hidden_overflow -= 1
+		return
+	}
+	if ctx.sem_hidden_depth <= 0 {
+		record_error(ctx, .Unbalanced)
+		return
+	}
+	ctx.sem_hidden_depth -= 1
+	ctx.sem_hidden = ctx.sem_hidden_stack[ctx.sem_hidden_depth]
+}
+
 // Scope_Mark snapshots the declaration-time scope stack depths of a Context
 // so an error boundary (e.g. a JS subtree or fallible sub-render) can cleanly
 // unwind leaked containers, key scopes, alpha/disabled/inert pushes, and
@@ -1043,6 +1109,9 @@ Scope_Mark :: struct {
 	inert:                Input_Channels,
 	inert_depth:          i32,
 	inert_overflow:       i32,
+	sem_hidden:           bool,
+	sem_hidden_depth:     i32,
+	sem_hidden_overflow:  i32,
 	select_group:         u32,
 }
 
@@ -1050,15 +1119,18 @@ Scope_Mark :: struct {
 // scope_unwind call within the same frame.
 scope_mark :: proc(ctx: ^Context) -> Scope_Mark {
 	m := Scope_Mark{
-		open_depth         = len(ctx.open),
-		key_saves_len      = len(ctx.key_saves),
-		top_alpha          = ctx.top_alpha,
-		top_alpha_depth    = ctx.top_alpha_depth,
-		top_alpha_overflow = ctx.top_alpha_overflow,
-		inert              = ctx.inert,
-		inert_depth        = ctx.inert_depth,
-		inert_overflow     = ctx.inert_overflow,
-		select_group       = ctx.select_group,
+		open_depth          = len(ctx.open),
+		key_saves_len       = len(ctx.key_saves),
+		top_alpha           = ctx.top_alpha,
+		top_alpha_depth     = ctx.top_alpha_depth,
+		top_alpha_overflow  = ctx.top_alpha_overflow,
+		inert               = ctx.inert,
+		inert_depth         = ctx.inert_depth,
+		inert_overflow      = ctx.inert_overflow,
+		sem_hidden          = ctx.sem_hidden,
+		sem_hidden_depth    = ctx.sem_hidden_depth,
+		sem_hidden_overflow = ctx.sem_hidden_overflow,
+		select_group        = ctx.select_group,
 	}
 	if len(ctx.frame_stack) > 0 {
 		f := &ctx.frame_stack[len(ctx.frame_stack)-1]
@@ -1105,6 +1177,9 @@ scope_unwind :: proc(ctx: ^Context, mark: Scope_Mark) -> int {
 	ctx.inert = mark.inert
 	ctx.inert_depth = mark.inert_depth
 	ctx.inert_overflow = mark.inert_overflow
+	ctx.sem_hidden = mark.sem_hidden
+	ctx.sem_hidden_depth = mark.sem_hidden_depth
+	ctx.sem_hidden_overflow = mark.sem_hidden_overflow
 	ctx.select_group = mark.select_group
 	return closed
 }

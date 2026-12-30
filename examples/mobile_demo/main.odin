@@ -1,8 +1,8 @@
 package main
 
 // mobile_demo — interactive Material 3 mobile widget showcase wired with:
-//   - `chiib:widgets/material3` (Material 3 theme/schemes and widgets) and
-//     `chiib:platform/mobile` (safe_area, Nav_Stack + predictive back)
+//   - `chiib:widgets/material3` (Material 3 theme/schemes, widgets, transitions)
+//     and `chiib:platform/mobile` (safe_area) + direct `ui.back_*` / `ui.transition_*`
 //   - `chiib:storage` (sandboxed atomic KV persistence across runs)
 //   - `chiib:inspect/remote` (live TCP JSON-RPC server inspectable from
 //     `tools/chiib-inspect --port <port> --token <token>`)
@@ -20,24 +20,42 @@ import ui "chiib:ui"
 import m3 "chiib:widgets/material3"
 import pm "chiib:platform/mobile"
 
+View :: enum u8 {
+	Home,
+	Detail,
+}
+
 State :: struct {
-	nav:          pm.Nav_Stack,
-	active_tab:  i32,
-	dark_mode:   bool,
-	seg_filter:  i32,
-	pick_idx:    i32,
-	pick_scroll: ui.Scroll_State,
-	feed_scroll: ui.Scroll_State,
-	sheet:       m3.Bottom_Sheet_State,
-	action_open: bool,
-	dialog_open: bool,
-	snackbar:    m3.Snackbar_State,
-	swipe_rows:  [4]m3.Swipe_Row_State,
-	saved_count: i64,
+	view:             View,
+	outgoing_view:    View,
+	nav_forward:      bool,
+	nav_tween:        ui.Tween,
+	predictive_back:  bool,
+	active_tab:       i32,
+	dark_mode:        bool,
+	seg_filter:       i32,
+	pick_idx:         i32,
+	pick_scroll:      ui.Scroll_State,
+	feed_scroll:      ui.Scroll_State,
+	sheet:            m3.Bottom_Sheet_State,
+	action_open:      bool,
+	dialog_open:      bool,
+	snackbar:         m3.Snackbar_State,
+	swipe_rows:       [4]m3.Swipe_Row_State,
+	saved_count:      i64,
 }
 
 g_state: State
 g_app: app.Context
+
+navigate_to :: proc(st: ^State, next: View, forward: bool) {
+	if st.view == next { return }
+	st.outgoing_view = st.view
+	st.view = next
+	st.nav_forward = forward
+	st.predictive_back = false
+	ui.tween_start(&st.nav_tween, m3.DURATION_MEDIUM_1)
+}
 
 persist_prefs :: proc(a: ^app.Context) {
 	st := app.state(a, State)
@@ -47,24 +65,16 @@ persist_prefs :: proc(a: ^app.Context) {
 	_ = stor.kv_set(store, "saved_count", st.saved_count)
 }
 
-build :: proc(a: ^app.Context, ctx: ^ui.Context) {
-	st := app.state(a, State)
-
-	theme := m3.default_theme()
-	scheme := m3.scheme_for(&theme.schemes, st.dark_mode)
-	route, _, _ := pm.nav_stack_step(ctx, &st.nav)
-
-	if m3.theme_scope(ctx, scheme) {
-		if ui.column_scope(ctx, ui.Options{
-			key = ui.key_from(0, "mobile_root"), width = ui.fill(), height = ui.fill(),
-			bg = scheme.background,
-		}) {
-			if route == "detail" {
+draw_view :: proc(a: ^app.Context, ctx: ^ui.Context, st: ^State, v: View) {
+	switch v {
+	case .Detail:
+		if ui.key_scope(ctx, "view_detail") {
+			if ui.column_scope(ctx, ui.Options{width = ui.fill(), height = ui.fill()}) {
 				if m3.top_bar(ctx, ui.key(ctx, "top"), "Item Detail", {show_back = true, subtitle = "Predictive-back enabled"}) {
-					_ = pm.nav_pop(&st.nav)
+					navigate_to(st, .Home, forward = false)
 				}
 				if ui.column_scope(ctx, ui.Options{width = ui.fill(), height = ui.grow(), pad = ui.dp_pad(ctx, 16), gap = ui.dp(ctx, 12)}) {
-					m3.text(ctx, "Pushed route inside Nav_Stack.", .Title_Large)
+					m3.text(ctx, "App-owned typed view with M3 transition.", .Title_Large)
 					m3.text(ctx, fmt.tprintf("Persisted counter: %d", st.saved_count))
 					if m3.button(ctx, ui.key(ctx, "inc"), "Increment & Save to chiib:storage", .Filled) {
 						st.saved_count += 1
@@ -76,7 +86,11 @@ build :: proc(a: ^app.Context, ctx: ^ui.Context) {
 						st.dialog_open = true
 					}
 				}
-			} else {
+			}
+		}
+	case .Home:
+		if ui.key_scope(ctx, "view_home") {
+			if ui.column_scope(ctx, ui.Options{width = ui.fill(), height = ui.fill()}) {
 				subtitle := ""
 				when ui.CHIIB_INSPECT {
 					if srv := remote.server(a); srv != nil {
@@ -92,7 +106,7 @@ build :: proc(a: ^app.Context, ctx: ^ui.Context) {
 							titles := [4]string{"Watchlist Sync", "Offline Cache", "Push Alerts", "Theme Engine"}
 							for title, i in titles {
 								r_clk, a_clk := m3.swipe_row(ctx, ui.key_i(ctx, "sr", u64(i)), title, "Archive", &st.swipe_rows[i], "Swipe left for action")
-								if r_clk { _ = pm.nav_push(&st.nav, "detail") }
+								if r_clk { navigate_to(st, .Detail, forward = true) }
 								if a_clk { m3.snackbar_show(&st.snackbar, ctx.now_ms, fmt.tprintf("Archived %s", title)) }
 							}
 							if m3.list_tile(ctx, ui.key(ctx, "t_sheet"), {
@@ -110,7 +124,7 @@ build :: proc(a: ^app.Context, ctx: ^ui.Context) {
 						}
 						if ui.row_scope(ctx, ui.Options{width = ui.fill(), height = ui.fit(), justify = .End}) {
 							if m3.fab(ctx, ui.key(ctx, "fab"), {icon = "+", label = "New"}) {
-								_ = pm.nav_push(&st.nav, "detail")
+								navigate_to(st, .Detail, forward = true)
 							}
 						}
 					case 1:
@@ -129,8 +143,55 @@ build :: proc(a: ^app.Context, ctx: ^ui.Context) {
 				}
 				_ = m3.bottom_bar(ctx, ui.key(ctx, "bot"), nav_items, &st.active_tab)
 			}
+		}
+	}
+}
 
-			// Modals & snackbar
+build :: proc(a: ^app.Context, ctx: ^ui.Context) {
+	st := app.state(a, State)
+
+	theme := m3.default_theme()
+	scheme := m3.scheme_for(&theme.schemes, st.dark_mode)
+
+	if m3.theme_scope(ctx, scheme) {
+		if pm.safe_area_scope(ctx, pm.SAFE_ALL, ui.key_from(0, "mobile_root"), scheme.background) {
+			// Compute transition state: live predictive-back gesture takes priority
+			// while on Detail with no modal overlay open; otherwise step nav_tween.
+			has_overlay := st.sheet.open || st.action_open || st.dialog_open
+			back_p, back_live := ui.back_progress(ctx)
+			t_active := false
+			spec := ui.Transition_Spec{outgoing = ui.POSE_IDENTITY, incoming = ui.POSE_IDENTITY}
+			outgoing_v := st.outgoing_view
+			incoming_v := st.view
+
+			if st.view == .Detail && !has_overlay && back_live {
+				t_active = true
+				outgoing_v = .Detail
+				incoming_v = .Home
+				spec = m3.transition_predictive_back(back_p)
+			} else if tw_t, tw_act := ui.tween_step(ctx, &st.nav_tween); tw_act {
+				t_active = true
+				eased := m3.ease_standard(tw_t)
+				if st.predictive_back {
+					spec = m3.transition_predictive_back(eased)
+				} else {
+					spec = m3.transition_shared_axis_x(eased, forward = st.nav_forward, distance = ui.dp(ctx, 30))
+				}
+			}
+
+			if ui.transition_scope(ctx, {width = ui.fill(), height = ui.grow()}) {
+				if t_active {
+					for side in ui.transition_sides(spec.order) {
+						if ui.transition_layer(ctx, side, spec, active = true) {
+							draw_view(a, ctx, st, side == .Outgoing ? outgoing_v : incoming_v)
+						}
+					}
+				} else {
+					draw_view(a, ctx, st, st.view)
+				}
+			}
+
+			// Modals & snackbar (consume back before screen-level back)
 			if m3.bottom_sheet_scope(ctx, ui.key(ctx, "bs"), &st.sheet) {
 				m3.text(ctx, "Material 3 Bottom Sheet", .Title_Large)
 				m3.text(ctx, "Drag the handle down or tap the dimmed scrim to dismiss.")
@@ -155,20 +216,31 @@ build :: proc(a: ^app.Context, ctx: ^ui.Context) {
 			if m3.snackbar(ctx, ui.key(ctx, "sb"), &st.snackbar, 76) {
 				if st.saved_count > 0 { st.saved_count -= 1; persist_prefs(a) }
 			}
+
+			// App-level back handling runs after overlays.
+			if st.view == .Detail {
+				if ui.back_take(ctx) {
+					st.outgoing_view = .Detail
+					st.view = .Home
+					st.nav_forward = false
+					st.predictive_back = true
+					ui.tween_start(&st.nav_tween, m3.DURATION_SHORT_4, from = back_p, to = 1)
+				} else {
+					_ = ui.back_cancelled(ctx)
+				}
+			}
 		}
 	}
 }
 
 setup :: proc(a: ^app.Context) {
-	st := app.state(a, State)
 	logging.install(a)
-	pm.nav_stack_init(&st.nav, "home", a.allocator)
 	app.on_deinit(a, proc(a: ^app.Context, _: rawptr) {
 		st := app.state(a, State)
 		m3.snackbar_destroy(&st.snackbar)
-		pm.nav_stack_destroy(&st.nav)
 	})
 
+	st := app.state(a, State)
 	if _, err := stor.install(a, {
 		root_dir    = "/tmp/chiib-mobile-demo",
 		namespace   = "demo",

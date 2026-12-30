@@ -7,7 +7,7 @@
 | `ui` | Frame tree (32-byte `#align(8)` entity cores + component streams), declaration, four-pass layout, input routing, focus, scroll/vlist/vgrid, selection, find, anim store, draw-list walk, semantic emission | Platform types, GPU types, foreign imports |
 | `widgets` | Generic/desktop widget kit (buttons, inputs, rich editor, tables, trees, charts, log viewer, combobox, command palette, modals, toasts) on top of `ui` only | Window/GPU state, foreign imports |
 | `widgets/material3` | Material 3 design system: `Theme`/`Color_Scheme`/`Color_Schemes`, default M3 typography/shapes, theme/color/seed scopes, exact HCT/CAM16 `Scheme_Variant` generator (`scheme_from_seed`, `Scheme_Source`), Material Theme Builder JSON import/generator, and M3-owned widgets (`text`, `button`, `toggle`, `divider`, `badge`, top/bottom bars, sheets, dialogs, pickers, etc.) built on `ui` only | Generic `widgets` imports, window/GPU state, foreign imports |
-| `platform/mobile` | Shared mobile platform helpers: safe-area scope and `Nav_Stack` with predictive-back handling | Design-system widget code, window/GPU state, foreign imports |
+| `platform/mobile` | Shared mobile platform helpers: safe-area scope | Design-system widget code, window/GPU state, foreign imports |
 | `render` | 32-byte tagged `Cmd` wire format + side tables, clip entries, mailbox types | GPU calls, handles |
 | `text` | HarfBuzz/FreeType shaping, glyph atlas, caches, measure, line breaking, Linux Fontconfig & Android `AFontMatcher` + system-font fallback discovery | Platform types in `api.odin` |
 | `buffer` | Rope `Document` for the editor | Rendering |

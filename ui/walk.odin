@@ -46,31 +46,53 @@ walk :: proc(ctx: ^Context) {
 	walk_resolve_state(ctx, tt, walk_start, walk_end)
 	emit_sem_entries(ctx, tt, walk_start, walk_end)
 
-	// stable counting sort by (z, level), preorder within each bucket
+	// stable counting sort by (z, level), preorder within each bucket;
+	// Isolate_Z subtrees sort locally and paint atomically at their own (z, level).
 	resize(&ctx.walk_order, n)
+	walk_emit_range(ctx, tt, walk_start, walk_end, 0)
+}
+
+@(private = "file")
+walk_emit_range :: proc(ctx: ^Context, tt: ^Frame_Tree, start, end: i32, off: int) {
+	if start >= end { return }
 	counts: [512]i32
-	for i in int(walk_start)..<int(walk_end) {
+	m := 0
+	i := start
+	for i < end {
 		level := node_flag(&tt.nodes[i], .Level_Lift) ? 1 : 0
 		b := int(tt.zs[i]) * 2 + level
 		counts[b] += 1
+		m += 1
+		if node_flag(&tt.nodes[i], .Isolate_Z) && tt.ends[i] > i {
+			i = min(tt.ends[i], end)
+		} else {
+			i += 1
+		}
 	}
 	pos: [512]i32
-	acc: i32 = 0
+	acc := i32(off)
 	for b in 0..<512 {
 		pos[b] = acc
 		acc += counts[b]
 	}
-	out_n: int = 0
-	for i in int(walk_start)..<int(walk_end) {
+	i = start
+	for i < end {
 		level := node_flag(&tt.nodes[i], .Level_Lift) ? 1 : 0
 		b := int(tt.zs[i]) * 2 + level
-		ctx.walk_order[int(pos[b])] = i32(i)
+		ctx.walk_order[int(pos[b])] = i
 		pos[b] += 1
-		out_n += 1
+		if node_flag(&tt.nodes[i], .Isolate_Z) && tt.ends[i] > i {
+			i = min(tt.ends[i], end)
+		} else {
+			i += 1
+		}
 	}
-
-	for oi in 0..<out_n {
-		emit_node(ctx, tt, ctx.walk_order[oi])
+	for oi in off..<off + m {
+		idx := ctx.walk_order[oi]
+		emit_node(ctx, tt, idx)
+		if node_flag(&tt.nodes[idx], .Isolate_Z) && tt.ends[idx] > idx + 1 {
+			walk_emit_range(ctx, tt, idx + 1, min(tt.ends[idx], end), off + m)
+		}
 	}
 }
 
@@ -138,7 +160,7 @@ walk_resolve_state :: proc(ctx: ^Context, tt: ^Frame_Tree, start, end: i32) {
 		// so a clipping container's drop shadow is not sliced by its own rect.
 		ctx.walk_outer_clip[i] = cur_clip_idx
 		if mode == .Local || mode == .Bound {
-			own := node_clip_entry(tt, i32(i))
+			own := clip_transform_axis_aligned(node_clip_entry(tt, i32(i)), cur_xform)
 			inter := clip_intersect(cur_clip, own, cur_clip_idx != r.NO_CLIP)
 			if cur_clip_idx == r.NO_CLIP || !clip_equal(inter, cur_clip) {
 				eff := r.cmdlist_push_clip(cl, inter)
@@ -163,14 +185,16 @@ walk_resolve_state :: proc(ctx: ^Context, tt: ^Frame_Tree, start, end: i32) {
 	}
 }
 
-// node_paint_xform composes one node's own squish/rotation decor
-// (identity when undecorated). Squish clamps to [0, 0.95] so the
-// scale stays positive (inverse cull math assumes it; backends get a
-// well-formed matrix either way).
+// node_paint_xform composes one node's own paint transform decor
+// (identity when undecorated): translate ∘ scale_about(pivot) ∘ rotate_about(center).
+// Scale stays positive (>= 0.01) so inverse cull math remains well-formed.
 node_paint_xform :: proc(tt: ^Frame_Tree, idx: i32) -> r.Xform {
 	wd := node_walk_decor(tt, idx)
 	if wd == nil { return r.xform_identity() }
-	if wd.rotation == 0 && wd.squish == 0 { return r.xform_identity() }
+	has_off := wd.paint_offset.x != 0 || wd.paint_offset.y != 0 ||
+		wd.paint_offset_frac.x != 0 || wd.paint_offset_frac.y != 0
+	has_scale := wd.paint_scale != 0 || wd.squish != 0
+	if wd.rotation == 0 && !has_scale && !has_off { return r.xform_identity() }
 	rect := tt.rects[idx]
 	cx := f32(rect.x) + f32(rect.w) * 0.5
 	cy := f32(rect.y) + f32(rect.h) * 0.5
@@ -178,20 +202,51 @@ node_paint_xform :: proc(tt: ^Frame_Tree, idx: i32) -> r.Xform {
 	if wd.rotation != 0 {
 		x = r.xform_rotate_about(cx, cy, wd.rotation)
 	}
-	if wd.squish != 0 {
-		sq := clamp(wd.squish, 0, 0.95)
-		px, py := cx, cy
-		switch wd.squish_at {
-		case .TopLeft: px, py = f32(rect.x), f32(rect.y)
-		case .TopRight: px, py = f32(rect.x + rect.w), f32(rect.y)
-		case .BottomLeft: px, py = f32(rect.x), f32(rect.y + rect.h)
-		case .BottomRight: px, py = f32(rect.x + rect.w), f32(rect.y + rect.h)
-		case .Center:
+	if has_scale {
+		eff_scale: f32 = 1.0
+		if wd.paint_scale > 0 {
+			eff_scale *= max(wd.paint_scale, f32(0.01))
 		}
-		// squish is outer: scale ∘ rotation
-		x = r.xform_compose(r.xform_scale_about(px, py, 1 - sq), x)
+		if wd.squish != 0 {
+			eff_scale *= 1.0 - clamp(wd.squish, 0, 0.95)
+		}
+		if eff_scale != 1.0 {
+			px, py := cx, cy
+			switch wd.squish_at {
+			case .TopLeft: px, py = f32(rect.x), f32(rect.y)
+			case .TopRight: px, py = f32(rect.x + rect.w), f32(rect.y)
+			case .BottomLeft: px, py = f32(rect.x), f32(rect.y + rect.h)
+			case .BottomRight: px, py = f32(rect.x + rect.w), f32(rect.y + rect.h)
+			case .Center:
+			}
+			x = r.xform_compose(r.xform_scale_about(px, py, eff_scale), x)
+		}
+	}
+	if has_off {
+		dx := f32(wd.paint_offset.x) + f32(wd.paint_offset_frac.x) * f32(rect.w)
+		dy := f32(wd.paint_offset.y) + f32(wd.paint_offset_frac.y) * f32(rect.h)
+		if dx != 0 || dy != 0 {
+			x = r.xform_compose(r.xform_translate(dx, dy), x)
+		}
 	}
 	return x
+}
+
+// clip_transform_axis_aligned maps an axis-aligned clip entry through `xf`
+// when `xf` has no rotation or shear (`b == 0 && c == 0`).
+clip_transform_axis_aligned :: proc(e: r.ClipEntry, xf: r.Xform) -> r.ClipEntry {
+	if r.xform_is_identity(xf) || xf.b != 0 || xf.c != 0 { return e }
+	out := e
+	x0 := xf.a * e.rect[0] + xf.tx
+	y0 := xf.d * e.rect[1] + xf.ty
+	x1 := xf.a * (e.rect[0] + e.rect[2]) + xf.tx
+	y1 := xf.d * (e.rect[1] + e.rect[3]) + xf.ty
+	out.rect = {min(x0, x1), min(y0, y1), abs(x1 - x0), abs(y1 - y0)}
+	if out.kind == .RRect {
+		s := min(abs(xf.a), abs(xf.d))
+		for k in 0..<4 { out.radii[k] = e.radii[k] * s }
+	}
+	return out
 }
 
 xform_hash :: proc(x: r.Xform) -> u64 {
@@ -810,6 +865,7 @@ emit_custom_draw :: proc(ctx: ^Context, tt: ^Frame_Tree, idx: i32, ce: ^Custom_E
 	dl.clip_idx = clip_idx
 	dl.has_clip = clip_idx != r.NO_CLIP && clip_idx >= 0 && int(clip_idx) < len(cl.clips)
 	if dl.has_clip { dl.clip = cl.clips[clip_idx] }
+	dl.base_xform = xf
 	dl.xform = xf
 	dl.alpha = alpha
 	dl.layer = 0
@@ -825,6 +881,7 @@ emit_custom_draw :: proc(ctx: ^Context, tt: ^Frame_Tree, idx: i32, ce: ^Custom_E
 		dl.clip_idx = clip_idx
 		dl.has_clip = clip_idx != r.NO_CLIP && clip_idx >= 0 && int(clip_idx) < len(cl.clips)
 		if dl.has_clip { dl.clip = cl.clips[clip_idx] } else { dl.clip = {} }
+		dl.base_xform = xf
 		dl.xform = xf
 		dl.alpha = alpha
 		dl.layer = 0

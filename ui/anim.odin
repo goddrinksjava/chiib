@@ -176,6 +176,63 @@ spring_from :: proc(ctx: ^Context, key: u64, from, target, stiffness, damping_ra
 	return e.current
 }
 
+// Tween is an app-owned linear progress clock in [0, 1] for duration-based
+// transitions. Feed `t` through an easing proc (e.g. `m3.ease_standard`) or
+// use directly. Reversing `target` (1 -> 0) supports predictive-back cancel.
+Tween :: struct {
+	t:           f32,
+	target:      f32,
+	duration_ms: f32,
+	active:      bool,
+}
+
+// tween_start begins a tween from `from` to `to` over `duration_ms`.
+tween_start :: proc(tw: ^Tween, duration_ms: f32, from: f32 = 0, to: f32 = 1) {
+	if tw == nil { return }
+	tw.t = clamp(from, 0, 1)
+	tw.target = clamp(to, 0, 1)
+	tw.duration_ms = duration_ms
+	tw.active = tw.t != tw.target
+}
+
+// tween_reverse redirects a tween from its current `t` toward `target` over
+// `duration_ms` (full-range duration; remaining time scales with distance).
+tween_reverse :: proc(tw: ^Tween, target: f32, duration_ms: f32) {
+	if tw == nil { return }
+	tw.target = clamp(target, 0, 1)
+	tw.duration_ms = duration_ms
+	tw.active = tw.t != tw.target
+}
+
+// tween_step advances `tw` using `ctx.dt_ms` and `ctx.motion_scale`, scheduling
+// `wake_next_frame` only while active. Snaps immediately to `target` when
+// `ctx.motion_scale <= 0` or `duration_ms <= 0`.
+tween_step :: proc(ctx: ^Context, tw: ^Tween) -> (t: f32, active: bool) {
+	if tw == nil { return 0, false }
+	if !tw.active { return tw.t, false }
+	scale := ctx != nil ? ctx.motion_scale : 1.0
+	if !(scale > 0) || !(tw.duration_ms > 0) {
+		tw.t = tw.target
+		tw.active = false
+		return tw.t, false
+	}
+	dt := ctx != nil ? f32(ctx.dt_ms) : 0
+	if dt > 0 {
+		step := dt / (tw.duration_ms * scale)
+		if tw.target > tw.t {
+			tw.t = min(tw.t + step, tw.target)
+		} else {
+			tw.t = max(tw.t - step, tw.target)
+		}
+	}
+	if tw.t == tw.target {
+		tw.active = false
+	} else if ctx != nil {
+		wake_next_frame(ctx)
+	}
+	return tw.t, tw.active
+}
+
 // Shared open-addressed keyed store helpers used by both anims and ix_state.
 @(private)
 store_hash :: proc(key: u64) -> u64 {

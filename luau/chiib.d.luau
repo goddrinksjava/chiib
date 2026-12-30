@@ -920,12 +920,6 @@ via M3 springs.
 declare platform: {
 	--- Wraps content in the current OS safe-area insets.
 	safe_area: (opts: SafeAreaOpts, body: () -> ()) -> (),
-	--- Steps mobile predictive-back handling; returns (route, depth, can_pop).
-	nav_step: () -> (string, number, boolean),
-	--- Pushes a route onto the navigation stack.
-	nav_push: (route: string) -> boolean,
-	--- Pops the top route from the navigation stack.
-	nav_pop: () -> boolean,
 }
 
 export type PluginErrorKind =

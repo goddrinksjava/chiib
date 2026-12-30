@@ -1,0 +1,270 @@
+# Now in Android replication — handoff
+
+This document records (1) the navigation/transition design that replaces
+`Nav_Stack` (**implemented**), and (2) the gap analysis for replicating the Now
+in Android app's feature set on chiib.
+
+## Part 1 — Navigation changes
+
+### Direction
+
+- **No navigator, router, NavHost, route strings, route table, or framework-owned
+  back stack.**
+- **Views are app-owned typed data** (e.g. an app-defined `View` tagged union or
+  enum + payload). App state owns the current view, optional outgoing snapshot,
+  transition progress `t: f32`, and back target.
+- Passing a value into a view = payload in the union/struct. Returning a value
+  after closing = app-owned `Result(T)` / `Maybe(T)` slot (clear before open,
+  callee sets + closes, caller consumes) or a typed callback with user pointer;
+  not a framework navigation concept.
+- Pop-to-view = app assigns the target (flat state) or truncates its own
+  `[dynamic]View` history until a predicate/tag matches. Apps may keep history
+  only if they want chained detail navigation; nothing in the framework requires
+  a stack.
+- Now in Android itself barely needs navigation results: bookmarks, follows,
+  theme, onboarding, search query, etc. are shared app data. Result slots are
+  for generic pickers/dialogs.
+
+### Back handling
+
+- Keep the existing `ui` predictive-back primitives only:
+  - `ui.back_progress(ctx) -> (progress, active)` — non-consuming peek.
+  - `ui.back_take(ctx) -> bool` — consumes `Back_Commit`, wakes one settle frame.
+  - `ui.back_cancelled(ctx) -> bool` — consumes `Back_Cancel`, wakes one settle
+    frame.
+- Overlay dismissal is just: `if ui.back_take(ctx) { overlay.open = false }`.
+  Material 3 dialogs/sheets/menus/nav drawer already do this internally.
+- Ordering rule: overlays/transient layers consume back before screen/selection
+  back; app-level back handling runs after overlays. Never put a back-consuming
+  stack step ahead of overlays.
+- Predictive-back-driven transitions write `t` from `ui.back_progress`, finish
+  with `back_take`, and reverse with `back_cancelled`. If UI derives its visuals
+  directly from `back_progress`, cancel is automatic; `back_cancelled` is needed
+  when latched transition state must tween back or clean up.
+- Root back policy (leave app) remains app-owned.
+
+### Removal footprint
+
+- Delete `platform/mobile/nav_stack.odin`; keep `platform/mobile/safe_area.odin`.
+- `examples/mobile_demo`: replace `Nav_Stack` with app-owned view/screen state
+  and direct `ui.back_*` handling; keep safe-area/storage/inspector demo.
+- `luau/std/mobile.odin` + `luau/chiib.d.luau` + `docs/luau.md`: remove
+  `platform.nav_step`, `nav_push`, `nav_pop`; keep `platform.safe_area`; Luau
+  apps own screen state in scripts.
+- `widgets/material3/material3_mobile_test.odin`: remove/replace the
+  `Nav_Stack` test; keep safe-area/widget tests.
+- Update references in `README.md`, `docs/architecture.md`,
+  `examples/mobile_demo/README.md`, `examples/mobile_demo/main.odin` comments.
+- Keep `platform/mobile` in `tools/maint/check.odin`.
+
+### Transition rendering: `transition_scope` & `transition_layer`
+
+Stateless lexical-scope presentation primitives — no retained state, timing,
+callbacks, or view ownership; the app owns `t`, the outgoing/incoming
+snapshots, and view key scopes.
+
+```odin
+Transition_Side :: enum u8 { Outgoing, Incoming }
+
+Transition_Order :: enum u8 {
+    Incoming_Above, // zero default — push
+    Outgoing_Above, // pop/reveal
+}
+
+Transition_Pose :: struct {
+    alpha:       f32,       // 0..1 (POSE_IDENTITY has 1)
+    offset:      Vec2,      // px translation
+    offset_frac: Vec2,      // fraction of layer's solved size ({1, 0} = full width)
+    scale:       f32,       // 0 or 1 = identity; >0 scales about `origin`
+    origin:      Squish_At, // .Center default
+}
+
+Transition_Spec :: struct {
+    outgoing: Transition_Pose,
+    incoming: Transition_Pose,
+    order:    Transition_Order,
+}
+```
+
+Usage:
+
+```odin
+spec := m3.transition_shared_axis_x(m3.ease_standard(tw.t), forward = is_push)
+
+if ui.transition_scope(ctx, {width = ui.fill(), height = ui.fill()}) {
+    if active {
+        for side in ui.transition_sides(spec.order) {
+            if ui.transition_layer(ctx, side, spec) {
+                draw_view(ctx, side == .Outgoing ? app.outgoing : app.current, app)
+            }
+        }
+    } else {
+        draw_view(ctx, app.current, app)
+    }
+}
+```
+
+Finalized design contracts:
+
+- **Lexical scopes, no proc pointers**: no callbacks, no `rawptr`, no `_poly`
+  twin, and no `Transition_Effect_Proc` function pointers. Effects are pure
+  functions (`(t: f32, ...) -> ui.Transition_Spec`) evaluated directly into
+  plain value structs, so presets are trivially tweakable inline and bind 1:1
+  to Luau / C-ABI without shims.
+- **`t` convention**: `0` = outgoing fully visible, `1` = incoming fully
+  visible. App eases `t` before calling a preset; the scope/layer does no
+  easing or timing.
+- **Sizing & clip**: `ui.transition_scope(ctx, opts: Options = {})` takes
+  normal `ui.Options`, defaulting `.Unset` width/height to `fill()`, `layout =
+  .Overlay`, and `clip = .Local`.
+- **Layer behavior (`ui.transition_layer(ctx, side, spec, active = true)`)**:
+  - When `active == false`: transparent pass-through for `.Incoming` (no inert,
+    no `Sem_Hidden`, no paint transform, no extra key scope).
+  - When `active == true`: wraps both layers in `ui.inert_scope(ctx, true)`,
+    wraps `.Outgoing` in `ui.sem_hidden_scope(ctx, true)`, applies
+    `alpha_scope(ctx, pose.alpha)`, and opens a fill/fill `.Overlay` container
+    with `isolate_z = true` and `paint_offset` / `paint_offset_frac` /
+    `paint_scale` / `squish_at`.
+- **Stacking-context isolation (`Options.isolate_z`, `Node_Flag.Isolate_Z`)**:
+  opt-in stacking context (default `false` so inline `Layer.Popover` /
+  `Layer.Tooltip` / `Layer.Modal` widgets still escape normal layout containers).
+  `transition_layer` sets `isolate_z = true` so `walk` paints each layer's
+  entire subtree as one atomic unit at its own `(z, level)` (internally sorted
+  by its own `(z, level)`), preventing `z > 0` / `Layer.Raised` descendants
+  from bleeding across sibling layers. `z` remains `u8`.
+- **Key contract**: `transition_layer` does **not** inject a synthetic key
+  scope. Each view must wrap itself in its own `ui.key_scope` /
+  `ui.key_scope_i` (documented in doc comments). Both outgoing and incoming
+  therefore keep 100% key continuity (`vlist`/`scroll` `last_rect`, `ui.anim` /
+  `ui.spring`, and predictive-back cancel) with zero 1-frame glitches and zero
+  collisions.
+- **Semantics suppression**: `Node_Flag.Sem_Hidden` (0 bytes added to 32-byte
+  `Node`) + `ui.push_sem_hidden` / `ui.sem_hidden_scope` (tracked in
+  `Scope_Mark` / `scope_unwind`), skipped in `emit_sem_entries`.
+- **Focus / IME**: no forced clear inside `transition_layer`. Existing
+  `arbitrate_focus` + `resolve_ime` already auto-clear focus/IME when the
+  focused key isn't in the incoming view and suppress keyboard input while
+  `Inert_Keyboard`. Leaving it app-owned allows pre-focusing an incoming field
+  (e.g. Search); for same-key transitions, the app calls `ui.set_focus(ctx, 0);
+  ui.ime_unfocus(ctx)` on commit.
+- **Paint transforms & clip-under-transform**:
+  - Add `paint_offset: Vec2`, `paint_offset_frac: Vec2`, and `paint_scale: f32`
+    (`0` = 1.0 identity; `> 0` clamped `>= 0.01`, reuses `squish_at` pivot) to
+    `Options` and sparse `Walk_Decor` (0 bytes on undecorated nodes).
+  - Fix `ui/walk.odin` (`walk_resolve_state`) and `ui/draw_list.odin`
+    (`dl_push_clip`) so axis-aligned child clips (`b == 0 && c == 0`) are
+    transformed by `cur_xform` before intersecting with `cur_clip`.
+- **Timing & `ui.Tween`**: app-owned `ui.Tween` + `ui.tween_step(ctx, &tw)` in
+  `ui/anim.odin` (linear `t` in `[0, 1]` over `duration_ms`, reversible target
+  `0` or `1` for predictive-back cancel, snaps when `ctx.motion_scale == 0`,
+  wakes next frame only while moving). Third-view interruption is app-owned
+  (canonical pattern: snap `outgoing = current`, set `current = next`, restart
+  tween from `0`).
+- **Material 3 presets (`widgets/material3/transition.odin`)**:
+  `transition_shared_axis_x`, `transition_fade_through`,
+  `transition_slide_push`, `transition_slide_pop`,
+  `transition_predictive_back`.
+
+## Part 2 — Now in Android replication: scope and gaps
+
+Assuming "replicate Now in Android" means the app's feature set — For You feed,
+Interests, Bookmarks, Search, Topic/Article detail, Onboarding, Settings/theme,
+offline sync, notifications, adaptive navigation — chiib already covers most of
+the UI/runtime side. The real gaps are below.
+
+### Already covered
+
+- **Material 3**: theme/schemes, HCT/Monet dynamic color, contrast,
+  typography/shapes/motion scopes, `text_field`, `toggle`/checkbox/radio, chips,
+  `search_bar`, `top_bar`, `bottom_bar`, `nav_rail`, `nav_drawer`, `list_tile`,
+  `card`, `tabs`, `menu`, `dialog`, `bottom_sheet`, `action_sheet`, `swipe_row`,
+  `pull_to_refresh`, `snackbar`, `progress`, `badge`, `divider`, icons via
+  `chiib-icons` (Lucide).
+- **Mobile/runtime basics**: `platform/mobile` safe-area scope, IME/edge-to-edge
+  insets, config-change preservation, predictive-back event primitives
+  (`ui.back_progress`/`back_take`/`back_cancelled`), `ui.transition_scope` /
+  `ui.transition_layer` + `ui.Tween` + Material 3 transition presets.
+- **Lists/scroll**: `ui.vlist` (vertical, measured heights), `ui.vgrid`, touch
+  fling/overscroll, `wrap_row`.
+- **Data plumbing**: `storage` sandboxed KV + files (atomic writes, quotas);
+  `http` async calls, JSON codecs, interceptors, retry, cookies, TLS,
+  WebSockets, bounded dispatcher + wake hook.
+- **Images/text**: PNG/JPEG + Android `AImageDecoder` (WebP/HEIF), SVG/Lottie,
+  mip/color pipeline; HarfBuzz/FreeType shaping, custom fonts from bytes,
+  emoji/COLR v1.
+- **App runtime/Android**: `app.Context` typed services + state roots +
+  lifecycle hooks/installers, Android Activity/JNI host, Vulkan renderer, APK
+  builder with `assets/` and custom `AndroidManifest.xml`.
+- **Dev tools**: headless tests, semantics tree, hot reload, remote inspector.
+
+### What's missing
+
+1. **Structured data layer + search**
+   `chiib:storage` is KV + files only. There is no relational DB, query/index
+   layer, transactions, migrations, or full-text search. NiA's Room model (news,
+   topics, cross-refs, bookmarks, FTS search) needs either an embedded SQLite
+   binding or a purpose-built store/index on top of `storage` (plus a typed
+   preferences/migration wrapper over KV for DataStore equivalents).
+
+2. **Background sync / scheduling**
+   HTTP is async while the process is alive, but there is no
+   WorkManager/JobScheduler equivalent: no persistent periodic/expedited jobs,
+   constraints (network/charging), retry/backoff, or work that survives process
+   death. Connectivity is a one-shot snapshot (`device_info`) with no change
+   callback. For full NiA offline-first sync you need a scheduler/worker service
+   and a network monitor.
+
+3. **Android capability wiring and notifications**
+   `chiib:capabilities` defines hooks for notifications/share/haptics/
+   permissions/intents/etc., but `chiib:shell` does not install Android hooks
+   into `ChiibBridge`/JNI yet, so most return fallback/`Unsupported_Platform`
+   unless the app wires them. The Java bridge also lacks NiA notification
+   behavior: notification channels/importance, tap `PendingIntent` → deep
+   link, grouping, background posting with app context, and `delay_ms`
+   handling. Default manifest also lacks `INTERNET` / `POST_NOTIFICATIONS` (can
+   be added via custom manifest).
+
+4. **Deep links / intent delivery**
+   You can declare intent filters in a custom manifest, but `ChiibActivity`
+   never reads the launch `Intent` or implements `onNewIntent`, so URIs are
+   never passed to native. There is also no route/URI matcher or deep-link
+   table (app-level mapping from URL to typed view + back anchor is sufficient;
+   no framework router).
+
+5. **Adaptive layout beyond basics**
+   `window_size_class` exists, but there is no adaptive scaffold
+   (`NavigationSuiteScaffold`-style bottom bar/rail/drawer switching),
+   list-detail/two-pane helper, scroll-aware/collapsing top app bar, or
+   horizontal lazy list/pager/carousel (`vlist`/`vgrid` are vertical-only;
+   horizontal scroll can host a non-virtualized row).
+
+6. **Async image loading**
+   Decoding is synchronous. There is no ImageLoader/Coil equivalent: background
+   decode, memory/disk LRU cache, request dedup/cancellation, placeholder/error
+   states, and UI-thread texture upload. You have the decoders and
+   `shell_texture_register`, but the loader/cache layer must be built for remote
+   news images.
+
+7. **Process-death state restoration**
+   Rotation/config changes are handled in-place, and prefs can be persisted
+   manually via `storage`, but `ChiibActivity` has no `onSaveInstanceState`/
+   Bundle handoff or framework saved-state helper. View state, onboarding
+   state, theme, etc. are lost if the process is killed unless manually
+   persisted and restored.
+
+8. **Android accessibility**
+   `ui.sem` emits semantic roles/states/actions (and desktop Wayland has
+   AT-SPI2), but `ChiibView` has no `AccessibilityNodeProvider`/delegate bridge,
+   so TalkBack cannot inspect or drive the app.
+
+9. **APK resources, icon, splash, localization**
+   `dev/android_apk.odin` links the manifest with `aapt2` but compiles/packages
+   no `res/`. Missing: adaptive launcher icon, theme/splash XML, notification
+   small-icon resources, string resources/localization/formatting (dates,
+   pluralization, per-app language). `assets/` works, so bundled JSON/fonts are
+   fine. Icon fidelity also differs: Lucide vs Material Symbols.
+
+10. **Mobile test/benchmark infrastructure**
+    Headless unit/semantic tests and inspector exist, but there is no Android
+    instrumented/screenshot test harness or Baseline Profiles/Macrobenchmark
+    setup. Real-world mobile benchmarks are already an explicit roadmap item.

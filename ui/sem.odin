@@ -247,7 +247,7 @@ emit_sem_entries :: proc(ctx: ^Context, tt: ^Frame_Tree, root, end: i32) {
 		if di >= len(tt.sem_decls) || tt.sem_decls[di].node != i32(i) { continue }
 		d := tt.sem_decls[di]
 		n := &tt.nodes[i]
-		if n.key == 0 || node_flag(n, .Hidden) { continue }
+		if n.key == 0 || node_flag(n, .Hidden) || node_flag(n, .Sem_Hidden) { continue }
 		entry := Sem_Entry{
 			key = n.key,
 			parent_idx = len(stack^) > 0 ? stack^[len(stack^)-1].idx : -1,

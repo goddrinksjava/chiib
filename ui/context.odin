@@ -181,11 +181,16 @@ Context :: struct {
 	extensions:        [dynamic]Context_Extension_Slot,
 
 	// build-time input suppression stack (push_inert / pop_inert)
-	inert:             Input_Channels,
-	inert_depth:       i32,
-	inert_overflow:    i32,
-	inert_stack:       [8]Input_Channels,
-	top_alpha:         f32,
+	inert:               Input_Channels,
+	inert_depth:         i32,
+	inert_overflow:      i32,
+	inert_stack:         [8]Input_Channels,
+	// build-time semantic suppression stack (push_sem_hidden / pop_sem_hidden)
+	sem_hidden:          bool,
+	sem_hidden_depth:    i32,
+	sem_hidden_overflow: i32,
+	sem_hidden_stack:    [8]bool,
+	top_alpha:           f32,
 	top_alpha_depth:   i32,
 	top_alpha_overflow: i32,
 	top_alpha_stack:   [4]f32,
@@ -349,6 +354,9 @@ begin_frame :: proc(ctx: ^Context, avail_size: Vec2, scale: f32, now_ms: i64) {
 	ctx.inert = {}
 	ctx.inert_depth = 0
 	ctx.inert_overflow = 0
+	ctx.sem_hidden = false
+	ctx.sem_hidden_depth = 0
+	ctx.sem_hidden_overflow = 0
 	ctx.top_alpha = 1.0
 	ctx.top_alpha_depth = 0
 	ctx.top_alpha_overflow = 0

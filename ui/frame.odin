@@ -40,6 +40,7 @@ Frame_Tree :: struct {
 	debug_nodes:   [dynamic]Debug_Node_Info, // sparse dev debug names/locations (CHIIB_INSPECT)
 	profile_spans: [dynamic]Profile_Span,    // frame-local profile spans (CHIIB_INSPECT)
 	profile_overflow: u32,                   // dropped spans past depth/count cap
+	has_isolate_z: bool,                     // true iff any node in this tree sets .Isolate_Z
 }
 
 Container_Entry :: struct {
@@ -63,9 +64,12 @@ Walk_Decor :: struct {
 	shadow_blur:  Px,
 	shadow_dy:    Px,
 	shadow_dx:    Px,
-	rotation:     f32, // radians about rect center (y-down); 0 = none
-	squish:       f32, // 0..1 shrink at paint (scale = 1 - squish); 0 = none
-	squish_at:    Squish_At,
+	rotation:          f32, // radians about rect center (y-down); 0 = none
+	squish:            f32, // 0..1 shrink at paint (scale = 1 - squish); 0 = none
+	squish_at:         Squish_At,
+	paint_offset:      Vec2, // paint-only translation in physical px; {0,0} = none
+	paint_offset_frac: Vec2, // paint-only translation as fraction of node solved size; {0,0} = none
+	paint_scale:       f32, // paint-only uniform scale about squish_at; 0 = 1.0 (none), >0 clamped >= 0.01
 }
 
 // Pos_Decor is the position/input half (floats, fixed positions).
@@ -363,4 +367,5 @@ reset_tree :: proc(t: ^Frame_Tree) {
 	clear(&t.debug_nodes)
 	clear(&t.profile_spans)
 	t.profile_overflow = 0
+	t.has_isolate_z = false
 }

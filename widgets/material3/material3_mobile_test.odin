@@ -39,38 +39,47 @@ test_safe_area_and_scaffold_bars :: proc(t: ^testing.T) {
 }
 
 @(test)
-test_nav_stack_and_predictive_back :: proc(t: ^testing.T) {
+test_app_view_transition_and_predictive_back :: proc(t: ^testing.T) {
 	ctx: ui.Context
 	ui.keymap_init(&ctx)
 	defer ui.destroy_context(&ctx)
 
-	ns: pm.Nav_Stack
-	pm.nav_stack_init(&ns, "home")
-	defer pm.nav_stack_destroy(&ns)
+	View :: enum { Home, Detail }
+	current := View.Detail
 
-	testing.expect(t, !pm.nav_can_pop(&ns))
-	_ = pm.nav_push(&ns, "detail")
-	testing.expect(t, pm.nav_can_pop(&ns))
-	testing.expect_value(t, pm.nav_depth(&ns), 2)
-
-	// Predictive back progress updates smoothly without popping yet.
+	// Predictive back progress drives transition_predictive_back without committing yet.
 	ui.push_event(&ctx, ui.Event{kind = .Back_Progress, back_progress = 0.6})
 	ui.begin_frame(&ctx, {390, 844}, 1.0, 16)
-	route, prog, popped := pm.nav_stack_step(&ctx, &ns)
-	_ = ui.end_frame(&ctx)
-	testing.expect_value(t, route, "detail")
+	prog, back_live := ui.back_progress(&ctx)
+	spec := transition_predictive_back(prog)
+	if ui.transition_scope(&ctx) {
+		for side in ui.transition_sides(spec.order) {
+			if ui.transition_layer(&ctx, side, spec, active = back_live) {
+				if side == .Outgoing {
+					if ui.key_scope(&ctx, "detail") {
+						text(&ctx, "Detail")
+					}
+				} else {
+					if ui.key_scope(&ctx, "home") {
+						text(&ctx, "Home")
+					}
+				}
+			}
+		}
+	}
+	testing.expect_value(t, ui.end_frame(&ctx), ui.Error.None)
+	testing.expect(t, back_live)
 	testing.expect(t, prog > 0.59 && prog < 0.61, "back_progress forwarded")
-	testing.expect(t, !popped)
+	testing.expect_value(t, current, View.Detail)
 
-	// Back_Commit pops back to "home".
+	// Back_Commit lets app switch view to Home.
 	ui.push_event(&ctx, ui.Event{kind = .Back_Commit})
 	ui.begin_frame(&ctx, {390, 844}, 1.0, 32)
-	route2, prog2, popped2 := pm.nav_stack_step(&ctx, &ns)
+	if ui.back_take(&ctx) {
+		current = .Home
+	}
 	_ = ui.end_frame(&ctx)
-	testing.expect_value(t, route2, "home")
-	testing.expect_value(t, prog2, f32(0))
-	testing.expect(t, popped2)
-	testing.expect(t, !pm.nav_can_pop(&ns))
+	testing.expect_value(t, current, View.Home)
 }
 
 @(test)

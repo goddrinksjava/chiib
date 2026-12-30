@@ -14,7 +14,7 @@ remote inspection, and zero-bloat developer tooling.
 - **Desktop & Material 3 widgets (`chiib:widgets`, `chiib:widgets/material3`)**:
   Full desktop widget kit (text input, rich editor, tables, trees, charts,
   log viewer, combobox, command palette, modals, toasts) plus a Material 3 design system
-  (`chiib:widgets/material3`) with widgets (`top_bar`, `bottom_bar`, `nav_rail`, `Nav_Stack` with Android
+  (`chiib:widgets/material3`) with widgets (`top_bar`, `bottom_bar`, `nav_rail`, view transitions with Android
   predictive back, `bottom_sheet`, `action_sheet`, `swipe_row`, `pull_to_refresh`,
   `fab`, `snackbar`).
 - **Embedded Luau scripting (`chiib:luau`, `chiib:luau/analysis`)**:

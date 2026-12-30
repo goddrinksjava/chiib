@@ -9,9 +9,6 @@ import rr "chiib:render"
 hit_claimant :: proc(ctx: ^Context, pt: ^Frame_Tree, pos: Vec2) -> (u64, i32) {
 	best_key: u64 = 0
 	best_node: i32 = -1
-	best_z: u32 = 0
-	best_level: u32 = 0
-	best_depth: i32 = -1
 	i := 0
 	for i < len(pt.nodes) {
 		n := &pt.nodes[i]
@@ -41,15 +38,9 @@ hit_claimant :: proc(ctx: ^Context, pt: ^Frame_Tree, pos: Vec2) -> (u64, i32) {
 		}
 		if !path_extra_hits(pt, i32(i), pos) { i += 1; continue }
 		if node_clipped_at(pt, i32(i), pos, false) { i += 1; continue }
-		depth := node_depth(pt, i32(i))
-		z := u32(pt.zs[i])
-		level := node_level(pt, i32(i))
-		if best_node < 0 || z > best_z || (z == best_z && (level > best_level || (level == best_level && (depth > best_depth || (depth == best_depth && i32(i) > best_node))))) {
+		if hit_node_beats(pt, i32(i), best_node) {
 			best_key = n.key
 			best_node = i32(i)
-			best_z = z
-			best_level = level
-			best_depth = depth
 		}
 		i += 1
 	}
@@ -66,18 +57,56 @@ hit_claimant :: proc(ctx: ^Context, pt: ^Frame_Tree, pos: Vec2) -> (u64, i32) {
 		if rhit == .Ignore || rhit == .Pass { continue }
 		rclick := (rhdr & (1 << 12)) != 0
 		if !rclick && rhit != .Stop { continue }
-		z := u32(pt.zs[ridx])
-		level := node_level(pt, ridx)
-		depth := node_depth(pt, ridx)
-		if best_node < 0 || z > best_z || (z == best_z && (level > best_level || (level == best_level && (depth > best_depth || (depth == best_depth && ridx > best_node))))) {
+		if hit_node_beats(pt, ridx, best_node) {
 			best_key = rn.key
 			best_node = ridx
-			best_z = z
-			best_level = level
-			best_depth = depth
 		}
 	}
 	return best_key, best_node
+}
+
+// hit_node_beats reports whether `cand` outranks `best` in paint/hit order,
+// respecting Isolate_Z stacking-context boundaries when present.
+@(private = "file")
+hit_node_beats :: proc(pt: ^Frame_Tree, cand, best: i32) -> bool {
+	if best < 0 { return true }
+	ea := cand
+	eb := best
+	if pt.has_isolate_z {
+		ea = hit_stacking_rep(pt, cand, best)
+		eb = hit_stacking_rep(pt, best, cand)
+	}
+	za := u32(pt.zs[ea])
+	zb := u32(pt.zs[eb])
+	if za != zb { return za > zb }
+	la := node_level(pt, ea)
+	lb := node_level(pt, eb)
+	if la != lb { return la > lb }
+	da := node_depth(pt, ea)
+	db := node_depth(pt, eb)
+	if da != db { return da > db }
+	return ea > eb
+}
+
+// hit_stacking_rep returns the highest Isolate_Z ancestor of `node` that does
+// not contain `other` (or `node` itself if no such boundary separates them).
+@(private = "file")
+hit_stacking_rep :: proc(pt: ^Frame_Tree, node, other: i32) -> i32 {
+	rep := node
+	cur := pt.nodes[node].parent
+	for cur >= 0 {
+		if node_flag(&pt.nodes[cur], .Isolate_Z) {
+			end := pt.ends[cur]
+			if end < 0 { end = cur + 1 }
+			if other < cur || other >= end {
+				rep = cur
+			} else {
+				break
+			}
+		}
+		cur = pt.nodes[cur].parent
+	}
+	return rep
 }
 
 // point_in_polygon tests `pt` against a closed polygon in node-local

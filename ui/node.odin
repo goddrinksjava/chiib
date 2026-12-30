@@ -33,6 +33,8 @@ Node_Flag :: enum u32 {
 	Has_Subsurface, // sparse Subsurface_Decl_Entry exists for this box
 	Hidden, // resolved post-layout state: truncated inline overflow, never painted/hit/focused
 	Drop_Target, // accepts incoming drags: drop_target_at / Signal.drop_hover
+	Sem_Hidden, // suppressed from semantic output (sem_hidden scope snapshot)
+	Isolate_Z, // stacking-context boundary: subtree paints/hits atomically at its own (z, level)
 }
 
 node_flag :: proc(n: ^Node, f: Node_Flag) -> bool {
