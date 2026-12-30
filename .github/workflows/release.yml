@@ -51,7 +51,7 @@ jobs:
       - name: Build chiib tools
         run: |
           VER="${GITHUB_REF_NAME#v}"
-          if [ -z "$VER" ] || [ "$VER" = "master" ]; then VER="0.10.0"; fi
+          if [ -z "$VER" ] || [ "$VER" = "master" ]; then VER="0.11.0"; fi
           CHIIB_VERSION="$VER" PREFIX="$PWD/dist/tools" sh scripts/install-tools.sh
           mkdir -p dist/release
           tar -C "$PWD/dist/tools/bin" -czf "$PWD/dist/release/chiib-tools-linux-x86_64.tar.gz" \
