@@ -126,6 +126,57 @@
         "command": "chiib.stop",
         "title": "chiib: Stop Running App",
         "icon": "$(debug-stop)"
+      },
+      {
+        "command": "chiib.refreshSidebar",
+        "title": "chiib: Refresh Targets & Sessions",
+        "icon": "$(refresh)"
+      }
+    ],
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "chiib",
+          "title": "chiib",
+          "icon": "resources/chiib-icon.svg"
+        }
+      ]
+    },
+    "views": {
+      "chiib": [
+        {
+          "id": "chiib.targetsView",
+          "name": "Targets & Devices",
+          "when": "chiib.isProject"
+        },
+        {
+          "id": "chiib.actionsView",
+          "name": "Project",
+          "when": "chiib.isProject"
+        },
+        {
+          "id": "chiib.sessionsView",
+          "name": "Live Sessions",
+          "when": "chiib.isProject"
+        }
+      ]
+    },
+    "problemMatchers": [
+      {
+        "name": "chiib-odin",
+        "owner": "chiib-odin",
+        "fileLocation": [
+          "relative",
+          "${workspaceFolder}"
+        ],
+        "pattern": {
+          "regexp": "^(.+\\.odin)\\((\\d+):(\\d+)\\)\\s+(Error|Warning|Syntax Error):\\s*(.+)$",
+          "file": 1,
+          "line": 2,
+          "column": 3,
+          "severity": 4,
+          "message": 5
+        }
       }
     ],
     "debuggers": [
@@ -172,6 +223,13 @@
       }
     ],
     "menus": {
+      "view/title": [
+        {
+          "command": "chiib.refreshSidebar",
+          "when": "view == chiib.targetsView || view == chiib.sessionsView",
+          "group": "navigation"
+        }
+      ],
       "editor/title": [
         {
           "command": "chiib.debugOdin",

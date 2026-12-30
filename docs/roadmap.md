@@ -23,7 +23,4 @@ Forward-looking priorities for chiib. Items are grouped by area rather than fixe
 
 ## Developer Experience & Distribution
 
-- **Native Odin CLI tooling:** Move user-facing bash scripts (`build-android-apk.sh`, `install-tools.sh`) into `chiib` subcommands in `dev/`, and replace contributor/CI scripts (`check.sh`, shim builders) with an Odin task runner for cross-platform, zero-extra-dependency builds.
-- **VS Code extension polish:** Add a dedicated `chiib` Activity Bar / Sidebar TreeView (targets, devices/emulators, QR/Wi-Fi pairing, project actions, active sessions), zero-config `F5` debugging via `DebugConfigurationProvider`, inline Problems/Diagnostics for Odin compile and Luau runtime/compile errors, modularized TypeScript + `esbuild` bundling, and dynamic extension version loading.
-- **Release & shim automation:** Single-source version bumping and release tagging command, prebuilt `libchiib_vector.a` (ThorVG) bundled alongside `libchiib_luau.a` in shim release archives for zero-C++-toolchain onboarding, and automated `chiib.d.luau` sync verification in CI.
 - **Extension marketplaces:** Publish `chiib-vscode` to the VS Code Marketplace and OpenVSX alongside prebuilt `chiib` / `chiib-rpc` / `chiib-dap` / `chiib-hot` / `chiib-inspect` release archives for Linux, macOS, and Windows.

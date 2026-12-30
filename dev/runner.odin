@@ -464,47 +464,20 @@ start_desktop_app :: proc(
 	}, ""
 }
 
-// build_android_apk builds an APK using `scripts/build-android-apk.sh`,
+// build_android_apk builds an APK natively in Odin (`build_android_apk_native`),
 // honoring `cfg.abis` and any `chiib.json` manifest (package, label,
-// permissions, version, SDK levels).
+// version, SDK levels, AndroidManifest.xml).
 build_android_apk :: proc(
 	cfg: Run_Config,
 	out_apk: string = "",
 	allocator := context.allocator,
 ) -> (apk_path: string, ok: bool, err_msg: string) {
-	if bok, berr := ensure_project_scripts_bundle(cfg.app_dir); !bok {
-		return "", false, strings.clone(berr, allocator)
-	}
-	root, rok := find_chiib_root(cfg.app_dir, context.temp_allocator)
-	if !rok {
-		return "", false, strings.clone("could not locate chiib root (vendor/chiib or CHIIB_ROOT)", allocator)
-	}
-	if sok, serr := ensure_android_shims(root, cfg.abis, detect_app_uses_luau(cfg.app_dir), allocator); !sok {
-		return "", false, serr
-	}
-	script := fmt.tprintf("%s/scripts/build-android-apk.sh", root)
-	apk := len(out_apk) > 0 ? strings.clone(out_apk, allocator) : fmt.aprintf("%s/build/%s.apk", root, filepath.base(cfg.app_dir), allocator = allocator)
-
-	argv := make([dynamic]string, 0, 12, context.temp_allocator)
-	append(&argv, "sh", script, cfg.app_dir, "--out", apk)
-	if len(cfg.abis) > 0 {
-		joined := strings.join(cfg.abis, ",", context.temp_allocator)
-		append(&argv, "--abi", joined)
-	}
-	if cfg.inspect {
-		append(&argv, "--inspect")
-	}
-
-	st, out, err_b, perr := os.process_exec(os.Process_Desc{
-		command = argv[:],
-		env     = android_script_env(context.temp_allocator),
-	}, context.temp_allocator)
-	if perr != nil || st.exit_code != 0 {
-		delete(apk, allocator)
-		msg := len(err_b) > 0 ? string(err_b) : string(out)
-		return "", false, fmt.aprintf("APK build failed: %s", strings.trim_space(msg), allocator = allocator)
-	}
-	return apk, true, ""
+	return build_android_apk_native({
+		app_dir = cfg.app_dir,
+		out_apk = out_apk,
+		abis    = cfg.abis,
+		inspect = cfg.inspect,
+	}, allocator)
 }
 
 // run_android_app builds an APK with `build_android_apk`, installs it onto

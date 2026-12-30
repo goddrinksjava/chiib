@@ -278,6 +278,40 @@ test_shim_archive_url_uses_release_tag :: proc(t: ^testing.T) {
 }
 
 @(test)
+test_normalize_android_abis :: proc(t: ^testing.T) {
+	a1, ok1, _ := normalize_android_abis([]string{"arm64-v8a", "x86_64", "arm64"}, context.temp_allocator)
+	testing.expect(t, ok1 && len(a1) == 2 && a1[0] == "arm64" && a1[1] == "x86_64")
+
+	a2, ok2, _ := normalize_android_abis(nil, context.temp_allocator)
+	testing.expect(t, ok2 && len(a2) == 2)
+
+	_, ok3, _ := normalize_android_abis([]string{"mips"}, context.temp_allocator)
+	testing.expect(t, !ok3)
+}
+
+@(test)
+test_validate_elf_needed_libs :: proc(t: ^testing.T) {
+	good := `
+ 0x0000000000000001 (NEEDED)             Shared library: [libandroid.so]
+ 0x0000000000000001 (NEEDED)             Shared library: [libc.so]
+ 0x0000000000000001 (NEEDED)             Shared library: [libz.so]
+`
+	libs, ok, _ := validate_elf_needed_libs(good, "arm64", context.temp_allocator)
+	testing.expect(t, ok && len(libs) == 3)
+
+	bad := ` 0x0000000000000001 (NEEDED)             Shared library: [libstdc++.so.6]`
+	_, ok_bad, msg := validate_elf_needed_libs(bad, "arm64", context.temp_allocator)
+	testing.expect(t, !ok_bad && strings.contains(msg, "libstdc++.so.6"))
+}
+
+@(test)
+test_compare_version_segments :: proc(t: ^testing.T) {
+	testing.expect(t, compare_version_segments("android-35", "android-34") > 0)
+	testing.expect(t, compare_version_segments("34.0.0", "35.0.0") < 0)
+	testing.expect(t, compare_version_segments("27.2.12479018", "27.1.12297006") > 0)
+}
+
+@(test)
 test_user_config_roundtrip :: proc(t: ^testing.T) {
 	tmp := fmt.tprintf("/tmp/chiib-dev-cfg-%d/config.json", os.get_pid())
 	defer _ = os.remove_all(fmt.tprintf("/tmp/chiib-dev-cfg-%d", os.get_pid()))

@@ -34,6 +34,8 @@ Opts :: struct {
 	platform:      string,
 	app_name:      string,
 	android_pkg:   string,
+	android_manifest: string,
+	validation:    bool,
 	android_sdk:   Maybe(string),
 	android_ndk:   Maybe(string),
 	java_home:     Maybe(string),
@@ -329,11 +331,14 @@ cmd_build_apk :: proc(o: ^Opts) -> int {
 	} else if has_m && len(m.android.abis) > 0 {
 		abis = m.android.abis
 	}
-	apk, ok, err_msg := dev.build_android_apk({
-		app_dir     = app_dir,
-		abis        = abis,
-		android_pkg = has_m ? m.android.pkg : "",
-	}, o.out_path, context.temp_allocator)
+	apk, ok, err_msg := dev.build_android_apk_native({
+		app_dir       = app_dir,
+		out_apk       = o.out_path,
+		abis          = abis,
+		manifest_path = o.android_manifest,
+		validation    = o.validation,
+		inspect       = o.inspect_def,
+	}, context.temp_allocator)
 	if !ok { return fail(o, fmt.tprintf("build-apk: %s", err_msg)) }
 	if o.as_json {
 		Out :: struct {
@@ -1105,6 +1110,10 @@ run :: proc() -> int {
 			o.no_vendor = true; i += 1
 		case a == "--inspect":
 			o.inspect_def = true; i += 1
+		case a == "--validation":
+			o.validation = true; i += 1
+		case a == "--manifest" && i + 1 < len(args):
+			o.android_manifest = args[i + 1]; i += 2
 		case a == "--watch" || a == "-w":
 			o.watch = true; i += 1
 		case a == "--fresh":
