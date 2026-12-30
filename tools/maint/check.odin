@@ -479,7 +479,7 @@ cmd_check :: proc(root: string, args: []string) -> int {
 		append(&cmd_tasks, Cmd_Task{argv = full_argv})
 	}
 	android_check_pkgs := []string{
-		"platform/android", "widgets/material3", "http", "images", "text",
+		"platform/android", "widgets/material3", "http", "images", "images/loader", "images/loader/std", "text",
 		"audio/aaudio", "video/android", "backends/vulkan", "shell",
 	}
 	if ndk, ok := os.lookup_env("ODIN_ANDROID_NDK", context.temp_allocator); !ok || len(ndk) == 0 {
@@ -509,7 +509,7 @@ cmd_check :: proc(root: string, args: []string) -> int {
 
 	base_tests := []string{
 		"app", "logging", "ui", "widgets", "widgets/material3", "hot", "render",
-		"text", "buffer", "images", "video", "audio", "audio/aaudio", "video/android",
+		"text", "buffer", "images", "images/loader", "images/loader/std", "video", "audio", "audio/aaudio", "video/android",
 		"platform/android", "backends/software", "http", "http/inspect",
 		"icons/compiler", "plugin", "capabilities", "bindings", "storage", "luau", "luau/std",
 	}

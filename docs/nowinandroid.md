@@ -193,8 +193,9 @@ the UI/runtime side. The real gaps are below.
   `http` async calls, JSON codecs, interceptors, retry, cookies, TLS,
   WebSockets, bounded dispatcher + wake hook.
 - **Images/text**: PNG/JPEG + Android `AImageDecoder` (WebP/HEIF), SVG/Lottie,
-  mip/color pipeline; HarfBuzz/FreeType shaping, custom fonts from bytes,
-  emoji/COLR v1.
+  mip/color pipeline, `chiib:images/loader` (async HTTP fetch + off-thread
+  decode + memory LRU + optional `storage` disk cache + `async_image_scope`);
+  HarfBuzz/FreeType shaping, custom fonts from bytes, emoji/COLR v1.
 - **App runtime/Android**: `app.Context` typed services + state roots +
   lifecycle hooks/installers, Android Activity/JNI host, Vulkan renderer, APK
   builder with `assets/` and custom `AndroidManifest.xml`.
@@ -240,12 +241,13 @@ the UI/runtime side. The real gaps are below.
    `top_bar`, and horizontal virtualized `ui.hlist` + `ui.hlist_snap_step` are
    now implemented.
 
-6. **Async image loading**
-   Decoding is synchronous. There is no ImageLoader/Coil equivalent: background
-   decode, memory/disk LRU cache, request dedup/cancellation, placeholder/error
-   states, and UI-thread texture upload. You have the decoders and
-   `shell_texture_register`, but the loader/cache layer must be built for remote
-   news images.
+6. **Async image loading** *(covered)*
+   `chiib:images/loader` provides off-thread decode, request deduplication and
+   cancellation, memory LRU, bounded per-frame UI-thread texture upload, and
+   `async_image_scope` via injected `fetch`/`enqueue`/`upload`/`disk_*` hooks
+   (zero `http`/`storage` dependency); opt-in `chiib:images/loader/std` wires
+   `use_http` (`http.Client` dispatcher + `on_wake`) and `use_storage`
+   (`storage.Store`).
 
 7. **Process-death state restoration**
    Rotation/config changes are handled in-place, and prefs can be persisted

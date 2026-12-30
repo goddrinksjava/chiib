@@ -12,6 +12,7 @@
 | `text` | HarfBuzz/FreeType shaping, glyph atlas, caches, measure, line breaking, Linux Fontconfig & Android `AFontMatcher` + system-font fallback discovery | Platform types in `api.odin` |
 | `buffer` | Rope `Document` for the editor | Rendering |
 | `images` | Sync image decode (pure-Odin codecs + Android `AImageDecoder` for WebP/HEIF/OS mainline formats), color conversion, mip generation, optional SVG/Lottie (`vector_shim`) | GPU types |
+| `images/loader` | Async image loader & LRU cache over `images` and `ui` (`async_image_scope`) with injected `fetch`/`enqueue`/`upload`/`disk_*` hooks; opt-in `chiib:http` + `chiib:storage` adapters live in `images/loader/std` | `http`, `storage`, concrete GPU backends, `shell` imports |
 | `platform` | Shared vocabulary (`Window_Key`, `Event`, `Capabilities`) | OS calls |
 | `platform/wayland` | libwayland client, commit-time protocol, CSD/libdecor, DnD, clipboard, IME, tray, AT-SPI2 | UI logic |
 | `platform/dbus` | D-Bus client/server helpers (SNI tray, dbusmenu, portal appearance/shortcuts, AT-SPI2) | UI logic |
