@@ -9,20 +9,26 @@ import "core:log"
 import "core:mem"
 import "core:strings"
 import "core:sync"
-import wdg "chiib:widgets"
+import ui "chiib:ui"
+
+// Log_Ref and Log_Line are defined in `chiib:ui` so both `chiib:logging` and
+// `chiib:widgets` share the exact same types without coupling `logging` to
+// `widgets` or `widgets` to `app`.
+Log_Ref  :: ui.Log_Ref
+Log_Line :: ui.Log_Line
 
 DEFAULT_LOG_RING_CAP :: 2048
 
 // Log_Ring owns a thread-safe bounded history of structured Log_Lines and
-// unique tag names for `widgets.log_filter_bar`.
+// unique tag names.
 Log_Ring :: struct {
 	mu:        sync.Mutex,
 	allocator: mem.Allocator,
 	max_lines: int,
-	lines:     [dynamic]wdg.Log_Line,
+	lines:     [dynamic]Log_Line,
 	tags:      [dynamic]string,
 	// Snapshot slice rebuilt lazily on the UI thread for zero-lock rendering.
-	ui_lines:  [dynamic]wdg.Log_Line,
+	ui_lines:  [dynamic]Log_Line,
 	ui_tags:   [dynamic]string,
 	gen:       u64,
 	ui_gen:    u64,
@@ -31,14 +37,14 @@ Log_Ring :: struct {
 log_ring_init :: proc(r: ^Log_Ring, max_lines := DEFAULT_LOG_RING_CAP, allocator := context.allocator) {
 	r.allocator = allocator
 	r.max_lines = max_lines > 0 ? max_lines : DEFAULT_LOG_RING_CAP
-	r.lines = make([dynamic]wdg.Log_Line, 0, min(r.max_lines, 128), allocator)
+	r.lines = make([dynamic]Log_Line, 0, min(r.max_lines, 128), allocator)
 	r.tags = make([dynamic]string, 0, 16, allocator)
-	r.ui_lines = make([dynamic]wdg.Log_Line, 0, min(r.max_lines, 128), allocator)
+	r.ui_lines = make([dynamic]Log_Line, 0, min(r.max_lines, 128), allocator)
 	r.ui_tags = make([dynamic]string, 0, 16, allocator)
 }
 
 @(private = "file")
-free_log_line_strings :: proc(ln: ^wdg.Log_Line, al: mem.Allocator) {
+free_log_line_strings :: proc(ln: ^Log_Line, al: mem.Allocator) {
 	if len(ln.text) > 0 { delete(ln.text, al) }
 	if len(ln.detail) > 0 { delete(ln.detail, al) }
 	// `ln.tag` is interned inside `r.tags` so it is freed when `r.tags` is destroyed.
@@ -94,7 +100,7 @@ log_ring_push :: proc(
 	tag: string,
 	text: string,
 	detail := "",
-	ref: wdg.Log_Ref = {},
+	ref: Log_Ref = {},
 ) {
 	if r == nil { return }
 	sync.mutex_lock(&r.mu)
@@ -113,7 +119,7 @@ log_ring_push :: proc(
 	}
 
 	interned_tag := intern_tag_locked(r, tag)
-	append(&r.lines, wdg.Log_Line{
+	append(&r.lines, Log_Line{
 		text      = strings.clone(text, al),
 		has_level = true,
 		level     = level,
@@ -125,7 +131,7 @@ log_ring_push :: proc(
 }
 
 // log_ring_sync_ui refreshes the UI-thread snapshot slices if new entries arrived.
-log_ring_sync_ui :: proc(r: ^Log_Ring) -> ([]wdg.Log_Line, []string) {
+log_ring_sync_ui :: proc(r: ^Log_Ring) -> ([]Log_Line, []string) {
 	if r == nil { return nil, nil }
 	sync.mutex_lock(&r.mu)
 	defer sync.mutex_unlock(&r.mu)

@@ -12,7 +12,6 @@ import "core:c"
 import "core:mem"
 import plug "chiib:plugin"
 import ui "chiib:ui"
-import wdg "chiib:widgets"
 
 // Chiib_Str is a non-owning UTF-8 slice across the C-ABI boundary.
 Chiib_Str :: struct {
@@ -94,54 +93,6 @@ chiib_state_store_destroy :: proc "c" (s: ^State_Store) {
 	free(s)
 }
 
-// chiib_wdg_button declares a button with zero marshalling overhead.
-@(export)
-chiib_wdg_button :: proc "c" (ctx: ^ui.Context, key: u64, label: Chiib_Str, variant: u8) -> bool {
-	if ctx == nil { return false }
-	context = runtime.default_context()
-	return wdg.button(ctx, key, c_str(label), wdg.Button_Variant(variant))
-}
-
-// chiib_wdg_checkbox declares a checkbox and mutates `value^` in place.
-@(export)
-chiib_wdg_checkbox :: proc "c" (ctx: ^ui.Context, key: u64, label: Chiib_Str, value: ^bool) -> bool {
-	if ctx == nil || value == nil { return false }
-	context = runtime.default_context()
-	return wdg.checkbox(ctx, key, c_str(label), value)
-}
-
-// chiib_wdg_toggle declares a toggle switch and mutates `value^` in place.
-@(export)
-chiib_wdg_toggle :: proc "c" (ctx: ^ui.Context, key: u64, label: Chiib_Str, value: ^bool) -> bool {
-	if ctx == nil || value == nil { return false }
-	context = runtime.default_context()
-	return wdg.toggle(ctx, key, c_str(label), value)
-}
-
-// chiib_wdg_slider declares a slider and mutates `value^` in place.
-@(export)
-chiib_wdg_slider :: proc "c" (ctx: ^ui.Context, key: u64, value: ^f32, min_val, max_val, step: f32) -> bool {
-	if ctx == nil || value == nil { return false }
-	context = runtime.default_context()
-	return wdg.slider(ctx, key, value, wdg.Slider_Opts{min = min_val, max = max_val, step = step})
-}
-
-// chiib_wdg_progress declares a progress bar.
-@(export)
-chiib_wdg_progress :: proc "c" (ctx: ^ui.Context, key: u64, fraction: f32) {
-	if ctx == nil { return }
-	context = runtime.default_context()
-	wdg.progress(ctx, key, fraction)
-}
-
-// chiib_wdg_badge declares a status badge.
-@(export)
-chiib_wdg_badge :: proc "c" (ctx: ^ui.Context, label: Chiib_Str, tone: u8) {
-	if ctx == nil { return }
-	context = runtime.default_context()
-	wdg.badge(ctx, c_str(label), wdg.Badge_Tone(tone))
-}
-
 // ---------------------------------------------------------------------------
 // Plugin & Platform C-ABI Bridge (shared with C#, Java Panama, Rust, Swift)
 // ---------------------------------------------------------------------------
@@ -215,12 +166,4 @@ chiib_plugin_call_json :: proc "c" (
 		mem.copy(out_buf, raw_data(js), n)
 	}
 	return u8(plug.Error_Kind.None)
-}
-
-// chiib_wdg_divider declares a horizontal or vertical divider.
-@(export)
-chiib_wdg_divider :: proc "c" (ctx: ^ui.Context, vertical: bool) {
-	if ctx == nil { return }
-	context = runtime.default_context()
-	wdg.divider(ctx, vertical)
 }

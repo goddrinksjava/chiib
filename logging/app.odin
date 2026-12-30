@@ -5,7 +5,6 @@ package logging
 
 import "core:log"
 import app "chiib:app"
-import wdg "chiib:widgets"
 
 // Install_Config configures logging.install.
 Install_Config :: struct {
@@ -48,7 +47,7 @@ push :: proc(
 	tag: string,
 	text: string,
 	detail := "",
-	ref: wdg.Log_Ref = {},
+	ref: Log_Ref = {},
 ) {
 	r := ring(a)
 	if r != nil {

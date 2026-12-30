@@ -30,28 +30,10 @@ Log_Highlighter :: struct {
 	user:      rawptr,
 }
 
-// Log_Ref optionally cross-links a log line to an item owned by an inspector extension
-// (e.g. an HTTP request ID in a Network panel). Zero value means no link.
-Log_Ref :: struct {
-	ext_id:  u64,
-	item_id: u64,
-}
-
-// Log_Line is one entry passed to log_view. Explicit `spans` override the
-// highlighter for that line; `level_color` adds a left gutter accent bar.
-// Structured fields (`has_level`, `level`, `tag`, `detail`, `ref`) default to zero
-// for backward compatibility; legacy lines with `has_level == false` always
-// pass severity filters.
-Log_Line :: struct {
-	text:        string,
-	spans:       []ui.Text_Span,
-	level_color: ui.Packed_Color,
-	has_level:   bool,
-	level:       log.Level,
-	tag:         string,
-	detail:      string,
-	ref:         Log_Ref,
-}
+// Log_Ref and Log_Line are defined in `chiib:ui` and re-exported here for
+// `widgets.log_view` callers.
+Log_Ref  :: ui.Log_Ref
+Log_Line :: ui.Log_Line
 
 // Log_Level_Mask is a bit set of hidden core:log severities (zero = all shown).
 Log_Level_Mask :: bit_set[log.Level; u64]

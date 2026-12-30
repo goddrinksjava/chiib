@@ -9,7 +9,6 @@ import "core:strings"
 import "core:testing"
 import plug "chiib:plugin"
 import ui "chiib:ui"
-import wdg "chiib:widgets"
 
 @(private = "file")
 Mock_Val :: union {
@@ -92,19 +91,24 @@ test_fill_struct_is_o_passed_keys_and_reports_unknown :: proc(t: ^testing.T) {
 
 @(test)
 test_emit_struct_type_luau_ts_and_c_header :: proc(t: ^testing.T) {
+	Sample_Slider_Opts :: struct {
+		min:  f32,
+		max:  f32,
+		step: f32,
+	}
 	sb: strings.Builder
 	strings.builder_init(&sb)
 	defer strings.builder_destroy(&sb)
 
-	emit_struct_type(&sb, "SliderOpts", type_info_of(wdg.Slider_Opts), .Luau)
+	emit_struct_type(&sb, "SliderOpts", type_info_of(Sample_Slider_Opts), .Luau)
 	testing.expect(t, strings.contains(strings.to_string(sb), "min: (number)?,"), "luau min field")
 
 	strings.builder_reset(&sb)
-	emit_struct_type(&sb, "SliderOpts", type_info_of(wdg.Slider_Opts), .TypeScript)
+	emit_struct_type(&sb, "SliderOpts", type_info_of(Sample_Slider_Opts), .TypeScript)
 	testing.expect(t, strings.contains(strings.to_string(sb), "min?: number;"), "ts min field")
 
 	strings.builder_reset(&sb)
-	emit_struct_type(&sb, "Chiib_Slider_Opts", type_info_of(wdg.Slider_Opts), .C_Header)
+	emit_struct_type(&sb, "Chiib_Slider_Opts", type_info_of(Sample_Slider_Opts), .C_Header)
 	c_out := strings.to_string(sb)
 	testing.expect(t, strings.contains(c_out, "typedef struct Chiib_Slider_Opts {"), "c header")
 	testing.expect(t, strings.contains(c_out, "float min;"), "c float min field")
@@ -127,16 +131,11 @@ test_state_store_and_cabi_roundtrip :: proc(t: ^testing.T) {
 	testing.expect_value(t, user_state(&ss, 0x1234, 1, Demo_State).count, 42)
 	testing.expect_value(t, user_state(&ss, 0x1234, 1, Demo_State).label, "hello")
 
-	// Direct C-ABI widget declaration with zero marshalling.
+	// Direct C-ABI UI context & container declaration with zero marshalling.
 	ctx := chiib_ui_context_create()
 	defer chiib_ui_context_destroy(ctx)
 	chiib_ui_begin_frame(ctx, 400, 300, 1, 0)
 	chiib_ui_open_column(ctx, 1, 8)
-	lbl := "Go"
-	_ = chiib_wdg_button(ctx, 2, Chiib_Str{ptr = raw_data(lbl), len = c.size_t(len(lbl))}, 0)
-	val: f32 = 0.5
-	_ = chiib_wdg_slider(ctx, 3, &val, 0, 1, 0.1)
-	chiib_wdg_progress(ctx, 4, 0.5)
 	chiib_ui_close(ctx)
 	testing.expect_value(t, chiib_ui_end_frame(ctx), u8(ui.Error.None))
 }

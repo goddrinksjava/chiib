@@ -12,7 +12,6 @@ package androidhost
 import "core:sync"
 import sysa "core:sys/android"
 import ui "chiib:ui"
-import m3 "chiib:widgets/material3"
 
 @(private = "file")
 Monet_Cache :: struct {
@@ -20,7 +19,7 @@ Monet_Cache :: struct {
 	generation: u64,
 	valid:      bool,
 	dark:       bool,
-	scheme:     m3.Color_Scheme,
+	colors:     [49]ui.Packed_Color,
 }
 
 @(private = "file")
@@ -75,7 +74,7 @@ monet_packed_from_argb :: proc(argb: u32) -> ui.Packed_Color {
 }
 
 @(private = "file")
-monet_extract :: proc(dark: bool) -> (m3.Color_Scheme, bool) {
+monet_extract :: proc(dark: bool) -> ([49]ui.Packed_Color, bool) {
 	env := sysa.jni_env()
 	if env == nil { return {}, false }
 	if env->PushLocalFrame(64) != 0 {
@@ -122,41 +121,29 @@ monet_extract :: proc(dark: bool) -> (m3.Color_Scheme, bool) {
 		if monet_clear_exception(env) { return {}, false }
 		colors[i] = monet_packed_from_argb(u32(argb))
 	}
-	return monet_scheme(colors), true
+	return colors, true
 }
 
-@(private = "file")
-monet_resolve_proc :: proc(user: rawptr, opts: m3.Scheme_Options) -> (m3.Color_Scheme, bool) {
-	_ = user
-	// Platform Monet resources only provide the standard contrast family;
-	// medium/high contrast fall back to exact seed generation.
-	if opts.contrast != .Standard { return {}, false }
+// monet_resolve_colors returns the cached 49-color Android Monet system
+// palette for `dark`, extracting it via JNI on first use or after
+// `monet_invalidate`.
+monet_resolve_colors :: proc(dark: bool) -> ([49]ui.Packed_Color, bool) {
 	sync.mutex_lock(&monet_cache.mutex)
-	if monet_cache.valid && monet_cache.dark == opts.dark {
-		scheme := monet_cache.scheme
+	if monet_cache.valid && monet_cache.dark == dark {
+		colors := monet_cache.colors
 		sync.mutex_unlock(&monet_cache.mutex)
-		return scheme, true
+		return colors, true
 	}
 	gen := monet_cache.generation
 	sync.mutex_unlock(&monet_cache.mutex)
-	scheme, ok := monet_extract(opts.dark)
+	colors, ok := monet_extract(dark)
 	if !ok { return {}, false }
 	sync.mutex_lock(&monet_cache.mutex)
 	if monet_cache.generation == gen {
-		monet_cache.scheme = scheme
-		monet_cache.dark = opts.dark
+		monet_cache.colors = colors
+		monet_cache.dark = dark
 		monet_cache.valid = true
 	}
 	sync.mutex_unlock(&monet_cache.mutex)
-	return scheme, true
-}
-
-@(private = "file")
-monet_source_state: u8
-
-// monet_scheme_source returns an app-owned Material 3 Scheme_Source backed by
-// Android's system dynamic colors. Pass it to material3.resolve_scheme;
-// configuration/resume changes invalidate the cache automatically.
-monet_scheme_source :: proc "contextless" () -> m3.Scheme_Source {
-	return m3.Scheme_Source{user = &monet_source_state, resolve = monet_resolve_proc}
+	return colors, true
 }
