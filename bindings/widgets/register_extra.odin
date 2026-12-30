@@ -1,16 +1,17 @@
-package bindings
+package bindings_widgets
 
 // Additional language-agnostic standard widget (`wdg.*`) bindings:
 // chrome bars, tooltip/menu, tabs/tree/table, multi-select, split panes,
 // charts, and banners.
 
 import "core:strings"
+import bind "chiib:bindings"
 import plug "chiib:plugin"
 import ui "chiib:ui"
 import wdg "chiib:widgets"
 
 @(private = "file")
-parse_tone_io :: proc(io: ^Host_IO, idx: int) -> wdg.Toast_Tone {
+parse_tone_io :: proc(io: ^bind.Host_IO, idx: int) -> wdg.Toast_Tone {
 	if s, ok := io.arg_string(io.user, idx); ok {
 		switch s {
 		case "ok":    return .Ok
@@ -34,8 +35,8 @@ parse_menu_align :: proc(s: string) -> wdg.Menu_Align {
 // --- bars / banners / text shortcuts / sash -------------------------------
 
 @(private = "file")
-h_wdg_status_bar :: proc(call: ^Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, Error) {
-	ctx, err := host_io_require_ctx(call)
+h_wdg_status_bar :: proc(call: ^bind.Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, bind.Error) {
+	ctx, err := bind.host_io_require_ctx(call)
 	if len(err.message) > 0 { return nil, err }
 	style: wdg.Bar_Style
 	k, body_idx, serr := parse_scope_key_style_body_io(call, &style)
@@ -43,41 +44,41 @@ h_wdg_status_bar :: proc(call: ^Call, _: []plug.Value, _: rawptr) -> ([]plug.Val
 	wdg.status_bar_begin(ctx, k, style)
 	ok, berr := call.io.call_body(call.io.user, body_idx)
 	wdg.status_bar_end(ctx)
-	if !ok { return nil, Error{message = berr} }
+	if !ok { return nil, bind.Error{message = berr} }
 	return nil, {}
 }
 
 @(private = "file")
-h_wdg_bottom_nav :: proc(call: ^Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, Error) {
-	ctx, err := host_io_require_ctx(call)
+h_wdg_bottom_nav :: proc(call: ^bind.Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, bind.Error) {
+	ctx, err := bind.host_io_require_ctx(call)
 	if len(err.message) > 0 { return nil, err }
 	io := call.io
-	k, kerr := host_io_require_key(io, 0)
+	k, kerr := bind.host_io_require_key(io, 0)
 	if len(kerr.message) > 0 { return nil, kerr }
 	n, _ := io.arg_array_len(io.user, 1)
 	items := make([]wdg.Tab_Item, n, ui.frame_allocator(ctx))
 	for i in 0 ..< n {
 		if !io.arg_array_fill(io.user, 1, i, call.cache, ctx, &items[i], type_info_of(wdg.Tab_Item)) {
-			return nil, Error{message = "items must be tables"}
+			return nil, bind.Error{message = "items must be tables"}
 		}
 	}
-	active, _ := host_io_arg_index(io, 2)
+	active, _ := bind.host_io_arg_index(io, 2)
 	safe_bottom: ui.Px = 0
 	if fv, ok := io.arg_f64(io.user, 3); ok { safe_bottom = ui.dp(ctx, f32(fv)) }
 	style: wdg.Bar_Style
-	_ = host_io_fill_struct(call, 4, &style)
+	_ = bind.host_io_fill_struct(call, 4, &style)
 	changed := wdg.bottom_nav(ctx, k, items, &active, safe_bottom, style)
-	host_io_push_index(io, active)
+	bind.host_io_push_index(io, active)
 	io.push_bool(io.user, changed); io.ret_count += 1
 	return nil, {}
 }
 
 @(private = "file")
-h_wdg_breadcrumb :: proc(call: ^Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, Error) {
-	ctx, err := host_io_require_ctx(call)
+h_wdg_breadcrumb :: proc(call: ^bind.Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, bind.Error) {
+	ctx, err := bind.host_io_require_ctx(call)
 	if len(err.message) > 0 { return nil, err }
 	io := call.io
-	k, kerr := host_io_require_key(io, 0)
+	k, kerr := bind.host_io_require_key(io, 0)
 	if len(kerr.message) > 0 { return nil, kerr }
 	n, _ := io.arg_array_len(io.user, 1)
 	crumbs := make([]string, n, ui.frame_allocator(ctx))
@@ -87,39 +88,39 @@ h_wdg_breadcrumb :: proc(call: ^Call, _: []plug.Value, _: rawptr) -> ([]plug.Val
 		}
 	}
 	style: wdg.Bar_Style
-	_ = host_io_fill_struct(call, 2, &style)
+	_ = bind.host_io_fill_struct(call, 2, &style)
 	clicked := wdg.breadcrumb(ctx, k, crumbs, style)
-	host_io_push_index(io, clicked)
+	bind.host_io_push_index(io, clicked)
 	return nil, {}
 }
 
 @(private = "file")
-h_wdg_banner :: proc(call: ^Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, Error) {
-	ctx, err := host_io_require_ctx(call)
+h_wdg_banner :: proc(call: ^bind.Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, bind.Error) {
+	ctx, err := bind.host_io_require_ctx(call)
 	if len(err.message) > 0 { return nil, err }
 	io := call.io
-	k, kerr := host_io_require_key(io, 0)
+	k, kerr := bind.host_io_require_key(io, 0)
 	if len(kerr.message) > 0 { return nil, kerr }
 	txt, _ := io.arg_string(io.user, 1)
 	tone := parse_tone_io(io, 2)
 	dismissible, _ := io.arg_bool(io.user, 3)
 	style: wdg.Toast_Style
-	_ = host_io_fill_struct(call, 4, &style)
+	_ = bind.host_io_fill_struct(call, 4, &style)
 	io.push_bool(io.user, wdg.banner(ctx, k, txt, tone, dismissible, style)); io.ret_count += 1
 	return nil, {}
 }
 
 @(private = "file")
-h_wdg_toast_dismiss :: proc(call: ^Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, Error) {
-	if _, err := host_io_require_ctx(call); len(err.message) > 0 { return nil, err }
+h_wdg_toast_dismiss :: proc(call: ^bind.Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, bind.Error) {
+	if _, err := bind.host_io_require_ctx(call); len(err.message) > 0 { return nil, err }
 	id, _ := call.io.arg_f64(call.io.user, 0)
-	wdg.toast_dismiss(&call.state.toasts, u64(id))
+	wdg.toast_dismiss(toast_queue(call.state), u64(id))
 	return nil, {}
 }
 
 @(private = "file")
-h_wdg_settings_row_label :: proc(call: ^Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, Error) {
-	ctx, err := host_io_require_ctx(call)
+h_wdg_settings_row_label :: proc(call: ^bind.Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, bind.Error) {
+	ctx, err := bind.host_io_require_ctx(call)
 	if len(err.message) > 0 { return nil, err }
 	io := call.io
 	title, _ := io.arg_string(io.user, 0)
@@ -129,71 +130,71 @@ h_wdg_settings_row_label :: proc(call: ^Call, _: []plug.Value, _: rawptr) -> ([]
 }
 
 @(private = "file")
-h_wdg_text_title :: proc(call: ^Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, Error) {
-	ctx, err := host_io_require_ctx(call)
+h_wdg_text_title :: proc(call: ^bind.Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, bind.Error) {
+	ctx, err := bind.host_io_require_ctx(call)
 	if len(err.message) > 0 { return nil, err }
 	txt, _ := call.io.arg_string(call.io.user, 0)
 	opts: wdg.Text_Opts
-	_ = host_io_fill_struct(call, 1, &opts)
+	_ = bind.host_io_fill_struct(call, 1, &opts)
 	wdg.text_title(ctx, txt, opts, call.loc)
 	return nil, {}
 }
 
 @(private = "file")
-h_wdg_text_body :: proc(call: ^Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, Error) {
-	ctx, err := host_io_require_ctx(call)
+h_wdg_text_body :: proc(call: ^bind.Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, bind.Error) {
+	ctx, err := bind.host_io_require_ctx(call)
 	if len(err.message) > 0 { return nil, err }
 	txt, _ := call.io.arg_string(call.io.user, 0)
 	opts: wdg.Text_Opts
-	_ = host_io_fill_struct(call, 1, &opts)
+	_ = bind.host_io_fill_struct(call, 1, &opts)
 	wdg.text_body(ctx, txt, opts, call.loc)
 	return nil, {}
 }
 
 @(private = "file")
-h_wdg_text_small :: proc(call: ^Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, Error) {
-	ctx, err := host_io_require_ctx(call)
+h_wdg_text_small :: proc(call: ^bind.Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, bind.Error) {
+	ctx, err := bind.host_io_require_ctx(call)
 	if len(err.message) > 0 { return nil, err }
 	txt, _ := call.io.arg_string(call.io.user, 0)
 	opts: wdg.Text_Opts
-	_ = host_io_fill_struct(call, 1, &opts)
+	_ = bind.host_io_fill_struct(call, 1, &opts)
 	wdg.text_small(ctx, txt, opts, call.loc)
 	return nil, {}
 }
 
 @(private = "file")
-h_wdg_text_caption :: proc(call: ^Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, Error) {
-	ctx, err := host_io_require_ctx(call)
+h_wdg_text_caption :: proc(call: ^bind.Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, bind.Error) {
+	ctx, err := bind.host_io_require_ctx(call)
 	if len(err.message) > 0 { return nil, err }
 	txt, _ := call.io.arg_string(call.io.user, 0)
 	opts: wdg.Text_Opts
-	_ = host_io_fill_struct(call, 1, &opts)
+	_ = bind.host_io_fill_struct(call, 1, &opts)
 	wdg.text_caption(ctx, txt, opts, call.loc)
 	return nil, {}
 }
 
 @(private = "file")
-h_wdg_text_field :: proc(call: ^Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, Error) {
-	ctx, err := host_io_require_ctx(call)
+h_wdg_text_field :: proc(call: ^bind.Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, bind.Error) {
+	ctx, err := bind.host_io_require_ctx(call)
 	if len(err.message) > 0 { return nil, err }
 	txt, _ := call.io.arg_string(call.io.user, 0)
 	opts: wdg.Text_Opts
-	_ = host_io_fill_struct(call, 1, &opts)
+	_ = bind.host_io_fill_struct(call, 1, &opts)
 	wdg.text_field(ctx, txt, opts, call.loc)
 	return nil, {}
 }
 
 @(private = "file")
-h_wdg_sash :: proc(call: ^Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, Error) {
-	ctx, err := host_io_require_ctx(call)
+h_wdg_sash :: proc(call: ^bind.Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, bind.Error) {
+	ctx, err := bind.host_io_require_ctx(call)
 	if len(err.message) > 0 { return nil, err }
 	io := call.io
-	k, kerr := host_io_require_key(io, 0)
+	k, kerr := bind.host_io_require_key(io, 0)
 	if len(kerr.message) > 0 { return nil, kerr }
 	opts := wdg.sash_style_default(ctx)
 	opts.key = k
-	if host_io_fill_struct(call, 1, &opts) { opts.key = k }
-	st := user_state(call.state, 0x53415348, k, wdg.Sash_State)
+	if bind.host_io_fill_struct(call, 1, &opts) { opts.key = k }
+	st := sash_state(call.state, k)
 	res := wdg.sash(ctx, opts, st, loc = call.loc)
 	off := f32(res.offset)
 	if ctx.scale > 0 { off /= ctx.scale }
@@ -208,20 +209,20 @@ h_wdg_sash :: proc(call: ^Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, Er
 // --- tooltip / menu -------------------------------------------------------
 
 @(private = "file")
-h_wdg_tooltip :: proc(call: ^Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, Error) {
-	ctx, err := host_io_require_ctx(call)
+h_wdg_tooltip :: proc(call: ^bind.Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, bind.Error) {
+	ctx, err := bind.host_io_require_ctx(call)
 	if len(err.message) > 0 { return nil, err }
 	io := call.io
-	k, kerr := host_io_require_key(io, 0)
+	k, kerr := bind.host_io_require_key(io, 0)
 	if len(kerr.message) > 0 { return nil, kerr }
-	anchor, aerr := host_io_require_key(io, 1)
+	anchor, aerr := bind.host_io_require_key(io, 1)
 	if len(aerr.message) > 0 { return nil, aerr }
 	txt, _ := io.arg_string(io.user, 2)
 	style: wdg.Tooltip_Style
 	Place :: struct { side: string, align: string }
 	place: Place
-	_ = host_io_fill_struct(call, 3, &style)
-	_ = host_io_fill_struct(call, 3, &place)
+	_ = bind.host_io_fill_struct(call, 3, &style)
+	_ = bind.host_io_fill_struct(call, 3, &place)
 	st := tooltip_state(call.state, k)
 	has_tip := ui.hovered(ctx, anchor)
 	tip := wdg.Tip{at = wdg.Menu_At{anchor = anchor, side = parse_menu_side(place.side), align = parse_menu_align(place.align)}, text = txt}
@@ -231,20 +232,20 @@ h_wdg_tooltip :: proc(call: ^Call, _: []plug.Value, _: rawptr) -> ([]plug.Value,
 }
 
 @(private = "file")
-h_wdg_menu :: proc(call: ^Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, Error) {
-	ctx, err := host_io_require_ctx(call)
+h_wdg_menu :: proc(call: ^bind.Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, bind.Error) {
+	ctx, err := bind.host_io_require_ctx(call)
 	if len(err.message) > 0 { return nil, err }
 	io := call.io
-	k, kerr := host_io_require_key(io, 0)
+	k, kerr := bind.host_io_require_key(io, 0)
 	if len(kerr.message) > 0 { return nil, kerr }
-	anchor, aerr := host_io_require_key(io, 1)
+	anchor, aerr := bind.host_io_require_key(io, 1)
 	if len(aerr.message) > 0 { return nil, aerr }
 	n, _ := io.arg_array_len(io.user, 2)
 	items := make([]wdg.Menu_Item, n, ui.frame_allocator(ctx))
 	for i in 0 ..< n {
 		items[i].enabled = true
 		if !io.arg_array_fill(io.user, 2, i, call.cache, ctx, &items[i], type_info_of(wdg.Menu_Item)) {
-			return nil, Error{message = "wdg.menu items must be tables"}
+			return nil, bind.Error{message = "wdg.menu items must be tables"}
 		}
 		if items[i].label != "" {
 			items[i].label = strings.clone(items[i].label, ui.frame_allocator(ctx))
@@ -253,21 +254,21 @@ h_wdg_menu :: proc(call: ^Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, Er
 	style: wdg.Menu_Style
 	Place :: struct { side: string, align: string }
 	place: Place
-	_ = host_io_fill_struct(call, 4, &style)
-	_ = host_io_fill_struct(call, 4, &place)
+	_ = bind.host_io_fill_struct(call, 4, &style)
+	_ = bind.host_io_fill_struct(call, 4, &place)
 	anim := menu_state(call.state, k)
 	out := wdg.menu(ctx, k, wdg.Menu_At{anchor = anchor, side = parse_menu_side(place.side), align = parse_menu_align(place.align)}, items, style, anim, loc = call.loc)
 	switch out.kind {
 	case .Open:
 		io.push_string(io.user, "open"); io.ret_count += 1
-		host_io_push_index(io, -1)
+		bind.host_io_push_index(io, -1)
 	case .Chosen:
 		io.push_string(io.user, "chosen"); io.ret_count += 1
-		host_io_push_index(io, out.index)
+		bind.host_io_push_index(io, out.index)
 		anim^ = {}
 	case .Dismissed:
 		io.push_string(io.user, "dismissed"); io.ret_count += 1
-		host_io_push_index(io, -1)
+		bind.host_io_push_index(io, -1)
 		anim^ = {}
 	}
 	return nil, {}
@@ -276,17 +277,17 @@ h_wdg_menu :: proc(call: ^Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, Er
 // --- multi_select / split / tree / table ----------------------------------
 
 @(private = "file")
-h_wdg_multi_select :: proc(call: ^Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, Error) {
-	ctx, err := host_io_require_ctx(call)
+h_wdg_multi_select :: proc(call: ^bind.Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, bind.Error) {
+	ctx, err := bind.host_io_require_ctx(call)
 	if len(err.message) > 0 { return nil, err }
 	io := call.io
-	k, kerr := host_io_require_key(io, 0)
+	k, kerr := bind.host_io_require_key(io, 0)
 	if len(kerr.message) > 0 { return nil, kerr }
 	n, _ := io.arg_array_len(io.user, 1)
 	options := make([]wdg.Multi_Select_Option, n, ui.frame_allocator(ctx))
 	for i in 0 ..< n {
 		if !io.arg_array_fill(io.user, 1, i, call.cache, ctx, &options[i], type_info_of(wdg.Multi_Select_Option)) {
-			return nil, Error{message = "wdg.multi_select options must be tables"}
+			return nil, bind.Error{message = "wdg.multi_select options must be tables"}
 		}
 	}
 	selected := make([dynamic]string, 0, 4, call.allocator)
@@ -296,7 +297,7 @@ h_wdg_multi_select :: proc(call: ^Call, _: []plug.Value, _: rawptr) -> ([]plug.V
 		}
 	}
 	opts: wdg.Multi_Select_Opts
-	_ = host_io_fill_struct(call, 3, &opts)
+	_ = bind.host_io_fill_struct(call, 3, &opts)
 	st := multi_select_state(call.state, k)
 	changed := wdg.multi_select(ctx, k, st, options, &selected, opts, loc = call.loc)
 	out_arr := make([]plug.Value, len(selected), call.allocator)
@@ -307,16 +308,16 @@ h_wdg_multi_select :: proc(call: ^Call, _: []plug.Value, _: rawptr) -> ([]plug.V
 }
 
 @(private = "file")
-h_wdg_split_pane :: proc(call: ^Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, Error) {
-	ctx, err := host_io_require_ctx(call)
+h_wdg_split_pane :: proc(call: ^bind.Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, bind.Error) {
+	ctx, err := bind.host_io_require_ctx(call)
 	if len(err.message) > 0 { return nil, err }
 	io := call.io
-	k, kerr := host_io_require_key(io, 0)
+	k, kerr := bind.host_io_require_key(io, 0)
 	if len(kerr.message) > 0 { return nil, kerr }
 	axis := wdg.Split_Axis.Horizontal
 	if s, ok := io.arg_string(io.user, 1); ok && s == "vertical" { axis = .Vertical }
 	if io.argc < 4 || io.arg_kind(io.user, 2) != .Table || !io.arg_is_fn(io.user, 3) {
-		return nil, Error{message = "wdg.split_pane expects (key, axis, opts, primary, secondary?)"}
+		return nil, bind.Error{message = "wdg.split_pane expects (key, axis, opts, primary, secondary?)"}
 	}
 	style: wdg.Split_Style
 	Split_Extra :: struct {
@@ -326,8 +327,8 @@ h_wdg_split_pane :: proc(call: ^Call, _: []plug.Value, _: rawptr) -> ([]plug.Val
 		ratio: f32,
 	}
 	ex: Split_Extra
-	_ = host_io_fill_struct(call, 2, &style)
-	_ = host_io_fill_struct(call, 2, &ex)
+	_ = bind.host_io_fill_struct(call, 2, &style)
+	_ = bind.host_io_fill_struct(call, 2, &ex)
 	open := ex.open.? or_else true
 	st := split_state(call.state, k)
 	st.open = open
@@ -336,7 +337,7 @@ h_wdg_split_pane :: proc(call: ^Call, _: []plug.Value, _: rawptr) -> ([]plug.Val
 	ok, berr := io.call_body(io.user, 3)
 	if !ok {
 		wdg.split_end(ctx, nil)
-		return nil, Error{message = berr}
+		return nil, bind.Error{message = berr}
 	}
 	show_second := wdg.split_second(ctx, k, st, style)
 	err2 := ""
@@ -345,16 +346,16 @@ h_wdg_split_pane :: proc(call: ^Call, _: []plug.Value, _: rawptr) -> ([]plug.Val
 		if !ok2 { err2 = msg2 }
 	}
 	wdg.split_end(ctx, st)
-	if len(err2) > 0 { return nil, Error{message = err2} }
+	if len(err2) > 0 { return nil, bind.Error{message = err2} }
 	return nil, {}
 }
 
 @(private = "file")
-h_wdg_tree :: proc(call: ^Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, Error) {
-	ctx, err := host_io_require_ctx(call)
+h_wdg_tree :: proc(call: ^bind.Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, bind.Error) {
+	ctx, err := bind.host_io_require_ctx(call)
 	if len(err.message) > 0 { return nil, err }
 	io := call.io
-	k, kerr := host_io_require_key(io, 0)
+	k, kerr := bind.host_io_require_key(io, 0)
 	if len(kerr.message) > 0 { return nil, kerr }
 	n, _ := io.arg_array_len(io.user, 1)
 	nodes := make([]wdg.Tree_Node_View, n, ui.frame_allocator(ctx))
@@ -362,7 +363,7 @@ h_wdg_tree :: proc(call: ^Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, Er
 		_ = io.arg_array_fill(io.user, 1, i, call.cache, ctx, &nodes[i], type_info_of(wdg.Tree_Node_View))
 	}
 	style: wdg.Tree_Style
-	_ = host_io_fill_struct(call, 2, &style)
+	_ = bind.host_io_fill_struct(call, 2, &style)
 	st := tree_state(call.state, k)
 	out := wdg.tree(ctx, k, st, nodes, style, loc = call.loc)
 	io.push_f64(io.user, f64(out.selected_id)); io.ret_count += 1
@@ -372,11 +373,11 @@ h_wdg_tree :: proc(call: ^Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, Er
 }
 
 @(private = "file")
-h_wdg_tree_branch_begin :: proc(call: ^Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, Error) {
-	ctx, err := host_io_require_ctx(call)
+h_wdg_tree_branch_begin :: proc(call: ^bind.Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, bind.Error) {
+	ctx, err := bind.host_io_require_ctx(call)
 	if len(err.message) > 0 { return nil, err }
 	io := call.io
-	k, kerr := host_io_require_key(io, 0)
+	k, kerr := bind.host_io_require_key(io, 0)
 	if len(kerr.message) > 0 { return nil, kerr }
 	label, _ := io.arg_string(io.user, 1)
 	depth_i, _ := io.arg_i64(io.user, 2)
@@ -384,7 +385,7 @@ h_wdg_tree_branch_begin :: proc(call: ^Call, _: []plug.Value, _: rawptr) -> ([]p
 	selected, _ := io.arg_bool(io.user, 4)
 	badge, _ := io.arg_string(io.user, 5)
 	style: wdg.Tree_Style
-	_ = host_io_fill_struct(call, 6, &style)
+	_ = bind.host_io_fill_struct(call, 6, &style)
 	show, clicked := wdg.tree_branch_begin(ctx, k, label, i32(depth_i), &open, selected, badge, nil, nil, style)
 	io.push_bool(io.user, open);    io.ret_count += 1
 	io.push_bool(io.user, show);    io.ret_count += 1
@@ -393,18 +394,18 @@ h_wdg_tree_branch_begin :: proc(call: ^Call, _: []plug.Value, _: rawptr) -> ([]p
 }
 
 @(private = "file")
-h_wdg_tree_leaf :: proc(call: ^Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, Error) {
-	ctx, err := host_io_require_ctx(call)
+h_wdg_tree_leaf :: proc(call: ^bind.Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, bind.Error) {
+	ctx, err := bind.host_io_require_ctx(call)
 	if len(err.message) > 0 { return nil, err }
 	io := call.io
-	k, kerr := host_io_require_key(io, 0)
+	k, kerr := bind.host_io_require_key(io, 0)
 	if len(kerr.message) > 0 { return nil, kerr }
 	label, _ := io.arg_string(io.user, 1)
 	depth_i, _ := io.arg_i64(io.user, 2)
 	selected, _ := io.arg_bool(io.user, 3)
 	trailing, _ := io.arg_string(io.user, 4)
 	style: wdg.Tree_Style
-	_ = host_io_fill_struct(call, 5, &style)
+	_ = bind.host_io_fill_struct(call, 5, &style)
 	io.push_bool(io.user, wdg.tree_leaf(ctx, k, label, i32(depth_i), selected, trailing, nil, nil, style)); io.ret_count += 1
 	return nil, {}
 }
@@ -415,18 +416,18 @@ table_cell_row_id :: proc(i: i32, _: rawptr) -> u64 {
 }
 
 @(private = "file")
-h_wdg_table :: proc(call: ^Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, Error) {
-	ctx, err := host_io_require_ctx(call)
+h_wdg_table :: proc(call: ^bind.Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, bind.Error) {
+	ctx, err := bind.host_io_require_ctx(call)
 	if len(err.message) > 0 { return nil, err }
 	io := call.io
-	k, kerr := host_io_require_key(io, 0)
+	k, kerr := bind.host_io_require_key(io, 0)
 	if len(kerr.message) > 0 { return nil, kerr }
 	nc, aok := io.arg_array_len(io.user, 1)
-	if !aok { return nil, Error{message = "wdg.table expects an array of columns"} }
+	if !aok { return nil, bind.Error{message = "wdg.table expects an array of columns"} }
 	cols := make([]wdg.Table_Column, nc, ui.frame_allocator(ctx))
 	for i in 0 ..< nc {
 		if !io.arg_array_fill(io.user, 1, i, call.cache, ctx, &cols[i], type_info_of(wdg.Table_Column)) {
-			return nil, Error{message = "wdg.table columns must be tables"}
+			return nil, bind.Error{message = "wdg.table columns must be tables"}
 		}
 	}
 	rc_i, _ := io.arg_i64(io.user, 2)
@@ -435,7 +436,7 @@ h_wdg_table :: proc(call: ^Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, E
 	style: wdg.Table_Style
 	for i in 3 ..< io.argc {
 		if io.arg_is_fn(io.user, i) && render_idx < 0 { render_idx = i }
-		else if io.arg_kind(io.user, i) == .Table { _ = host_io_fill_struct(call, i, &style) }
+		else if io.arg_kind(io.user, i) == .Table { _ = bind.host_io_fill_struct(call, i, &style) }
 	}
 	st := table_state(call.state, k)
 	first, last, _, activated := wdg.table_begin(ctx, k, st, cols, row_count, table_cell_row_id, u64(row_count), nil, style, loc = call.loc)
@@ -450,7 +451,7 @@ h_wdg_table :: proc(call: ^Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, E
 					wdg.table_cell_end(ctx)
 					wdg.table_row_end(ctx)
 					wdg.table_end(ctx, st)
-					return nil, Error{message = berr}
+					return nil, bind.Error{message = berr}
 				}
 			}
 			wdg.table_cell_end(ctx)
@@ -458,9 +459,9 @@ h_wdg_table :: proc(call: ^Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, E
 		wdg.table_row_end(ctx)
 	}
 	wdg.table_end(ctx, st)
-	host_io_push_index(io, st.sort.col)
+	bind.host_io_push_index(io, st.sort.col)
 	io.push_bool(io.user, st.sort.desc); io.ret_count += 1
-	host_io_push_index(io, activated)
+	bind.host_io_push_index(io, activated)
 	return nil, {}
 }
 
@@ -478,8 +479,8 @@ plug_f32_slice :: proc(v: plug.Value, ctx: ^ui.Context) -> []f32 {
 }
 
 @(private = "file")
-fill_chart_style_io :: proc(call: ^Call, idx: int, style: ^wdg.Chart_Style) {
-	if !host_io_fill_struct(call, idx, style) { return }
+fill_chart_style_io :: proc(call: ^bind.Call, idx: int, style: ^wdg.Chart_Style) {
+	if !bind.host_io_fill_struct(call, idx, style) { return }
 	val := call.io.arg_value(call.io.user, idx, call.allocator)
 	if m, ok := val.(map[string]plug.Value); ok {
 		fill_chart_palette_from_map(m, style)
@@ -499,11 +500,11 @@ fill_chart_palette_from_map :: proc(m: map[string]plug.Value, style: ^wdg.Chart_
 }
 
 @(private = "file")
-h_wdg_bar_chart :: proc(call: ^Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, Error) {
-	ctx, err := host_io_require_ctx(call)
+h_wdg_bar_chart :: proc(call: ^bind.Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, bind.Error) {
+	ctx, err := bind.host_io_require_ctx(call)
 	if len(err.message) > 0 { return nil, err }
 	io := call.io
-	k, kerr := host_io_require_key(io, 0)
+	k, kerr := bind.host_io_require_key(io, 0)
 	if len(kerr.message) > 0 { return nil, kerr }
 	nc, _ := io.arg_array_len(io.user, 1)
 	categories := make([]string, nc, ui.frame_allocator(ctx))
@@ -535,18 +536,18 @@ h_wdg_bar_chart :: proc(call: ^Call, _: []plug.Value, _: rawptr) -> ([]plug.Valu
 	}
 	o: Opts
 	fill_chart_style_io(call, 3, &style)
-	_ = host_io_fill_struct(call, 3, &o)
+	_ = bind.host_io_fill_struct(call, 3, &o)
 	mode := strings.equal_fold(o.mode, "stacked") ? wdg.Bar_Mode.Stacked : wdg.Bar_Mode.Grouped
 	wdg.bar_chart(ctx, k, categories, series, mode, o.horizontal, style, o.title, o.show_legend.? or_else true, loc = call.loc)
 	return nil, {}
 }
 
 @(private = "file")
-h_wdg_line_plot :: proc(call: ^Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, Error) {
-	ctx, err := host_io_require_ctx(call)
+h_wdg_line_plot :: proc(call: ^bind.Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, bind.Error) {
+	ctx, err := bind.host_io_require_ctx(call)
 	if len(err.message) > 0 { return nil, err }
 	io := call.io
-	k, kerr := host_io_require_key(io, 0)
+	k, kerr := bind.host_io_require_key(io, 0)
 	if len(kerr.message) > 0 { return nil, kerr }
 	series_val := io.arg_value(io.user, 1, call.allocator)
 	series_arr, _ := series_val.([]plug.Value)
@@ -570,7 +571,7 @@ h_wdg_line_plot :: proc(call: ^Call, _: []plug.Value, _: rawptr) -> ([]plug.Valu
 	opts := wdg.Line_Plot_Opts{auto_y = true, show_grid = true, show_legend = true, show_crosshair = true}
 	style: wdg.Chart_Style
 	if io.argc >= 3 && io.arg_kind(io.user, 2) == .Table {
-		_ = host_io_fill_struct(call, 2, &opts)
+		_ = bind.host_io_fill_struct(call, 2, &opts)
 		opt_val := io.arg_value(io.user, 2, call.allocator)
 		if om, ok := opt_val.(map[string]plug.Value); ok {
 			if rv, rh := om["ref_lines"]; rh {
@@ -601,11 +602,11 @@ h_wdg_line_plot :: proc(call: ^Call, _: []plug.Value, _: rawptr) -> ([]plug.Valu
 }
 
 @(private = "file")
-h_wdg_radar_chart :: proc(call: ^Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, Error) {
-	ctx, err := host_io_require_ctx(call)
+h_wdg_radar_chart :: proc(call: ^bind.Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, bind.Error) {
+	ctx, err := bind.host_io_require_ctx(call)
 	if len(err.message) > 0 { return nil, err }
 	io := call.io
-	k, kerr := host_io_require_key(io, 0)
+	k, kerr := bind.host_io_require_key(io, 0)
 	if len(kerr.message) > 0 { return nil, kerr }
 	na, _ := io.arg_array_len(io.user, 1)
 	axes := make([]string, na, ui.frame_allocator(ctx))
@@ -634,17 +635,17 @@ h_wdg_radar_chart :: proc(call: ^Call, _: []plug.Value, _: rawptr) -> ([]plug.Va
 	}
 	o: Opts
 	fill_chart_style_io(call, 3, &style)
-	_ = host_io_fill_struct(call, 3, &o)
+	_ = bind.host_io_fill_struct(call, 3, &o)
 	wdg.radar_chart(ctx, k, axes, series, o.rings.? or_else 4, style, o.title, o.show_legend.? or_else true, loc = call.loc)
 	return nil, {}
 }
 
 @(private = "file")
-h_wdg_donut_chart :: proc(call: ^Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, Error) {
-	ctx, err := host_io_require_ctx(call)
+h_wdg_donut_chart :: proc(call: ^bind.Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, bind.Error) {
+	ctx, err := bind.host_io_require_ctx(call)
 	if len(err.message) > 0 { return nil, err }
 	io := call.io
-	k, kerr := host_io_require_key(io, 0)
+	k, kerr := bind.host_io_require_key(io, 0)
 	if len(kerr.message) > 0 { return nil, kerr }
 	n, _ := io.arg_array_len(io.user, 1)
 	slices := make([]wdg.Donut_Slice, n, ui.frame_allocator(ctx))
@@ -660,17 +661,17 @@ h_wdg_donut_chart :: proc(call: ^Call, _: []plug.Value, _: rawptr) -> ([]plug.Va
 	}
 	o: Opts
 	fill_chart_style_io(call, 2, &style)
-	_ = host_io_fill_struct(call, 2, &o)
+	_ = bind.host_io_fill_struct(call, 2, &o)
 	wdg.donut_chart(ctx, k, slices, o.inner_ratio.? or_else 0.62, o.gap_rad, o.show_legend.? or_else true, style, o.title, loc = call.loc)
 	return nil, {}
 }
 
 @(private = "file")
-h_wdg_ring_gauge :: proc(call: ^Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, Error) {
-	ctx, err := host_io_require_ctx(call)
+h_wdg_ring_gauge :: proc(call: ^bind.Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, bind.Error) {
+	ctx, err := bind.host_io_require_ctx(call)
 	if len(err.message) > 0 { return nil, err }
 	io := call.io
-	k, kerr := host_io_require_key(io, 0)
+	k, kerr := bind.host_io_require_key(io, 0)
 	if len(kerr.message) > 0 { return nil, kerr }
 	n, _ := io.arg_array_len(io.user, 1)
 	arcs := make([]wdg.Ring_Arc, n, ui.frame_allocator(ctx))
@@ -685,33 +686,41 @@ h_wdg_ring_gauge :: proc(call: ^Call, _: []plug.Value, _: rawptr) -> ([]plug.Val
 	return nil, {}
 }
 
-@(private)
-register_widgets_extra :: proc(mod: ^Module) {
-	add_proc(mod, "tree_branch_end", "End a tree branch container.", wdg.tree_branch_end)
+@(private = "file")
+h_wdg_tree_branch_end :: proc(call: ^bind.Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, bind.Error) {
+	ctx, err := bind.host_io_require_ctx(call)
+	if len(err.message) > 0 { return nil, err }
+	wdg.tree_branch_end(ctx)
+	return nil, {}
+}
 
-	add_fast_proc(mod, Proc_Spec{name = "status_bar", doc = "Status bar container scope."}, h_wdg_status_bar)
-	add_fast_proc(mod, Proc_Spec{name = "bottom_nav", doc = "Bottom navigation bar.", params = {{name = "key", type_str = "number"}, {name = "items", type_str = "any"}, {name = "active", type_str = "number", role = .Index}}}, h_wdg_bottom_nav)
-	add_fast_proc(mod, Proc_Spec{name = "breadcrumb", doc = "Breadcrumb navigation trail.", returns = {{name = "clicked", type_str = "number", role = .Index}}}, h_wdg_breadcrumb)
-	add_fast_proc(mod, Proc_Spec{name = "banner", doc = "Inline notification banner."}, h_wdg_banner)
-	add_fast_proc(mod, Proc_Spec{name = "toast_dismiss", doc = "Dismiss a toast by id."}, h_wdg_toast_dismiss)
-	add_fast_proc(mod, Proc_Spec{name = "settings_row_label", doc = "Settings row title and subtitle."}, h_wdg_settings_row_label)
-	add_fast_proc(mod, Proc_Spec{name = "text_title", doc = "Title-role themed text."}, h_wdg_text_title)
-	add_fast_proc(mod, Proc_Spec{name = "text_body", doc = "Body-role themed text."}, h_wdg_text_body)
-	add_fast_proc(mod, Proc_Spec{name = "text_small", doc = "Small-role themed text."}, h_wdg_text_small)
-	add_fast_proc(mod, Proc_Spec{name = "text_caption", doc = "Caption-role themed text."}, h_wdg_text_caption)
-	add_fast_proc(mod, Proc_Spec{name = "text_field", doc = "Field-role themed text."}, h_wdg_text_field)
-	add_fast_proc(mod, Proc_Spec{name = "sash", doc = "Draggable resize sash."}, h_wdg_sash)
-	add_fast_proc(mod, Proc_Spec{name = "tooltip", doc = "Hover tooltip anchored to a key."}, h_wdg_tooltip)
-	add_fast_proc(mod, Proc_Spec{name = "menu", doc = "Popup menu anchored to a key.", returns = {{name = "kind", type_str = "string"}, {name = "index", type_str = "number", role = .Index}}}, h_wdg_menu)
-	add_fast_proc(mod, Proc_Spec{name = "multi_select", doc = "Multi-select dropdown."}, h_wdg_multi_select)
-	add_fast_proc(mod, Proc_Spec{name = "split_pane", doc = "Resizable split pane scope."}, h_wdg_split_pane)
-	add_fast_proc(mod, Proc_Spec{name = "tree", doc = "Flat-list tree view."}, h_wdg_tree)
-	add_fast_proc(mod, Proc_Spec{name = "tree_branch_begin", doc = "Begin a collapsible tree branch."}, h_wdg_tree_branch_begin)
-	add_fast_proc(mod, Proc_Spec{name = "tree_leaf", doc = "Tree leaf row."}, h_wdg_tree_leaf)
-	add_fast_proc(mod, Proc_Spec{name = "table", doc = "Virtualized data table.", returns = {{name = "sort_col", type_str = "number", role = .Index}, {name = "sort_desc", type_str = "boolean"}, {name = "activated", type_str = "number", role = .Index}}}, h_wdg_table)
-	add_fast_proc(mod, Proc_Spec{name = "bar_chart", doc = "Grouped or stacked bar chart."}, h_wdg_bar_chart)
-	add_fast_proc(mod, Proc_Spec{name = "line_plot", doc = "Multi-series line/area plot."}, h_wdg_line_plot)
-	add_fast_proc(mod, Proc_Spec{name = "radar_chart", doc = "Radar / spider chart."}, h_wdg_radar_chart)
-	add_fast_proc(mod, Proc_Spec{name = "donut_chart", doc = "Donut / pie chart."}, h_wdg_donut_chart)
-	add_fast_proc(mod, Proc_Spec{name = "ring_gauge", doc = "Concentric ring gauge."}, h_wdg_ring_gauge)
+@(private)
+register_widgets_extra :: proc(mod: ^bind.Module) {
+	bind.add_fast_proc(mod, bind.Proc_Spec{name = "tree_branch_end", doc = "End a tree branch container."}, h_wdg_tree_branch_end)
+
+	bind.add_fast_proc(mod, bind.Proc_Spec{name = "status_bar", doc = "Status bar container scope."}, h_wdg_status_bar)
+	bind.add_fast_proc(mod, bind.Proc_Spec{name = "bottom_nav", doc = "Bottom navigation bar.", params = {{name = "key", type_str = "number"}, {name = "items", type_str = "any"}, {name = "active", type_str = "number", role = .Index}}}, h_wdg_bottom_nav)
+	bind.add_fast_proc(mod, bind.Proc_Spec{name = "breadcrumb", doc = "Breadcrumb navigation trail.", returns = {{name = "clicked", type_str = "number", role = .Index}}}, h_wdg_breadcrumb)
+	bind.add_fast_proc(mod, bind.Proc_Spec{name = "banner", doc = "Inline notification banner."}, h_wdg_banner)
+	bind.add_fast_proc(mod, bind.Proc_Spec{name = "toast_dismiss", doc = "Dismiss a toast by id."}, h_wdg_toast_dismiss)
+	bind.add_fast_proc(mod, bind.Proc_Spec{name = "settings_row_label", doc = "Settings row title and subtitle."}, h_wdg_settings_row_label)
+	bind.add_fast_proc(mod, bind.Proc_Spec{name = "text_title", doc = "Title-role themed text."}, h_wdg_text_title)
+	bind.add_fast_proc(mod, bind.Proc_Spec{name = "text_body", doc = "Body-role themed text."}, h_wdg_text_body)
+	bind.add_fast_proc(mod, bind.Proc_Spec{name = "text_small", doc = "Small-role themed text."}, h_wdg_text_small)
+	bind.add_fast_proc(mod, bind.Proc_Spec{name = "text_caption", doc = "Caption-role themed text."}, h_wdg_text_caption)
+	bind.add_fast_proc(mod, bind.Proc_Spec{name = "text_field", doc = "Field-role themed text."}, h_wdg_text_field)
+	bind.add_fast_proc(mod, bind.Proc_Spec{name = "sash", doc = "Draggable resize sash."}, h_wdg_sash)
+	bind.add_fast_proc(mod, bind.Proc_Spec{name = "tooltip", doc = "Hover tooltip anchored to a key."}, h_wdg_tooltip)
+	bind.add_fast_proc(mod, bind.Proc_Spec{name = "menu", doc = "Popup menu anchored to a key.", returns = {{name = "kind", type_str = "string"}, {name = "index", type_str = "number", role = .Index}}}, h_wdg_menu)
+	bind.add_fast_proc(mod, bind.Proc_Spec{name = "multi_select", doc = "Multi-select dropdown."}, h_wdg_multi_select)
+	bind.add_fast_proc(mod, bind.Proc_Spec{name = "split_pane", doc = "Resizable split pane scope."}, h_wdg_split_pane)
+	bind.add_fast_proc(mod, bind.Proc_Spec{name = "tree", doc = "Flat-list tree view."}, h_wdg_tree)
+	bind.add_fast_proc(mod, bind.Proc_Spec{name = "tree_branch_begin", doc = "Begin a collapsible tree branch."}, h_wdg_tree_branch_begin)
+	bind.add_fast_proc(mod, bind.Proc_Spec{name = "tree_leaf", doc = "Tree leaf row."}, h_wdg_tree_leaf)
+	bind.add_fast_proc(mod, bind.Proc_Spec{name = "table", doc = "Virtualized data table.", returns = {{name = "sort_col", type_str = "number", role = .Index}, {name = "sort_desc", type_str = "boolean"}, {name = "activated", type_str = "number", role = .Index}}}, h_wdg_table)
+	bind.add_fast_proc(mod, bind.Proc_Spec{name = "bar_chart", doc = "Grouped or stacked bar chart."}, h_wdg_bar_chart)
+	bind.add_fast_proc(mod, bind.Proc_Spec{name = "line_plot", doc = "Multi-series line/area plot."}, h_wdg_line_plot)
+	bind.add_fast_proc(mod, bind.Proc_Spec{name = "radar_chart", doc = "Radar / spider chart."}, h_wdg_radar_chart)
+	bind.add_fast_proc(mod, bind.Proc_Spec{name = "donut_chart", doc = "Donut / pie chart."}, h_wdg_donut_chart)
+	bind.add_fast_proc(mod, bind.Proc_Spec{name = "ring_gauge", doc = "Concentric ring gauge."}, h_wdg_ring_gauge)
 }

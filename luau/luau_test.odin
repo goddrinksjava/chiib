@@ -7,6 +7,7 @@ import "core:testing"
 import "core:thread"
 import "core:time"
 import bind "chiib:bindings"
+import bind_wdg "chiib:bindings/widgets"
 import http "chiib:http"
 import remote "chiib:inspect/remote"
 import plug "chiib:plugin"
@@ -563,7 +564,7 @@ return {
 @(test)
 test_expanded_widget_suite_from_luau :: proc(t: ^testing.T) {
 	rt: Runtime
-	testing.expect(t, init(&rt))
+	testing.expect(t, init(&rt, {default_frame_budget_us = 200_000}))
 	defer destroy(&rt)
 
 	src := `
@@ -981,15 +982,23 @@ Reg_Map_Opts :: struct {
 }
 
 @(private = "file")
-reg_luau_map_view :: proc(call: ^bind.Call, key: string, opts: Reg_Map_Opts) -> (string, i64, bind.Error) {
-	if key == "bad" { return "", 0, bind.Error{message = "bad map key"} }
-	// options struct decoded from a Lua table; context and state reachable
-	_ = call
-	return strings.concatenate({key, ":", opts.tag}, context.temp_allocator), i64(opts.zoom), {}
+reg_luau_map_view_h :: proc(call: ^bind.Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, bind.Error) {
+	key, _ := call.io.arg_string(call.io.user, 0)
+	if key == "bad" { return nil, bind.Error{message = "bad map key"} }
+	opts: Reg_Map_Opts
+	_ = bind.host_io_fill_struct(call, 1, &opts)
+	bind.push_result_io(call, strings.concatenate({key, ":", opts.tag}, context.temp_allocator))
+	bind.push_result_io(call, i64(opts.zoom))
+	return nil, {}
 }
 
 @(private = "file")
-reg_luau_add :: proc(a: i64, b: i64) -> i64 { return a + b }
+reg_luau_add_h :: proc(call: ^bind.Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, bind.Error) {
+	a, _ := call.io.arg_i64(call.io.user, 0)
+	b, _ := call.io.arg_i64(call.io.user, 1)
+	bind.push_result_io(call, a + b)
+	return nil, {}
+}
 
 @(test)
 test_third_party_bindings_registry_auto_mount_and_sandbox :: proc(t: ^testing.T) {
@@ -997,8 +1006,8 @@ test_third_party_bindings_registry_auto_mount_and_sandbox :: proc(t: ^testing.T)
 	bind.registry_init(&reg)
 	defer bind.registry_destroy(&reg)
 	mod := bind.register_module(&reg, "maps", "Third-party maps")
-	bind.add_proc(mod, "view", "Renders a map.", reg_luau_map_view)
-	bind.add_proc(mod, "add", "Adds numbers.", reg_luau_add)
+	bind.add_fast_proc(mod, bind.Proc_Spec{name = "view", doc = "Renders a map."}, reg_luau_map_view_h)
+	bind.add_fast_proc(mod, bind.Proc_Spec{name = "add", doc = "Adds numbers."}, reg_luau_add_h)
 	bind.add_value(mod, "version", i64(3), "Module version")
 
 	rt: Runtime
@@ -1275,8 +1284,11 @@ return {
 
 
 @(private = "file")
-reg_loc_probe_proc :: proc(key: string, loc: runtime.Source_Code_Location) -> (string, i64) {
-	return strings.concatenate({key, ":", loc.file_path}, context.temp_allocator), i64(loc.line)
+reg_loc_probe_h :: proc(call: ^bind.Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, bind.Error) {
+	key, _ := call.io.arg_string(call.io.user, 0)
+	bind.push_result_io(call, strings.concatenate({key, ":", call.loc.file_path}, context.temp_allocator))
+	bind.push_result_io(call, i64(call.loc.line))
+	return nil, {}
 }
 
 @(test)
@@ -1285,7 +1297,7 @@ test_luau_caller_location_for_bindings_and_typed_procs :: proc(t: ^testing.T) {
 	bind.registry_init(&reg)
 	defer bind.registry_destroy(&reg)
 	mod := bind.register_module(&reg, "locs")
-	bind.add_proc(mod, "probe", "Returns caller location.", reg_loc_probe_proc)
+	bind.add_fast_proc(mod, bind.Proc_Spec{name = "probe", doc = "Returns caller location."}, reg_loc_probe_h)
 
 	rt: Runtime
 	testing.expect(t, init(&rt, {bindings = &reg}))
@@ -1342,23 +1354,21 @@ test_luau_caller_location_for_bindings_and_typed_procs :: proc(t: ^testing.T) {
 g_scope_depth: int
 
 @(private = "file")
-reg_scope_open :: proc(call: ^bind.Call, x: i64) -> bool {
-	_ = call
-	_ = x
+reg_scope_with_depth_h :: proc(call: ^bind.Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, bind.Error) {
 	g_scope_depth += 1
-	return true
-}
-
-@(private = "file")
-reg_scope_close :: proc(call: ^bind.Call, x: i64) {
-	_ = call
-	_ = x
+	berr := ""
+	if call.io.argc >= 2 && call.io.arg_is_fn(call.io.user, 1) {
+		if ok, msg := call.io.call_body(call.io.user, 1); !ok { berr = msg }
+	}
 	g_scope_depth -= 1
+	if len(berr) > 0 { return nil, bind.Error{message = berr} }
+	return nil, {}
 }
 
 @(private = "file")
-reg_scope_depth :: proc() -> i64 {
-	return i64(g_scope_depth)
+reg_scope_depth_h :: proc(call: ^bind.Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, bind.Error) {
+	bind.push_result_io(call, i64(g_scope_depth))
+	return nil, {}
 }
 
 @(test)
@@ -1368,8 +1378,8 @@ test_third_party_scope_proc_callback_convention :: proc(t: ^testing.T) {
 	bind.registry_init(&reg)
 	defer bind.registry_destroy(&reg)
 	mod := bind.register_module(&reg, "scoped")
-	bind.add_scope_proc(mod, "with_depth", "Runs a callback inside a scope.", reg_scope_open, reg_scope_close)
-	bind.add_proc(mod, "depth", "Returns current scope depth.", reg_scope_depth)
+	bind.add_fast_proc(mod, bind.Proc_Spec{name = "with_depth", doc = "Runs a callback inside a scope."}, reg_scope_with_depth_h)
+	bind.add_fast_proc(mod, bind.Proc_Spec{name = "depth", doc = "Returns current scope depth."}, reg_scope_depth_h)
 
 	rt: Runtime
 	testing.expect(t, init(&rt, {bindings = &reg}))
@@ -1533,7 +1543,7 @@ return {
 		_ = ui.end_frame(&ctx)
 		testing.expectf(t, rerr2.kind == Error_Kind.None, "edit1 error: %s", rerr2.message)
 
-		st_amt := bind.text_input_state(&rt.states, amt_key)
+		st_amt := bind_wdg.text_input_state(&rt.states, amt_key)
 		testing.expect(t, string(st_amt.text[:]) == "12.34", "Luau decimal filter accepted 12.34")
 
 		ui.push_event(&ctx, ui.Event{kind = .Text, text = "5"})
@@ -1554,9 +1564,14 @@ Fast_IO_Opts :: struct {
 }
 
 @(private = "file")
-fast_io_compute :: proc(x: i32, opts: Fast_IO_Opts, flag: ^bool) -> i32 {
+fast_io_compute_h :: proc(call: ^bind.Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, bind.Error) {
+	x, _ := bind.decode_arg_io(i32, call, 0)
+	opts, _ := bind.decode_arg_io(Fast_IO_Opts, call, 1)
+	flag, _ := bind.decode_arg_io(^bool, call, 2)
 	if flag != nil { flag^ = !flag^ }
-	return x * opts.scale + opts.bias
+	bind.inout_push_io(call, flag)
+	bind.push_result_io(call, x * opts.scale + opts.bias)
+	return nil, {}
 }
 
 @(test)
@@ -1565,8 +1580,8 @@ test_luau_host_io_zero_alloc_fast_path :: proc(t: ^testing.T) {
 	bind.registry_init(&reg)
 	defer bind.registry_destroy(&reg)
 	mod := bind.register_module(&reg, "fastio")
-	p := bind.add_proc(mod, "compute", "Computes x*scale+bias and flips flag.", fast_io_compute)
-	testing.expect(t, p != nil && p.fast_io, "typed proc enables fast_io")
+	p := bind.add_fast_proc(mod, bind.Proc_Spec{name = "compute", doc = "Computes x*scale+bias and flips flag."}, fast_io_compute_h)
+	testing.expect(t, p != nil && p.fast_io, "fast_io proc enabled")
 
 	rt: Runtime
 	testing.expect(t, init(&rt, {bindings = &reg}))

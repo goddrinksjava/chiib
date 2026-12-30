@@ -5,6 +5,8 @@ import "core:os"
 import "core:path/filepath"
 import "core:strings"
 import bind "chiib:bindings"
+import bind_m3 "chiib:bindings/material3"
+import bind_wdg "chiib:bindings/widgets"
 
 @(private = "file")
 Cmd_Task :: struct {
@@ -28,7 +30,7 @@ run_test_pkg_task :: proc(user: rawptr) -> (bool, string) {
 	t := cast(^Test_Pkg_Task)user
 	safe, _ := strings.replace_all(t.pkg, "/", "_", context.temp_allocator)
 	out_bin := fmt.tprintf("%s/test-%s.bin", t.tmpdir, safe)
-	ok, out := exec_cmd({"odin", "test", t.pkg, "-collection:chiib=.", "-o:none", fmt.tprintf("-out:%s", out_bin)})
+	ok, out := exec_cmd({"odin", "test", t.pkg, "-collection:chiib=.", "-o:none", "-define:ODIN_TEST_THREADS=2", fmt.tprintf("-out:%s", out_bin)})
 	if !ok {
 		if strings.contains(out, "no procedures with @(test)") {
 			delete(out)
@@ -221,9 +223,9 @@ verify_luau_defs_sync :: proc(defs_path: string) -> (bool, string) {
 	defer bind.registry_destroy(&reg)
 
 	wmod := bind.register_module(&reg, "wdg")
-	bind.register_widgets(wmod)
+	bind_wdg.register(wmod)
 	mmod := bind.register_module(&reg, "material3")
-	bind.register_material3(mmod)
+	bind_m3.register(mmod)
 
 	missing := strings.builder_make(context.allocator)
 	count := 0
@@ -253,8 +255,67 @@ verify_luau_defs_sync :: proc(defs_path: string) -> (bool, string) {
 }
 
 @(private = "file")
+build_canonical_api_json :: proc(allocator := context.allocator) -> (string, bool) {
+	reg: bind.Registry
+	bind.registry_init(&reg, context.allocator)
+	defer bind.registry_destroy(&reg)
+
+	wmod := bind.register_module(&reg, "wdg", "Standard desktop & cross-platform widgets.")
+	bind_wdg.register(wmod)
+	mmod := bind.register_module(&reg, "material3", "Material 3 design system widgets and scopes.")
+	bind_m3.register(mmod)
+
+	return bind.emit_registry_json(&reg, allocator)
+}
+
+verify_api_json_sync :: proc(json_path: string) -> (bool, string) {
+	gen, ok := build_canonical_api_json(context.temp_allocator)
+	if !ok { return false, strings.clone("failed to generate canonical api.json") }
+	cur, rerr := os.read_entire_file_from_path(json_path, context.temp_allocator)
+	if rerr != nil {
+		return false, fmt.aprintf("missing %s (run: odin run tools/maint -collection:chiib=. -- sync-bindings)", json_path)
+	}
+	if string(cur) != gen {
+		return false, fmt.aprintf("%s drift detected (run: odin run tools/maint -collection:chiib=. -- sync-bindings)", json_path)
+	}
+	return true, ""
+}
+
+cmd_sync_bindings :: proc(root: string, args: []string) -> int {
+	_ = root
+	check_only := false
+	for a in args {
+		if a == "--check" { check_only = true }
+	}
+	if check_only {
+		ok, msg := verify_api_json_sync("bindings/api.json")
+		if !ok {
+			fmt.eprintln(msg)
+			delete(msg)
+			return 1
+		}
+		fmt.println("bindings/api.json: up to date")
+		return 0
+	}
+	gen, ok := build_canonical_api_json(context.temp_allocator)
+	if !ok {
+		fmt.eprintln("maint sync-bindings: failed to generate api.json")
+		return 1
+	}
+	if werr := os.write_entire_file("bindings/api.json", transmute([]u8)gen); werr != nil {
+		fmt.eprintln("maint sync-bindings: failed to write bindings/api.json")
+		return 1
+	}
+	fmt.printf("wrote bindings/api.json (%d bytes)\n", len(gen))
+	return 0
+}
+
+@(private = "file")
 run_luau_defs_task :: proc(_: rawptr) -> (bool, string) {
-	return verify_luau_defs_sync("luau/chiib.d.luau")
+	if ok, msg := verify_luau_defs_sync("luau/chiib.d.luau"); !ok {
+		return false, msg
+	}
+	return verify_api_json_sync("bindings/api.json")
 }
 
 cmd_sync_luau_defs :: proc(root: string, args: []string) -> int {
@@ -300,7 +361,7 @@ cmd_check :: proc(root: string, args: []string) -> int {
 	test_tasks := make([dynamic]Test_Pkg_Task, 0, 48)
 	defer delete(test_tasks)
 
-	check_pkgs := []string{"platform", "icons", "platform/mobile"}
+	check_pkgs := []string{"platform", "icons", "platform/mobile", "bindings/widgets", "bindings/material3"}
 	for pkg in check_pkgs {
 		argv := make([]string, 4, context.temp_allocator)
 		argv[0] = "odin"; argv[1] = "check"; argv[2] = pkg; argv[3] = "-collection:chiib=."

@@ -5,6 +5,7 @@ package bindings
 // Everything crossing this layer is a plain `plugin.Value`, so a binding
 // registered once works under any language runtime.
 
+import "base:intrinsics"
 import "base:runtime"
 import "core:mem"
 import "core:strings"
@@ -229,4 +230,124 @@ encode_ptr :: proc(
 to_value :: proc(v: any, allocator := context.allocator, ctx: ^ui.Context = nil) -> plug.Value {
 	if v.id == nil || v.data == nil { return nil }
 	return encode_ptr(v.data, type_info_of(v.id), allocator, ctx)
+}
+
+@(private)
+decode_enum_raw :: proc(ti: ^runtime.Type_Info, v: plug.Value) -> (raw: i64, ok: bool) {
+	base := runtime.type_info_base(ti)
+	e, is_enum := base.variant.(^runtime.Type_Info_Enum)
+	if !is_enum { return 0, false }
+	if s, sok := plug.value_as_string(v); sok {
+		if ev, matched := match_enum_name(e, s); matched { return i64(ev), true }
+		return 0, false
+	}
+	if iv, iok := plug.value_as_i64(v); iok { return iv, true }
+	return 0, false
+}
+
+// decode_value converts a boxed `plug.Value` into an Odin value of type `T`.
+decode_value :: proc($T: typeid, call: ^Call, v: plug.Value) -> (out: T, ok: bool) {
+	when T == plug.Value {
+		return v, true
+	} else when intrinsics.type_is_pointer(T) && T != ^Call && T != ^ui.Context && T != rawptr {
+		if v == nil { return nil, true }
+		Inner :: intrinsics.type_elem_type(T)
+		slot := new(Inner, call.allocator)
+		when Inner == [dynamic]u8 {
+			if s, sok := plug.value_as_string(v); sok {
+				slot^ = make([dynamic]u8, len(s), call.allocator)
+				copy(slot^[:], transmute([]u8)s)
+				return T(slot), true
+			}
+			if bs, bok := v.([]u8); bok {
+				slot^ = make([dynamic]u8, len(bs), call.allocator)
+				copy(slot^[:], bs)
+				return T(slot), true
+			}
+			return nil, false
+		} else {
+			iv, iok := decode_value(Inner, call, v)
+			if !iok { return nil, false }
+			slot^ = iv
+			return T(slot), true
+		}
+	} else when T == bool {
+		return plug.value_as_bool(v)
+	} else when T == string {
+		return plug.value_as_string(v)
+	} else when intrinsics.type_is_integer(T) && !intrinsics.type_is_enum(T) {
+		iv, iok := plug.value_as_i64(v)
+		if !iok { return 0, false }
+		return T(iv), true
+	} else when intrinsics.type_is_float(T) {
+		fv, fok := plug.value_as_f64(v)
+		if !fok { return 0, false }
+		return T(fv), true
+	} else when T == ui.Px {
+		fv, fok := plug.value_as_f64(v)
+		if !fok { return 0, false }
+		if call != nil && call.ctx != nil { return ui.dp(call.ctx, f32(fv)), true }
+		return ui.Px(fv), true
+	} else when T == ui.Packed_Color {
+		iv, iok := plug.value_as_i64(v)
+		if !iok { return 0, false }
+		return ui.Packed_Color(u32(iv)), true
+	} else when intrinsics.type_is_enum(T) {
+		raw, eok := decode_enum_raw(type_info_of(T), v)
+		if !eok { return {}, false }
+		return T(raw), true
+	} else when intrinsics.type_is_slice(T) {
+		Elem :: intrinsics.type_elem_type(T)
+		if Elem == u8 {
+			if bs, bok := v.([]u8); bok {
+				res := make([]u8, len(bs), call.allocator)
+				copy(res, bs)
+				return T(res), true
+			}
+		}
+		arr, aok := v.([]plug.Value)
+		if !aok { return {}, false }
+		res := make([]Elem, len(arr), call.allocator)
+		for item, i in arr {
+			ev, eok := decode_value(Elem, call, item)
+			if !eok { return {}, false }
+			res[i] = ev
+		}
+		return T(res), true
+	} else when intrinsics.type_is_struct(T) {
+		if v == nil { return {}, true }
+		_, is_table := v.(map[string]plug.Value)
+		_, is_num := plug.value_as_f64(v)
+		if !is_table && !is_num { return {}, false }
+		cache := call != nil ? call.cache : nil
+		tmp: Reflect_Cache
+		if cache == nil && call != nil && call.registry != nil { cache = &call.registry.reflect }
+		if cache == nil {
+			reflect_cache_init(&tmp, context.temp_allocator)
+			defer reflect_cache_destroy(&tmp)
+			cache = &tmp
+		}
+		decoded: T
+		ctx := call != nil ? call.ctx : nil
+		fill_from_value(cache, v, ctx, &decoded)
+		return decoded, true
+	} else when intrinsics.type_is_union(T) {
+		when intrinsics.type_union_variant_count(T) == 1 {
+			Inner :: intrinsics.type_variant_type_of(T, 0)
+			if v == nil { return {}, true }
+			iv, iok := decode_value(Inner, call, v)
+			if !iok { return {}, false }
+			decoded: T
+			(^Inner)(&decoded)^ = iv
+			Tag :: intrinsics.type_union_tag_type(T)
+			tag_ptr := (^Tag)(rawptr(uintptr(&decoded) + intrinsics.type_union_tag_offset(T)))
+			tag_ptr^ = Tag(1)
+			return decoded, true
+		} else {
+			#assert(false, "bindings: only single-variant Maybe unions are supported")
+			return {}, false
+		}
+	} else {
+		return {}, false
+	}
 }

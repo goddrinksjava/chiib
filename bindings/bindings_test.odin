@@ -3,6 +3,7 @@
 package bindings
 
 import "core:c"
+import "core:encoding/json"
 import "core:mem"
 import "core:strings"
 import "core:testing"
@@ -115,15 +116,16 @@ test_state_store_and_cabi_roundtrip :: proc(t: ^testing.T) {
 	state_store_init(&ss)
 	defer state_store_destroy(&ss)
 
-	ti := text_input_state(&ss, 1)
-	append(&ti.text, ..transmute([]u8)string("hello"))
+	Demo_State :: struct {
+		count: int,
+		label: string,
+	}
+	ds := user_state(&ss, 0x1234, 1, Demo_State)
+	ds.count = 42
+	ds.label = "hello"
 	_ = scroll_state(&ss, 2)
-	_ = combo_state(&ss, 3)
-	_ = modal_state(&ss, 4)
-	_ = number_input_state(&ss, 5)
-	_ = tree_state(&ss, 6)
-	_ = tooltip_state(&ss, 7)
-	testing.expect_value(t, string(text_input_state(&ss, 1).text[:]), "hello")
+	testing.expect_value(t, user_state(&ss, 0x1234, 1, Demo_State).count, 42)
+	testing.expect_value(t, user_state(&ss, 0x1234, 1, Demo_State).label, "hello")
 
 	// Direct C-ABI widget declaration with zero marshalling.
 	ctx := chiib_ui_context_create()
@@ -227,43 +229,55 @@ Reg_Opts :: struct {
 	internal: rawptr `bind:"skip"`,
 }
 @(private = "file")
-reg_map_view :: proc(call: ^Call, key: string, opts: Reg_Opts) -> (bool, string, Error) {
-	_ = call
-	if key == "bad" { return false, "", Error{message = "bad key"} }
-	return opts.zoom > 1, key, {}
+reg_map_view_h :: proc(call: ^Call, args: []plug.Value, _: rawptr) -> ([]plug.Value, Error) {
+	key, _ := decode_value(string, call, len(args) > 0 ? args[0] : nil)
+	if key == "bad" { return nil, Error{message = "bad key"} }
+	opts, _ := decode_value(Reg_Opts, call, len(args) > 1 ? args[1] : nil)
+	res := result_list(call, 2)
+	res[0] = opts.zoom > 1
+	res[1] = key
+	return res, {}
 }
+
 @(private = "file")
-reg_map_count :: proc() -> i64 { return 42 }
-@(private = "file")
-reg_map_maybe :: proc(n: Maybe(i32)) -> i32 {
-	if v, ok := n.?; ok { return v }
-	return -1
+reg_map_count_h :: proc(call: ^Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, Error) {
+	res := result_list(call, 1)
+	res[0] = i64(42)
+	return res, {}
 }
 
 @(test)
-test_registry_typed_proc_mount_and_defs :: proc(t: ^testing.T) {
+test_registry_proc_mount_and_defs :: proc(t: ^testing.T) {
 	reg: Registry
 	registry_init(&reg)
 	defer registry_destroy(&reg)
 
 	mod := register_module(&reg, "maps", "Third-party map bindings")
 	testing.expect(t, mod != nil)
-	p := add_proc(mod, "view", "Renders a map.", reg_map_view)
+	add_enum(mod, "Reg_Tone", type_info_of(Reg_Tone), "Tone")
+	add_type(mod, "Reg_Opts", type_info_of(Reg_Opts), "Opts")
+	p := add_proc(mod, Proc_Spec{
+		name    = "view",
+		doc     = "Renders a map.",
+		params  = {{name = "key", type_str = "string"}, {name = "opts", type_str = "Reg_Opts"}},
+		returns = {{name = "ok", type_str = "boolean"}, {name = "key", type_str = "string"}},
+	}, reg_map_view_h)
 	testing.expect(t, p != nil)
-	add_proc(mod, "count", "Returns a count.", reg_map_count)
-	add_proc(mod, "maybe", "Tests Maybe params.", reg_map_maybe)
+	add_proc(mod, Proc_Spec{
+		name    = "count",
+		doc     = "Returns a count.",
+		returns = {{name = "n", type_str = "number"}},
+	}, reg_map_count_h)
 	add_value(mod, "default_zoom", i64(2), "Default zoom")
 
-	// Generated definitions include auto-registered enum/struct and all procs.
 	sb: strings.Builder
 	strings.builder_init(&sb)
 	defer strings.builder_destroy(&sb)
 	registry_emit_defs(&sb, &reg, .Luau)
 	defs := strings.to_string(sb)
-	testing.expect(t, strings.contains(defs, `export type Reg_Tone = "cool" | "warm"`), "auto enum")
+	testing.expect(t, strings.contains(defs, `export type Reg_Tone = "cool" | "warm"`), "enum")
 	testing.expect(t, strings.contains(defs, "zoom_level: (number)?,"), "renamed field")
 	testing.expect(t, strings.contains(defs, "view: (key: string, opts: Reg_Opts) -> (boolean, string),"), "luau proc")
-	testing.expect(t, !strings.contains(defs, "Error"), "Error return omitted")
 
 	strings.builder_reset(&sb)
 	registry_emit_defs(&sb, &reg, .TypeScript)
@@ -271,25 +285,13 @@ test_registry_typed_proc_mount_and_defs :: proc(t: ^testing.T) {
 	testing.expect(t, strings.contains(ts, "export declare namespace maps {"), "ts namespace")
 	testing.expect(t, strings.contains(ts, "function view(key: string, opts: Reg_Opts): [boolean, string];"), "ts proc")
 
-	// Invoke handlers through the VM-neutral Call surface.
 	ss: State_Store
 	state_store_init(&ss)
 	defer state_store_destroy(&ss)
-	call := Call{
-		state     = &ss,
-		cache     = &reg.reflect,
-		allocator = context.temp_allocator,
-		registry  = &reg,
-		module    = mod,
-		user      = nil,
-	}
-	opts := map[string]plug.Value{
-		"zoom_level" = f64(2),
-		"tone"       = "warm",
-	}
+	call := Call{state = &ss, cache = &reg.reflect, allocator = context.temp_allocator, registry = &reg, module = mod}
+	opts := map[string]plug.Value{"zoom_level" = f64(2), "tone" = "warm"}
 	defer delete(opts)
-	args := []plug.Value{"hello", opts}
-	res, err := p.handler(&call, args, p.call_user)
+	res, err := p.handler(&call, []plug.Value{"hello", opts}, p.call_user)
 	testing.expect_value(t, err.message, "")
 	testing.expect_value(t, len(res), 2)
 	testing.expect_value(t, res[0].(bool), true)
@@ -302,12 +304,6 @@ test_registry_typed_proc_mount_and_defs :: proc(t: ^testing.T) {
 	cres, cerr := cp.handler(&call, nil, cp.call_user)
 	testing.expect_value(t, cerr.message, "")
 	testing.expect_value(t, cres[0].(i64), i64(42))
-
-	mp := find_binding_proc(mod, "maybe")
-	mres, _ := mp.handler(&call, []plug.Value{i64(7)}, mp.call_user)
-	testing.expect_value(t, mres[0].(i64), i64(7))
-	mres2, _ := mp.handler(&call, nil, mp.call_user)
-	testing.expect_value(t, mres2[0].(i64), i64(-1))
 }
 
 @(test)
@@ -324,10 +320,7 @@ test_value_roundtrip_and_fill_from_value :: proc(t: ^testing.T) {
 	ctx: ui.Context
 	ui.keymap_init(&ctx)
 	defer ui.destroy_context(&ctx)
-	v := map[string]plug.Value{
-		"zoom_level" = f64(3),
-		"color"      = i64(0xAABBCCDD),
-	}
+	v := map[string]plug.Value{"zoom_level" = f64(3), "color" = i64(0xAABBCCDD)}
 	defer delete(v)
 	fill_from_value(&cache, v, &ctx, &o)
 	testing.expect_value(t, o.zoom, 3)
@@ -348,7 +341,7 @@ test_value_roundtrip_and_fill_from_value :: proc(t: ^testing.T) {
 }
 
 @(test)
-test_bind_field_visibility_readonly_expose_and_proc_overrides :: proc(t: ^testing.T) {
+test_bind_field_visibility_readonly_expose_and_param_roles :: proc(t: ^testing.T) {
 	Fields_Opts :: struct {
 		visible:  i32,
 		_hidden:  i32,
@@ -362,12 +355,7 @@ test_bind_field_visibility_readonly_expose_and_proc_overrides :: proc(t: ^testin
 	ui.keymap_init(&ctx)
 	defer ui.destroy_context(&ctx)
 	o: Fields_Opts
-	v := map[string]plug.Value{
-		"visible"  = i64(1),
-		"_hidden"  = i64(2),
-		"ro"       = i64(3),
-		"_exposed" = i64(4),
-	}
+	v := map[string]plug.Value{"visible" = i64(1), "_hidden" = i64(2), "ro" = i64(3), "_exposed" = i64(4)}
 	defer delete(v)
 	fill_from_value(&cache, v, &ctx, &o)
 	testing.expect_value(t, o.visible, i32(1))
@@ -389,6 +377,16 @@ test_bind_field_visibility_readonly_expose_and_proc_overrides :: proc(t: ^testin
 	defer registry_destroy(&reg)
 	mod := register_module(&reg, "fieldtest")
 	add_type(mod, "Fields_Opts", type_info_of(Fields_Opts), "Fields")
+	p := add_fast_proc(mod, Proc_Spec{
+		name    = "pick",
+		doc     = "Picks an item.",
+		params  = {{name = "idx", type_str = "number", role = .Index}},
+		returns = {{name = "idx", type_str = "number", role = .Index}},
+	}, reg_map_count_h)
+	testing.expect(t, p != nil && p.fast_io)
+	testing.expect_value(t, p.spec.params[0].role, Param_Role.Index)
+	testing.expect_value(t, p.spec.returns[0].role, Param_Role.Index)
+
 	sb: strings.Builder
 	strings.builder_init(&sb)
 	defer strings.builder_destroy(&sb)
@@ -397,134 +395,67 @@ test_bind_field_visibility_readonly_expose_and_proc_overrides :: proc(t: ^testin
 	testing.expect(t, !strings.contains(defs, "_hidden"), "_hidden omitted from defs")
 	testing.expect(t, strings.contains(defs, "ro: (number)?,"), "readonly emitted in defs")
 	testing.expect(t, strings.contains(defs, "_exposed: (number)?,"), "expose emitted in defs")
-
-	// Typed registration overrides: doc/params/returns and skip.
-	p := add_proc_typed_opts(mod, "add", "auto doc", reg_map_count, {
-		doc = "override doc",
-		params = {{name = "x", type_str = "number"}},
-		returns = {{name = "sum", type_str = "number"}},
-	})
-	testing.expect(t, p != nil)
-	testing.expect_value(t, p.spec.doc, "override doc")
-	testing.expect_value(t, len(p.spec.params), 1)
-	testing.expect_value(t, p.spec.params[0].type_str, "number")
-	testing.expect_value(t, len(p.spec.returns), 1)
-	testing.expect(t, add_proc_typed_opts(mod, "skipped", "", reg_map_count, {skip = true}) == nil)
-	testing.expect(t, find_binding_proc(mod, "skipped") == nil)
-	_ = reg_map_maybe
-}
-
-@(private = "file")
-reg_user_probe :: proc(key: string, user: rawptr) -> string {
-	if user == nil { return strings.concatenate({key, ":nil"}, context.temp_allocator) }
-	return strings.concatenate({key, ":user"}, context.temp_allocator)
 }
 
 @(test)
-test_typed_proc_hides_trailing_rawptr_param :: proc(t: ^testing.T) {
+test_decode_value_inout_pointers_and_buffer :: proc(t: ^testing.T) {
+	Inout_Pair :: struct { x: i32, y: i32 }
 	reg: Registry
 	registry_init(&reg)
 	defer registry_destroy(&reg)
-	mod := register_module(&reg, "probe")
-	p := add_proc(mod, "check", "Checks hidden rawptr.", reg_user_probe)
-	testing.expect(t, p != nil)
-	testing.expect_value(t, len(p.spec.params), 1)
-	testing.expect_value(t, p.spec.params[0].name, "key")
-	testing.expect(t, strings.contains(p.spec.params[0].type_str, "string"))
-
-	// Invoke through the VM-neutral handler; trailing rawptr receives nil.
 	ss: State_Store
 	state_store_init(&ss)
 	defer state_store_destroy(&ss)
-	call := Call{
-		state     = &ss,
-		cache     = &reg.reflect,
-		allocator = context.temp_allocator,
-		registry  = &reg,
-		module    = mod,
-	}
-	res, err := p.handler(&call, []plug.Value{"x"}, p.call_user)
-	testing.expect_value(t, err.message, "")
-	testing.expect_value(t, res[0].(string), "x:nil")
-}
+	call := Call{state = &ss, cache = &reg.reflect, allocator = context.temp_allocator, registry = &reg}
 
-@(private = "file")
-Inout_Pair :: struct {
-	x: i32,
-	y: i32,
-}
+	bp, bok := decode_value(^bool, &call, false)
+	testing.expect(t, bok && bp != nil && !bp^)
 
-@(private = "file")
-inout_flip :: proc(val: ^bool) -> bool {
-	if val == nil { return false }
-	val^ = !val^
-	return true
-}
+	pair_in := map[string]plug.Value{"x" = i64(10), "y" = i64(20)}
+	defer delete(pair_in)
+	pp, pok := decode_value(^Inout_Pair, &call, pair_in)
+	testing.expect(t, pok && pp != nil && pp.x == 10 && pp.y == 20)
 
-@(private = "file")
-inout_bump_pair :: proc(p: ^Inout_Pair, dx: i32, opt_extra: ^i32 = nil) -> bool {
-	if p == nil { return false }
-	p.x += dx
-	if opt_extra != nil { p.y += opt_extra^; opt_extra^ = 0 }
-	return true
-}
-
-@(private = "file")
-inout_upper_buf :: proc(buf: ^[dynamic]u8) -> bool {
-	if buf == nil { return false }
-	for &b in buf^ {
-		if b >= 'a' && b <= 'z' { b -= 32 }
-	}
-	return true
+	buf, bufok := decode_value(^[dynamic]u8, &call, "abC9")
+	testing.expect(t, bufok && buf != nil && string(buf^[:]) == "abC9")
 }
 
 @(test)
-test_typed_proc_inout_pointers_and_buffer :: proc(t: ^testing.T) {
+test_api_json_ir_roundtrip_and_projection :: proc(t: ^testing.T) {
 	reg: Registry
 	registry_init(&reg)
 	defer registry_destroy(&reg)
-	mod := register_module(&reg, "io")
-	p_flip := add_proc(mod, "flip", "Flips a bool in-out.", inout_flip)
-	p_pair := add_proc(mod, "bump", "Bumps a struct in-out.", inout_bump_pair)
-	p_buf := add_proc(mod, "upper", "Uppercases a byte buffer in-out.", inout_upper_buf)
+	mod := register_module(&reg, "demo", "Demo module")
+	add_enum(mod, "Reg_Tone", type_info_of(Reg_Tone), "Color tone")
+	add_type(mod, "Reg_Opts", type_info_of(Reg_Opts), "Map options")
+	add_fast_proc(mod, Proc_Spec{
+		name    = "select",
+		doc     = "Selects an item.",
+		params  = {{name = "idx", type_str = "number", role = .Index}},
+		returns = {{name = "idx", type_str = "number", role = .Index}, {name = "changed", type_str = "boolean"}},
+	}, reg_map_count_h)
 
-	// Spec & typedefs expose inner types and prepend mutated params to returns.
-	testing.expect_value(t, len(p_flip.spec.params), 1)
-	testing.expect_value(t, p_flip.spec.params[0].type_str, "boolean")
-	testing.expect_value(t, len(p_flip.spec.returns), 2)
-	testing.expect_value(t, p_flip.spec.returns[0].type_str, "boolean")
-	testing.expect_value(t, p_flip.spec.returns[1].type_str, "boolean")
-	testing.expect_value(t, p_buf.spec.params[0].type_str, "string")
-	testing.expect_value(t, p_buf.spec.returns[0].type_str, "string")
+	raw_json, ok := emit_registry_json(&reg, context.allocator)
+	defer delete(raw_json)
+	testing.expect(t, ok && len(raw_json) > 0)
+	testing.expect(t, strings.contains(raw_json, `"schema_version": 1`))
+	testing.expect(t, strings.contains(raw_json, `"role": "index"`))
 
-	ss: State_Store
-	state_store_init(&ss)
-	defer state_store_destroy(&ss)
-	call := Call{state = &ss, cache = &reg.reflect, allocator = context.temp_allocator, registry = &reg, module = mod}
+	parsed: API_IR
+	uerr := json.unmarshal(transmute([]u8)raw_json, &parsed, allocator = context.temp_allocator)
+	testing.expect(t, uerr == nil && len(parsed.modules) == 1)
 
-	// ^bool in-out -> returns (flipped, true)
-	r1, e1 := p_flip.handler(&call, []plug.Value{false}, p_flip.call_user)
-	testing.expect_value(t, e1.message, "")
-	testing.expect_value(t, len(r1), 2)
-	testing.expect_value(t, r1[0].(bool), true)
-	testing.expect_value(t, r1[1].(bool), true)
+	sb: strings.Builder
+	strings.builder_init(&sb)
+	defer strings.builder_destroy(&sb)
+	emit_defs_from_api_ir(&sb, &parsed, .Luau)
+	luau_out := strings.to_string(sb)
+	testing.expect(t, strings.contains(luau_out, "declare demo: {"))
+	testing.expect(t, strings.contains(luau_out, "select: (idx: number) -> (number, boolean),"))
 
-	// ^Struct in-out with omitted optional ^i32 -> only non-nil in-out returned
-	pair_in := make(map[string]plug.Value, 2, context.temp_allocator)
-	pair_in["x"] = i64(10)
-	pair_in["y"] = i64(20)
-	r2, e2 := p_pair.handler(&call, []plug.Value{pair_in, i64(5)}, p_pair.call_user)
-	testing.expect_value(t, e2.message, "")
-	testing.expect_value(t, len(r2), 2)
-	out_pair := r2[0].(map[string]plug.Value)
-	testing.expect_value(t, out_pair["x"].(i64), i64(15))
-	testing.expect_value(t, out_pair["y"].(i64), i64(20))
-	testing.expect_value(t, r2[1].(bool), true)
-
-	// ^[dynamic]u8 in-out -> string in, mutated string out
-	r3, e3 := p_buf.handler(&call, []plug.Value{"abC9"}, p_buf.call_user)
-	testing.expect_value(t, e3.message, "")
-	testing.expect_value(t, len(r3), 2)
-	testing.expect_value(t, r3[0].(string), "ABC9")
-	testing.expect_value(t, r3[1].(bool), true)
+	strings.builder_reset(&sb)
+	emit_defs_from_api_ir(&sb, &parsed, .TypeScript)
+	ts_out := strings.to_string(sb)
+	testing.expect(t, strings.contains(ts_out, "export declare namespace demo {"))
+	testing.expect(t, strings.contains(ts_out, "function select(idx: number): [number, boolean];"))
 }

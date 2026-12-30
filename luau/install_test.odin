@@ -3,6 +3,7 @@ package luau
 import "core:testing"
 import app "chiib:app"
 import bind "chiib:bindings"
+import plug "chiib:plugin"
 import ui "chiib:ui"
 
 @(test)
@@ -67,7 +68,13 @@ return {
 }
 
 @(private = "file")
-install_reg_add :: proc(a: i64, b: i64) -> i64 { return a + b }
+install_reg_add_handler :: proc(call: ^bind.Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, bind.Error) {
+	a, _ := call.io.arg_i64(call.io.user, 0)
+	b, _ := call.io.arg_i64(call.io.user, 1)
+	call.io.push_i64(call.io.user, a + b)
+	call.io.ret_count += 1
+	return nil, {}
+}
 
 @(test)
 test_app_bindings_registry_auto_mounted_in_luau :: proc(t: ^testing.T) {
@@ -78,7 +85,7 @@ test_app_bindings_registry_auto_mounted_in_luau :: proc(t: ^testing.T) {
 	reg := bind.install(&a)
 	testing.expect(t, reg != nil)
 	mod := bind.register_module(reg, "maps", "Maps")
-	bind.add_proc(mod, "add", "Adds.", install_reg_add)
+	bind.add_fast_proc(mod, bind.Proc_Spec{name = "add", doc = "Adds."}, install_reg_add_handler)
 
 	rt := install(&a, {})
 	testing.expect(t, rt != nil)

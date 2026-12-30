@@ -31,6 +31,7 @@ Commands:
   install-tools [--prefix P] [--version V] Build & install chiib tools into <prefix>/bin
   release <version> [--commit] [--tag]    Bump version across repo, test dev, optionally commit/tag
   sync-luau-defs [--check]                Verify luau/chiib.d.luau matches registered bindings
+  sync-bindings [--check]                 Generate or verify bindings/api.json canonical IR
   build-shims [target]                    Build native shims (luau|luau-analysis|vector|android-deps|all)`)
 }
 
@@ -73,6 +74,8 @@ main :: proc() {
 		code = cmd_release(root, args[1:])
 	case "sync-luau-defs":
 		code = cmd_sync_luau_defs(root, args[1:])
+	case "sync-bindings":
+		code = cmd_sync_bindings(root, args[1:])
 	case "build-shims":
 		code = cmd_build_shims(root, args[1:])
 	case:

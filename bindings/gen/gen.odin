@@ -1,12 +1,10 @@
 package bindings_gen
 
-// Automatic Odin-source binding generator for chiib:bindings.
+// Automatic Odin-source binding generator for `chiib:bindings`.
 //
-// Scans a package's AST and emits a small registration file that calls the
-// typed `bindings.add_proc`/`add_type`/`add_enum` entry points for public
-// declarations. Non-1:1 surfaces can opt out with `// bind: skip` or be added
-// by a hand-written `register_bindings` hook (the generated function is
-// `register_bindings_generated` when a hand-written hook already exists).
+// Scans a package's AST and emits direct zero-allocation `Host_IO` wrappers
+// plus full `bind.Proc_Spec` metadata (real parameter names, types, defaults,
+// and `Param_Role`) — no polymorphic `typed.odin` overload table required.
 //
 // Conventions honored from declaration doc comments:
 //   // bind: skip            exclude the declaration
@@ -34,19 +32,56 @@ Generate_Options :: struct {
 
 @(private = "file")
 Doc_Info :: struct {
-	doc:       string,
-	name:      string,
-	skip:      bool,
-	has_doc:   bool,
+	doc:     string,
+	name:    string,
+	skip:    bool,
+	has_doc: bool,
+}
+
+@(private = "file")
+Param_Info :: struct {
+	name:         string,
+	type_src:     string,
+	default_src:  string,
+	has_default:  bool,
+	inject_kind:  Inject_Kind,
+	is_inout:     bool,
+	script_type:  string,
+}
+
+@(private = "file")
+Inject_Kind :: enum u8 {
+	None,
+	Ui_Context,
+	Bind_Call,
+	Source_Loc,
+	Raw_User,
+}
+
+@(private = "file")
+Ret_Info :: struct {
+	name:        string,
+	type_src:    string,
+	is_error:    bool,
+	script_type: string,
+}
+
+@(private = "file")
+expr_src :: proc(file: ^ast.File, e: ^ast.Expr) -> string {
+	if file == nil || e == nil { return "" }
+	lo := e.pos.offset
+	hi := e.end.offset
+	if lo < 0 || hi <= lo || hi > len(file.src) { return "" }
+	return strings.trim_space(file.src[lo:hi])
 }
 
 @(private = "file")
 attr_name :: proc(e: ^ast.Expr) -> string {
 	if e == nil { return "" }
 	#partial switch v in e.derived_expr {
-	case ^ast.Ident:        return v.name
-	case ^ast.Field_Value:  return attr_name(v.field)
-	case ^ast.Call_Expr:    return attr_name(v.expr)
+	case ^ast.Ident:         return v.name
+	case ^ast.Field_Value:   return attr_name(v.field)
+	case ^ast.Call_Expr:     return attr_name(v.expr)
 	case ^ast.Selector_Expr: return v.field != nil ? v.field.name : ""
 	}
 	return ""
@@ -112,7 +147,6 @@ parse_docs :: proc(docs: ^ast.Comment_Group) -> Doc_Info {
 		rest := text
 		for raw_line in strings.split_lines_iterator(&rest) {
 			line := strings.trim_space(raw_line)
-			// strip leading '*' from block comments
 			if strings.has_prefix(line, "*") { line = strings.trim_space(line[1:]) }
 			if len(line) == 0 { continue }
 			lower := strings.to_lower(line, context.temp_allocator)
@@ -123,10 +157,7 @@ parse_docs :: proc(docs: ^ast.Comment_Group) -> Doc_Info {
 					info.skip = true
 				} else if strings.has_prefix(dlower, "name=") {
 					info.name = strings.trim_space(dir[5:])
-				} else if strings.has_prefix(dlower, "doc=") {
-					info.doc = strings.trim_space(dir[4:])
-					info.has_doc = true
-				} else if strings.has_prefix(dlower, "doc ") {
+				} else if strings.has_prefix(dlower, "doc=") || strings.has_prefix(dlower, "doc ") {
 					info.doc = strings.trim_space(dir[4:])
 					info.has_doc = true
 				}
@@ -135,16 +166,14 @@ parse_docs :: proc(docs: ^ast.Comment_Group) -> Doc_Info {
 			append(&lines, line)
 		}
 	}
-	if len(lines) > 0 {
+	if len(lines) > 0 && !info.has_doc {
 		sb: strings.Builder
 		strings.builder_init(&sb, context.temp_allocator)
 		for line, i in lines {
 			if i > 0 { strings.write_byte(&sb, '\n') }
 			strings.write_string(&sb, line)
 		}
-		if !info.has_doc {
-			info.doc = strings.to_string(sb)
-		}
+		info.doc = strings.to_string(sb)
 	}
 	return info
 }
@@ -179,10 +208,7 @@ collect_struct_field_docs :: proc(st: ^ast.Struct_Type) -> []string {
 	for field in st.fields.list {
 		if field == nil { continue }
 		doc := plain_doc_only(field.docs)
-		if len(doc) == 0 {
-			// attach to next field with docs? Odin groups docs per field.
-			continue
-		}
+		if len(doc) == 0 { continue }
 		for n in field.names {
 			if id, ok := n.derived_expr.(^ast.Ident); ok {
 				if len(id.name) > 0 && id.name[0] == '_' { continue }
@@ -208,11 +234,369 @@ decl_single_name :: proc(vd: ^ast.Value_Decl) -> (string, bool) {
 	return id.name, true
 }
 
+@(private = "file")
+odin_type_to_script :: proc(ts: string) -> string {
+	t := strings.trim_space(ts)
+	if strings.has_prefix(t, "^") {
+		inner := strings.trim_space(t[1:])
+		if inner == "[dynamic]u8" { return "string" }
+		return odin_type_to_script(inner)
+	}
+	switch t {
+	case "bool":
+		return "boolean"
+	case "string":
+		return "string"
+	case "int", "uint", "i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "f32", "f64",
+	     "ui.Px", "ui.Packed_Color", "Px", "Packed_Color":
+		return "number"
+	}
+	if strings.has_prefix(t, "Maybe(") && strings.has_suffix(t, ")") {
+		return fmt.tprintf("%s?", odin_type_to_script(t[6:len(t) - 1]))
+	}
+	if dot := strings.last_index_byte(t, '.'); dot >= 0 {
+		return t[dot + 1:]
+	}
+	return len(t) > 0 ? t : "any"
+}
+
+@(private = "file")
+classify_inject :: proc(type_src: string) -> Inject_Kind {
+	t := strings.trim_space(type_src)
+	if strings.has_suffix(t, ".Context") && strings.has_prefix(t, "^") { return .Ui_Context }
+	if strings.has_suffix(t, ".Call") && strings.has_prefix(t, "^") { return .Bind_Call }
+	if strings.has_suffix(t, "Source_Code_Location") { return .Source_Loc }
+	if t == "rawptr" { return .Raw_User }
+	return .None
+}
+
+@(private = "file")
+extract_params :: proc(file: ^ast.File, pt: ^ast.Proc_Type) -> []Param_Info {
+	if pt == nil || pt.params == nil { return nil }
+	out := make([dynamic]Param_Info, 0, 8, context.temp_allocator)
+	for field in pt.params.list {
+		if field == nil { continue }
+		ts := expr_src(file, field.type)
+		ds := expr_src(file, field.default_value)
+		has_def := field.default_value != nil && len(ds) > 0
+		if len(ts) == 0 && has_def {
+			// Infer basic type from default literal when Odin omits explicit type.
+			switch {
+			case ds == "true" || ds == "false": ts = "bool"
+			case strings.has_prefix(ds, `"`):   ts = "string"
+			case strings.contains(ds, "."):     ts = "f32"
+			case ds == "#caller_location":      ts = "runtime.Source_Code_Location"
+			case:                               ts = "int"
+			}
+		}
+		inj := classify_inject(ts)
+		is_inout := inj == .None && strings.has_prefix(ts, "^")
+		stype := odin_type_to_script(ts)
+		if has_def && !strings.has_suffix(stype, "?") {
+			stype = fmt.tprintf("%s?", stype)
+		}
+		if len(field.names) == 0 {
+			append(&out, Param_Info{
+				name        = fmt.tprintf("arg%d", len(out)),
+				type_src    = ts,
+				default_src = ds,
+				has_default = has_def,
+				inject_kind = inj,
+				is_inout    = is_inout,
+				script_type = stype,
+			})
+		} else {
+			for n in field.names {
+				nm := expr_src(file, n)
+				if len(nm) == 0 || nm == "_" { nm = fmt.tprintf("arg%d", len(out)) }
+				append(&out, Param_Info{
+					name        = nm,
+					type_src    = ts,
+					default_src = ds,
+					has_default = has_def,
+					inject_kind = inj,
+					is_inout    = is_inout,
+					script_type = stype,
+				})
+			}
+		}
+	}
+	return out[:]
+}
+
+@(private = "file")
+extract_results :: proc(file: ^ast.File, pt: ^ast.Proc_Type) -> []Ret_Info {
+	if pt == nil || pt.results == nil { return nil }
+	out := make([dynamic]Ret_Info, 0, 4, context.temp_allocator)
+	for field in pt.results.list {
+		if field == nil { continue }
+		ts := expr_src(file, field.type)
+		is_err := ts == "Error" || strings.has_suffix(ts, ".Error")
+		stype := odin_type_to_script(ts)
+		if len(field.names) == 0 {
+			append(&out, Ret_Info{
+				name        = fmt.tprintf("r%d", len(out)),
+				type_src    = ts,
+				is_error    = is_err,
+				script_type = stype,
+			})
+		} else {
+			for n in field.names {
+				nm := expr_src(file, n)
+				if len(nm) == 0 || nm == "_" { nm = fmt.tprintf("r%d", len(out)) }
+				append(&out, Ret_Info{
+					name        = nm,
+					type_src    = ts,
+					is_error    = is_err,
+					script_type = stype,
+				})
+			}
+		}
+	}
+	return out[:]
+}
+
+@(private = "file")
+emit_proc_wrapper :: proc(
+	wrappers: ^strings.Builder,
+	reg_sb: ^strings.Builder,
+	proc_name: string,
+	script_name: string,
+	doc: string,
+	params: []Param_Info,
+	results: []Ret_Info,
+) {
+	wname := fmt.tprintf("_bind_%s", proc_name)
+	fmt.sbprintf(wrappers, "@(private = \"file\")\n%s :: proc(call: ^bind.Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, bind.Error) {{\n", wname)
+	strings.write_string(wrappers, "\tif call == nil || call.io == nil { return nil, bind.Error{message = \"Host_IO required\"} }\n")
+	strings.write_string(wrappers, "\tio := call.io\n")
+
+	needs_ctx := false
+	for p in params {
+		if p.inject_kind == .Ui_Context { needs_ctx = true }
+	}
+	if needs_ctx {
+		strings.write_string(wrappers, "\tif call.ctx == nil { return nil, bind.Error{message = \"UI call requires an active frame context\"} }\n")
+	}
+
+	script_idx := 0
+	call_args := make([dynamic]string, 0, len(params), context.temp_allocator)
+	for p, i in params {
+		switch p.inject_kind {
+		case .Ui_Context:
+			append(&call_args, "call.ctx")
+		case .Bind_Call:
+			append(&call_args, "call")
+		case .Source_Loc:
+			append(&call_args, "call.loc")
+		case .Raw_User:
+			append(&call_args, "call.user")
+		case .None:
+			vname := fmt.tprintf("_a%d", i)
+			if p.has_default && !p.is_inout && p.default_src != "#caller_location" {
+				fmt.sbprintf(wrappers, "\t%s: %s = %s\n", vname, p.type_src, p.default_src)
+				fmt.sbprintf(wrappers, "\tif %d < io.argc && io.arg_kind(io.user, %d) != .Nil {{\n", script_idx, script_idx)
+				fmt.sbprintf(wrappers, "\t\tv, ok := bind.decode_arg_io(%s, call, %d)\n", p.type_src, script_idx)
+				strings.write_string(wrappers, "\t\tif !ok { return nil, bind.Error{message = \"invalid argument\"} }\n")
+				fmt.sbprintf(wrappers, "\t\t%s = v\n\t}}\n", vname)
+			} else {
+				fmt.sbprintf(wrappers, "\t%s, _ok%d := bind.decode_arg_io(%s, call, %d)\n", vname, i, p.type_src, script_idx)
+				fmt.sbprintf(wrappers, "\tif !_ok%d {{ return nil, bind.Error{{message = \"invalid argument\"}} }}\n", i)
+			}
+			append(&call_args, vname)
+			script_idx += 1
+		}
+	}
+
+	// Emit call + result captures.
+	strings.write_byte(wrappers, '\t')
+	if len(results) > 0 {
+		for _, i in results {
+			if i > 0 { strings.write_string(wrappers, ", ") }
+			fmt.sbprintf(wrappers, "_r%d", i)
+		}
+		strings.write_string(wrappers, " := ")
+	}
+	fmt.sbprintf(wrappers, "%s(%s)\n", proc_name, strings.join(call_args[:], ", ", context.temp_allocator))
+
+	// Check trailing Error result.
+	for r, i in results {
+		if r.is_error {
+			fmt.sbprintf(wrappers, "\tif len(_r%d.message) > 0 {{ return nil, _r%d }}\n", i, i)
+		}
+	}
+
+	// Push mutated in_out params first, then non-Error returns.
+	for p, i in params {
+		if p.is_inout {
+			fmt.sbprintf(wrappers, "\tbind.inout_push_io(call, _a%d)\n", i)
+		}
+	}
+	for r, i in results {
+		if !r.is_error {
+			fmt.sbprintf(wrappers, "\tbind.push_result_io(call, _r%d)\n", i)
+		}
+	}
+	strings.write_string(wrappers, "\treturn nil, {}\n}\n\n")
+
+	// Emit registration with full Proc_Spec.
+	strings.write_string(reg_sb, "\tbind.add_fast_proc(m, bind.Proc_Spec{name = ")
+	write_quoted(reg_sb, script_name)
+	strings.write_string(reg_sb, ", doc = ")
+	write_quoted(reg_sb, doc)
+
+	// Params spec
+	has_p := false
+	for p in params { if p.inject_kind == .None { has_p = true; break } }
+	if has_p {
+		strings.write_string(reg_sb, ", params = {")
+		first := true
+		for p in params {
+			if p.inject_kind != .None { continue }
+			if !first { strings.write_string(reg_sb, ", ") }
+			first = false
+			strings.write_string(reg_sb, "{name = ")
+			write_quoted(reg_sb, p.name)
+			strings.write_string(reg_sb, ", type_str = ")
+			write_quoted(reg_sb, p.script_type)
+			if p.is_inout { strings.write_string(reg_sb, ", role = .In_Out") }
+			strings.write_byte(reg_sb, '}')
+		}
+		strings.write_byte(reg_sb, '}')
+	}
+
+	// Returns spec (in_out params + non-Error results)
+	has_r := false
+	for p in params { if p.is_inout { has_r = true; break } }
+	for r in results { if !r.is_error { has_r = true; break } }
+	if has_r {
+		strings.write_string(reg_sb, ", returns = {")
+		first := true
+		for p in params {
+			if !p.is_inout { continue }
+			if !first { strings.write_string(reg_sb, ", ") }
+			first = false
+			strings.write_string(reg_sb, "{name = ")
+			write_quoted(reg_sb, p.name)
+			strings.write_string(reg_sb, ", type_str = ")
+			write_quoted(reg_sb, strings.trim_suffix(p.script_type, "?"))
+			strings.write_string(reg_sb, ", role = .In_Out}")
+		}
+		for r in results {
+			if r.is_error { continue }
+			if !first { strings.write_string(reg_sb, ", ") }
+			first = false
+			strings.write_string(reg_sb, "{name = ")
+			write_quoted(reg_sb, r.name)
+			strings.write_string(reg_sb, ", type_str = ")
+			write_quoted(reg_sb, r.script_type)
+			strings.write_byte(reg_sb, '}')
+		}
+		strings.write_byte(reg_sb, '}')
+	}
+
+	fmt.sbprintf(reg_sb, "}}, %s)", wname)
+}
+
+@(private = "file")
+emit_scope_wrapper :: proc(
+	wrappers: ^strings.Builder,
+	reg_sb: ^strings.Builder,
+	open_name: string,
+	close_name: string,
+	mode: string,
+	script_name: string,
+	doc: string,
+	params: []Param_Info,
+	results: []Ret_Info,
+) {
+	wname := fmt.tprintf("_bind_%s", open_name)
+	fmt.sbprintf(wrappers, "@(private = \"file\")\n%s :: proc(call: ^bind.Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, bind.Error) {{\n", wname)
+	strings.write_string(wrappers, "\tif call == nil || call.io == nil { return nil, bind.Error{message = \"Host_IO required\"} }\n")
+	strings.write_string(wrappers, "\tio := call.io\n")
+
+	needs_ctx := false
+	for p in params {
+		if p.inject_kind == .Ui_Context { needs_ctx = true }
+	}
+	if needs_ctx {
+		strings.write_string(wrappers, "\tif call.ctx == nil { return nil, bind.Error{message = \"UI scope requires an active frame context\"} }\n")
+	}
+
+	strings.write_string(wrappers, "\tbody_idx := -1\n")
+	strings.write_string(wrappers, "\tif io.argc >= 1 && io.arg_is_fn(io.user, io.argc - 1) { body_idx = io.argc - 1 }\n")
+
+	script_idx := 0
+	call_args := make([dynamic]string, 0, len(params), context.temp_allocator)
+	for p, i in params {
+		switch p.inject_kind {
+		case .Ui_Context:
+			append(&call_args, "call.ctx")
+		case .Bind_Call:
+			append(&call_args, "call")
+		case .Source_Loc:
+			append(&call_args, "call.loc")
+		case .Raw_User:
+			append(&call_args, "call.user")
+		case .None:
+			vname := fmt.tprintf("_a%d", i)
+			if p.has_default && !p.is_inout && p.default_src != "#caller_location" {
+				fmt.sbprintf(wrappers, "\t%s: %s = %s\n", vname, p.type_src, p.default_src)
+				fmt.sbprintf(wrappers, "\tif %d < io.argc && %d != body_idx && io.arg_kind(io.user, %d) != .Nil {{\n", script_idx, script_idx, script_idx)
+				fmt.sbprintf(wrappers, "\t\tv, ok := bind.decode_arg_io(%s, call, %d)\n", p.type_src, script_idx)
+				strings.write_string(wrappers, "\t\tif !ok { return nil, bind.Error{message = \"invalid argument\"} }\n")
+				fmt.sbprintf(wrappers, "\t\t%s = v\n\t}}\n", vname)
+			} else {
+				fmt.sbprintf(wrappers, "\t%s, _ok%d := bind.decode_arg_io(%s, call, %d)\n", vname, i, p.type_src, script_idx)
+				fmt.sbprintf(wrappers, "\tif !_ok%d {{ return nil, bind.Error{{message = \"invalid argument\"}} }}\n", i)
+			}
+			append(&call_args, vname)
+			script_idx += 1
+		}
+	}
+
+	args_joined := strings.join(call_args[:], ", ", context.temp_allocator)
+	_ = close_name
+	_ = mode
+	strings.write_string(wrappers, "\t_body_err := \"\"\n")
+	if len(results) > 0 {
+		fmt.sbprintf(wrappers, "\tif %s(%s) {{\n", open_name, args_joined)
+		strings.write_string(wrappers, "\t\tif body_idx >= 0 {\n")
+		strings.write_string(wrappers, "\t\t\tif bok, berr := io.call_body(io.user, body_idx); !bok { _body_err = berr }\n")
+		strings.write_string(wrappers, "\t\t}\n\t}\n")
+	} else {
+		fmt.sbprintf(wrappers, "\t%s(%s)\n", open_name, args_joined)
+		strings.write_string(wrappers, "\tif body_idx >= 0 {\n")
+		strings.write_string(wrappers, "\t\tif bok, berr := io.call_body(io.user, body_idx); !bok { _body_err = berr }\n")
+		strings.write_string(wrappers, "\t}\n")
+	}
+	strings.write_string(wrappers, "\tif len(_body_err) > 0 { return nil, bind.Error{message = _body_err} }\n")
+	strings.write_string(wrappers, "\treturn nil, {}\n}\n\n")
+
+	strings.write_string(reg_sb, "\tbind.add_fast_proc(m, bind.Proc_Spec{name = ")
+	write_quoted(reg_sb, script_name)
+	strings.write_string(reg_sb, ", doc = ")
+	write_quoted(reg_sb, doc)
+	strings.write_string(reg_sb, ", params = {")
+	first := true
+	for p in params {
+		if p.inject_kind != .None { continue }
+		if !first { strings.write_string(reg_sb, ", ") }
+		first = false
+		strings.write_string(reg_sb, "{name = ")
+		write_quoted(reg_sb, p.name)
+		strings.write_string(reg_sb, ", type_str = ")
+		write_quoted(reg_sb, p.script_type)
+		strings.write_byte(reg_sb, '}')
+	}
+	if !first { strings.write_string(reg_sb, ", ") }
+	strings.write_string(reg_sb, "{name = \"body\", type_str = \"() -> ()\", role = .Scope_Body}}}")
+	fmt.sbprintf(reg_sb, ", %s)", wname)
+}
+
 // generate_source builds the generated Odin registration source for the
 // package in `package_dir` without writing any file.
 generate_source :: proc(package_dir: string, opts: Generate_Options) -> (source: string, ok: bool, err: string) {
-	// AST nodes are arena-owned for the duration of generation; the returned
-	// source is allocated with the caller's allocator after parsing.
 	arena: mem.Arena
 	arena_buf := make([]byte, 8 * 1024 * 1024, context.allocator)
 	caller_alloc := context.allocator
@@ -228,7 +612,6 @@ generate_source :: proc(package_dir: string, opts: Generate_Options) -> (source:
 	module_name := len(opts.module_name) > 0 ? opts.module_name : pkg.name
 	func_name := len(opts.func_name) > 0 ? opts.func_name : "register_bindings_generated"
 
-	// Deterministic file order; ignore the generated file itself.
 	paths: [dynamic]string
 	defer delete(paths)
 	for path in pkg.files {
@@ -240,22 +623,25 @@ generate_source :: proc(package_dir: string, opts: Generate_Options) -> (source:
 	has_hand_register := false
 	entries: [dynamic]string
 	defer delete(entries)
+	wrappers_sb: strings.Builder
+	strings.builder_init(&wrappers_sb, context.temp_allocator)
 	close_names: map[string]bool
 	defer delete(close_names)
+
 	for path in paths {
 		file := pkg.files[path]
 		if file == nil || strings.contains(file.src, "Code generated by `chiib bindings generate`") { continue }
 		for stmt in file.decls {
 			vd, is_vd := stmt.derived_stmt.(^ast.Value_Decl)
 			if !is_vd || vd == nil { continue }
-			if cn, _, ok := find_deferred_attribute(vd); ok { close_names[cn] = true }
+			if cn, _, found := find_deferred_attribute(vd); found { close_names[cn] = true }
 		}
 	}
 
+	has_wrappers := false
 	for path in paths {
 		file := pkg.files[path]
-		if file == nil { continue }
-		if strings.contains(file.src, "Code generated by `chiib bindings generate`") { continue }
+		if file == nil || strings.contains(file.src, "Code generated by `chiib bindings generate`") { continue }
 		for stmt in file.decls {
 			vd, is_vd := stmt.derived_stmt.(^ast.Value_Decl)
 			if !is_vd || vd == nil { continue }
@@ -272,38 +658,25 @@ generate_source :: proc(package_dir: string, opts: Generate_Options) -> (source:
 			case ^ast.Proc_Lit:
 				if v == nil || v.type == nil || v.type.generic || v.body == nil { continue }
 				if len(v.where_clauses) > 0 { continue }
+				params := extract_params(file, v.type)
+				results := extract_results(file, v.type)
 				if close_name, mode, is_scope := find_deferred_attribute(vd); is_scope {
 					if len(info.name) == 0 && strings.has_suffix(script_name, "_scope") {
 						script_name = script_name[:len(script_name) - len("_scope")]
 					}
-					sb: strings.Builder
-					strings.builder_init(&sb, context.temp_allocator)
-					strings.write_string(&sb, "\tbind.add_scope_proc(m, ")
-					write_quoted(&sb, script_name)
-					strings.write_string(&sb, ", ")
-					write_quoted(&sb, info.doc)
-					strings.write_string(&sb, ", ")
-					strings.write_string(&sb, name)
-					strings.write_string(&sb, ", ")
-					strings.write_string(&sb, close_name)
-					if mode == "deferred_in_out" {
-						strings.write_string(&sb, ", bind.Scope_Overrides{mode = .Deferred_In_Out}")
-					}
-					strings.write_string(&sb, ")")
-					append(&entries, strings.clone(strings.to_string(sb), context.temp_allocator))
+					reg_sb: strings.Builder
+					strings.builder_init(&reg_sb, context.temp_allocator)
+					emit_scope_wrapper(&wrappers_sb, &reg_sb, name, close_name, mode, script_name, info.doc, params, results)
+					append(&entries, strings.clone(strings.to_string(reg_sb), context.temp_allocator))
+					has_wrappers = true
 					continue
 				}
 				if close_names[name] { continue }
-				sb: strings.Builder
-				strings.builder_init(&sb, context.temp_allocator)
-				strings.write_string(&sb, "\tbind.add_proc(m, ")
-				write_quoted(&sb, script_name)
-				strings.write_string(&sb, ", ")
-				write_quoted(&sb, info.doc)
-				strings.write_string(&sb, ", ")
-				strings.write_string(&sb, name)
-				strings.write_string(&sb, ")")
-				append(&entries, strings.clone(strings.to_string(sb), context.temp_allocator))
+				reg_sb: strings.Builder
+				strings.builder_init(&reg_sb, context.temp_allocator)
+				emit_proc_wrapper(&wrappers_sb, &reg_sb, name, script_name, info.doc, params, results)
+				append(&entries, strings.clone(strings.to_string(reg_sb), context.temp_allocator))
+				has_wrappers = true
 			case ^ast.Struct_Type:
 				if v == nil || v.poly_params != nil || len(v.where_clauses) > 0 { continue }
 				fdocs := collect_struct_field_docs(v)
@@ -341,8 +714,6 @@ generate_source :: proc(package_dir: string, opts: Generate_Options) -> (source:
 				write_quoted(&sb, info.doc)
 				strings.write_string(&sb, ")")
 				append(&entries, strings.clone(strings.to_string(sb), context.temp_allocator))
-			case:
-				// constants/groups/other declarations are not auto-registered
 			}
 		}
 	}
@@ -352,7 +723,14 @@ generate_source :: proc(package_dir: string, opts: Generate_Options) -> (source:
 	strings.write_string(&sb, "// Code generated by `chiib bindings generate`; DO NOT EDIT.\n")
 	strings.write_string(&sb, "package ")
 	strings.write_string(&sb, pkg.name)
-	strings.write_string(&sb, "\n\nimport bind \"chiib:bindings\"\n\n")
+	strings.write_string(&sb, "\n\nimport bind \"chiib:bindings\"\n")
+	if has_wrappers {
+		strings.write_string(&sb, "import plug \"chiib:plugin\"\n")
+	}
+	strings.write_byte(&sb, '\n')
+	if has_wrappers {
+		strings.write_string(&sb, strings.to_string(wrappers_sb))
+	}
 	strings.write_string(&sb, "// ")
 	strings.write_string(&sb, func_name)
 	strings.write_string(&sb, " registers public ")
@@ -392,4 +770,3 @@ generate :: proc(package_dir: string, opts: Generate_Options) -> (out_path: stri
 	}
 	return out, true, ""
 }
-

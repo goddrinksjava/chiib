@@ -3,6 +3,7 @@ package luau
 import "core:c"
 import "core:strings"
 import bind "chiib:bindings"
+import bind_m3 "chiib:bindings/material3"
 import ui "chiib:ui"
 import pm "chiib:platform/mobile"
 
@@ -94,7 +95,7 @@ l_mob_nav_pop :: proc "c" (L: ^Lua_State) -> c.int {
 register_material3_bindings :: proc(rt: ^Runtime) {
 	L := rt.L
 	mod := bind.register_module(&rt.builtin_bindings, "material3")
-	bind.register_material3(mod)
+	bind_m3.register(mod)
 	createtable(L, 0, c.int(len(mod.procs) + len(mod.scopes)))
 	mount_binding_module_into_table(L, mod)
 	setglobal(L, "material3")

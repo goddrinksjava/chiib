@@ -156,7 +156,7 @@ test_luau_and_policy_integration :: proc(t: ^testing.T) {
 	testing.expect(t, plug.has_method(&reg, "lan", "tcp_probe"))
 
 	rt: luau.Runtime
-	testing.expect(t, luau.init(&rt, {plugins = &reg}))
+	testing.expect(t, luau.init(&rt, {plugins = &reg, default_frame_budget_us = 200_000}))
 	defer luau.destroy(&rt)
 
 	src := `

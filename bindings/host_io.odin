@@ -114,7 +114,6 @@ host_io_key :: proc(io: ^Host_IO, idx: int) -> (u64, bool) {
 }
 
 // host_io_require_key reads a numeric widget key or returns a descriptive error.
-@(private)
 host_io_require_key :: proc(io: ^Host_IO, idx: int) -> (u64, Error) {
 	k, ok := host_io_key(io, idx)
 	if !ok {
@@ -125,7 +124,6 @@ host_io_require_key :: proc(io: ^Host_IO, idx: int) -> (u64, Error) {
 
 // host_io_fill_struct populates `dst` from the table at argument `idx` using
 // zero-allocation `Table_Reader` reflection.
-@(private)
 host_io_fill_struct :: proc(call: ^Call, idx: int, dst: ^$T) -> bool {
 	io := call.io
 	if io == nil || idx < 0 || idx >= io.argc { return false }
@@ -138,7 +136,6 @@ host_io_fill_struct :: proc(call: ^Call, idx: int, dst: ^$T) -> bool {
 }
 
 // host_io_require_ctx verifies an active UI frame context is bound on `call`.
-@(private)
 host_io_require_ctx :: proc(call: ^Call) -> (^ui.Context, Error) {
 	if call == nil || call.ctx == nil || call.io == nil {
 		return nil, Error{message = "UI widget called outside an active frame"}
@@ -148,7 +145,6 @@ host_io_require_ctx :: proc(call: ^Call) -> (^ui.Context, Error) {
 
 // decode_arg_io reads argument `idx` directly from `call.io` without boxing
 // into `plug.Value` for primitives, enums, structs, and `in_out` pointers.
-@(private)
 decode_arg_io :: proc($T: typeid, call: ^Call, idx: int) -> (out: T, ok: bool) {
 	io := call.io
 	if idx < 0 || idx >= io.argc { return {}, true }
@@ -245,7 +241,6 @@ decode_arg_io :: proc($T: typeid, call: ^Call, idx: int) -> (out: T, ok: bool) {
 
 // push_result_io writes a return value directly onto `call.io` without
 // allocating `[]plug.Value` for primitives, strings, enums, and byte buffers.
-@(private)
 push_result_io :: proc(call: ^Call, val: $T) {
 	io := call.io
 	when T == bool {
@@ -283,7 +278,7 @@ push_result_io :: proc(call: ^Call, val: $T) {
 	io.ret_count += 1
 }
 
-@(private)
+// inout_push_io pushes the mutated value of an `in_out` pointer parameter onto `call.io`.
 inout_push_io :: proc(call: ^Call, val: $T) {
 	when intrinsics.type_is_pointer(T) && T != ^Call && T != ^ui.Context && T != rawptr {
 		if val == nil { return }

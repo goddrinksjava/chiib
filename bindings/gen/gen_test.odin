@@ -24,7 +24,7 @@ Widget_Opts :: struct {
 Widget_Mode :: enum u8 { A, B }
 
 // Does a thing.
-do_thing :: proc(x: i32) -> i32 { return x }
+do_thing :: proc(x: i32, flag: ^bool) -> i32 { return x }
 
 // bind: skip
 public_but_skipped :: proc() {}
@@ -56,10 +56,13 @@ section_end :: proc(x: i32) { _ = x }
 	testing.expect(t, strings.contains(content, "register_bindings_generated :: proc(m: ^bind.Module)"))
 	testing.expect(t, strings.contains(content, `bind.add_type_docs(m, "Widget_Opts", type_info_of(Widget_Opts), "Widget options.", []bind.Field_Doc{{field = "visible", doc = "Visible field docs."}})`))
 	testing.expect(t, strings.contains(content, `bind.add_enum(m, "Widget_Mode", type_info_of(Widget_Mode), "Widget mode.")`))
-	testing.expect(t, strings.contains(content, `bind.add_proc(m, "do_thing", "Does a thing.", do_thing)`))
-	testing.expect(t, strings.contains(content, `bind.add_proc(m, "alias_name", "Aliased docs.", aliased)`))
-	testing.expect(t, strings.contains(content, `bind.add_scope_proc(m, "section", "Scoped section.", section_scope, section_end)`), "deferred_in scope generated")
-	testing.expect(t, !strings.contains(content, `bind.add_proc(m, "section_end"`), "scope closer not exposed")
+	testing.expect(t, strings.contains(content, `_bind_do_thing :: proc(call: ^bind.Call`), "direct Host_IO wrapper emitted")
+	testing.expect(t, strings.contains(content, `bind.inout_push_io(call, _a1)`), "in_out pointer push emitted")
+	testing.expect(t, strings.contains(content, `{name = "flag", type_str = "boolean", role = .In_Out}`), "Proc_Spec param name & In_Out role")
+	testing.expect(t, strings.contains(content, `name = "alias_name", doc = "Aliased docs."`), "aliased proc spec")
+	testing.expect(t, strings.contains(content, `name = "section", doc = "Scoped section."`), "deferred_in scope generated")
+	testing.expect(t, strings.contains(content, `role = .Scope_Body`), "Scope_Body role emitted")
+	testing.expect(t, !strings.contains(content, `_bind_section_end`), "scope closer not exposed")
 	testing.expect(t, !strings.contains(content, "public_but_skipped"), "bind: skip excludes")
 	testing.expect(t, !strings.contains(content, "hidden_proc"), "private excludes")
 	testing.expect(t, !strings.contains(content, "generic_proc"), "generic excludes")
