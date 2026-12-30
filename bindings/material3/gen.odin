@@ -7,6 +7,175 @@ import m3 "chiib:widgets/material3"
 import ui "chiib:ui"
 
 @(private = "file")
+_bind_current_scaffold_kind :: proc(call: ^bind.Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, bind.Error) {
+	if call == nil || call.io == nil { return nil, bind.Error{message = "Host_IO required"} }
+	io := call.io
+	if call.ctx == nil { return nil, bind.Error{message = "UI call requires an active frame context"} }
+	_r0 := m3.current_scaffold_kind(call.ctx)
+	bind.push_result_io(call, _r0)
+	return nil, {}
+}
+
+@(private = "file")
+_bind_adaptive_scaffold_scope :: proc(call: ^bind.Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, bind.Error) {
+	if call == nil || call.io == nil { return nil, bind.Error{message = "Host_IO required"} }
+	io := call.io
+	if call.ctx == nil { return nil, bind.Error{message = "UI scope requires an active frame context"} }
+	body_idx := -1
+	if io.argc >= 1 && io.arg_is_fn(io.user, io.argc - 1) { body_idx = io.argc - 1 }
+	_a1, _ok1 := bind.decode_arg_io(u64, call, 0)
+	if !_ok1 { return nil, bind.Error{message = "invalid argument"} }
+	_a2: m3.Adaptive_Scaffold_Opts = {}
+	if 1 < io.argc && 1 != body_idx && io.arg_kind(io.user, 1) != .Nil {
+		v, ok := bind.decode_arg_io(m3.Adaptive_Scaffold_Opts, call, 1)
+		if !ok { return nil, bind.Error{message = "invalid argument"} }
+		_a2 = v
+	}
+	_body_err := ""
+	if m3.adaptive_scaffold_scope(call.ctx, _a1, _a2) {
+		if body_idx >= 0 {
+			if bok, berr := io.call_body(io.user, body_idx); !bok { _body_err = berr }
+		}
+	}
+	if len(_body_err) > 0 { return nil, bind.Error{message = _body_err} }
+	return nil, {}
+}
+
+@(private = "file")
+_bind_adaptive_nav_scope :: proc(call: ^bind.Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, bind.Error) {
+	if call == nil || call.io == nil { return nil, bind.Error{message = "Host_IO required"} }
+	io := call.io
+	if call.ctx == nil { return nil, bind.Error{message = "UI scope requires an active frame context"} }
+	body_idx := -1
+	if io.argc >= 1 && io.arg_is_fn(io.user, io.argc - 1) { body_idx = io.argc - 1 }
+	_body_err := ""
+	if m3.adaptive_nav_scope(call.ctx) {
+		if body_idx >= 0 {
+			if bok, berr := io.call_body(io.user, body_idx); !bok { _body_err = berr }
+		}
+	}
+	if len(_body_err) > 0 { return nil, bind.Error{message = _body_err} }
+	return nil, {}
+}
+
+@(private = "file")
+_bind_adaptive_content_scope :: proc(call: ^bind.Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, bind.Error) {
+	if call == nil || call.io == nil { return nil, bind.Error{message = "Host_IO required"} }
+	io := call.io
+	if call.ctx == nil { return nil, bind.Error{message = "UI scope requires an active frame context"} }
+	body_idx := -1
+	if io.argc >= 1 && io.arg_is_fn(io.user, io.argc - 1) { body_idx = io.argc - 1 }
+	_body_err := ""
+	if m3.adaptive_content_scope(call.ctx) {
+		if body_idx >= 0 {
+			if bok, berr := io.call_body(io.user, body_idx); !bok { _body_err = berr }
+		}
+	}
+	if len(_body_err) > 0 { return nil, bind.Error{message = _body_err} }
+	return nil, {}
+}
+
+@(private = "file")
+_bind_adaptive_nav_item_scope :: proc(call: ^bind.Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, bind.Error) {
+	if call == nil || call.io == nil { return nil, bind.Error{message = "Host_IO required"} }
+	io := call.io
+	if call.ctx == nil { return nil, bind.Error{message = "UI scope requires an active frame context"} }
+	body_idx := -1
+	if io.argc >= 1 && io.arg_is_fn(io.user, io.argc - 1) { body_idx = io.argc - 1 }
+	_a1, _ok1 := bind.decode_arg_io(u64, call, 0)
+	if !_ok1 { return nil, bind.Error{message = "invalid argument"} }
+	_a2, _ok2 := bind.decode_arg_io(bool, call, 1)
+	if !_ok2 { return nil, bind.Error{message = "invalid argument"} }
+	_a3: string = ""
+	if 2 < io.argc && 2 != body_idx && io.arg_kind(io.user, 2) != .Nil {
+		v, ok := bind.decode_arg_io(string, call, 2)
+		if !ok { return nil, bind.Error{message = "invalid argument"} }
+		_a3 = v
+	}
+	_body_err := ""
+	_r0, _open := m3.adaptive_nav_item_scope(call.ctx, _a1, _a2, _a3)
+	if _open {
+		if body_idx >= 0 {
+			if bok, berr := io.call_body(io.user, body_idx); !bok { _body_err = berr }
+		}
+	}
+	if len(_body_err) > 0 { return nil, bind.Error{message = _body_err} }
+	bind.push_result_io(call, _r0)
+	return nil, {}
+}
+
+@(private = "file")
+_bind_list_detail_two_pane :: proc(call: ^bind.Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, bind.Error) {
+	if call == nil || call.io == nil { return nil, bind.Error{message = "Host_IO required"} }
+	io := call.io
+	if call.ctx == nil { return nil, bind.Error{message = "UI call requires an active frame context"} }
+	_r0 := m3.list_detail_two_pane(call.ctx)
+	bind.push_result_io(call, _r0)
+	return nil, {}
+}
+
+@(private = "file")
+_bind_list_detail_scope :: proc(call: ^bind.Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, bind.Error) {
+	if call == nil || call.io == nil { return nil, bind.Error{message = "Host_IO required"} }
+	io := call.io
+	if call.ctx == nil { return nil, bind.Error{message = "UI scope requires an active frame context"} }
+	body_idx := -1
+	if io.argc >= 1 && io.arg_is_fn(io.user, io.argc - 1) { body_idx = io.argc - 1 }
+	_a1, _ok1 := bind.decode_arg_io(u64, call, 0)
+	if !_ok1 { return nil, bind.Error{message = "invalid argument"} }
+	_a2, _ok2 := bind.decode_arg_io(bool, call, 1)
+	if !_ok2 { return nil, bind.Error{message = "invalid argument"} }
+	_a3: m3.List_Detail_Opts = {}
+	if 2 < io.argc && 2 != body_idx && io.arg_kind(io.user, 2) != .Nil {
+		v, ok := bind.decode_arg_io(m3.List_Detail_Opts, call, 2)
+		if !ok { return nil, bind.Error{message = "invalid argument"} }
+		_a3 = v
+	}
+	_body_err := ""
+	if m3.list_detail_scope(call.ctx, _a1, _a2, _a3) {
+		if body_idx >= 0 {
+			if bok, berr := io.call_body(io.user, body_idx); !bok { _body_err = berr }
+		}
+	}
+	if len(_body_err) > 0 { return nil, bind.Error{message = _body_err} }
+	return nil, {}
+}
+
+@(private = "file")
+_bind_list_detail_list :: proc(call: ^bind.Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, bind.Error) {
+	if call == nil || call.io == nil { return nil, bind.Error{message = "Host_IO required"} }
+	io := call.io
+	if call.ctx == nil { return nil, bind.Error{message = "UI scope requires an active frame context"} }
+	body_idx := -1
+	if io.argc >= 1 && io.arg_is_fn(io.user, io.argc - 1) { body_idx = io.argc - 1 }
+	_body_err := ""
+	if m3.list_detail_list(call.ctx) {
+		if body_idx >= 0 {
+			if bok, berr := io.call_body(io.user, body_idx); !bok { _body_err = berr }
+		}
+	}
+	if len(_body_err) > 0 { return nil, bind.Error{message = _body_err} }
+	return nil, {}
+}
+
+@(private = "file")
+_bind_list_detail_detail :: proc(call: ^bind.Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, bind.Error) {
+	if call == nil || call.io == nil { return nil, bind.Error{message = "Host_IO required"} }
+	io := call.io
+	if call.ctx == nil { return nil, bind.Error{message = "UI scope requires an active frame context"} }
+	body_idx := -1
+	if io.argc >= 1 && io.arg_is_fn(io.user, io.argc - 1) { body_idx = io.argc - 1 }
+	_body_err := ""
+	if m3.list_detail_detail(call.ctx) {
+		if body_idx >= 0 {
+			if bok, berr := io.call_body(io.user, body_idx); !bok { _body_err = berr }
+		}
+	}
+	if len(_body_err) > 0 { return nil, bind.Error{message = _body_err} }
+	return nil, {}
+}
+
+@(private = "file")
 _bind_date_picker :: proc(call: ^bind.Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, bind.Error) {
 	if call == nil || call.io == nil { return nil, bind.Error{message = "Host_IO required"} }
 	io := call.io
@@ -320,6 +489,15 @@ _bind_toggle :: proc(call: ^bind.Call, _: []plug.Value, _: rawptr) -> ([]plug.Va
 
 // register_generated registers public material3 declarations on `m`.
 register_generated :: proc(m: ^bind.Module) {
+	bind.add_fast_proc(m, bind.Proc_Spec{name = "current_scaffold_kind", doc = "current_scaffold_kind returns the resolved `Nav_Chrome_Kind` of the enclosing\n`adaptive_scaffold_scope` (defaults to `.Bottom_Bar` outside a scaffold).", returns = {{name = "r0", type_str = "Nav_Chrome_Kind"}}}, _bind_current_scaffold_kind)
+	bind.add_fast_proc(m, bind.Proc_Spec{name = "adaptive_scaffold_scope", doc = "adaptive_scaffold_scope opens a responsive Material 3 navigation scaffold\nthat positions `adaptive_nav_scope` at the bottom on Compact viewports and\non the left (rail / permanent drawer) on Medium / Expanded viewports.", params = {{name = "key", type_str = "number"}, {name = "opts", type_str = "Adaptive_Scaffold_Opts?"}, {name = "body", type_str = "() -> ()", role = .Scope_Body}}}, _bind_adaptive_scaffold_scope)
+	bind.add_fast_proc(m, bind.Proc_Spec{name = "adaptive_nav_scope", doc = "adaptive_nav_scope opens the navigation container inside an\n`adaptive_scaffold_scope`. Callers may declare any widgets inside\n(typically `adaptive_nav_item_scope`, plus optional headers, dividers, or FABs).", params = {{name = "body", type_str = "() -> ()", role = .Scope_Body}}}, _bind_adaptive_nav_scope)
+	bind.add_fast_proc(m, bind.Proc_Spec{name = "adaptive_content_scope", doc = "adaptive_content_scope opens the primary content pane inside an\n`adaptive_scaffold_scope`.", params = {{name = "body", type_str = "() -> ()", role = .Scope_Body}}}, _bind_adaptive_content_scope)
+	bind.add_fast_proc(m, bind.Proc_Spec{name = "adaptive_nav_item_scope", doc = "adaptive_nav_item_scope opens one clickable navigation destination inside\n`adaptive_nav_scope`, adapting its layout to the active chrome (vertical\nitem for Bottom_Bar/Nav_Rail, full-width stadium row for Permanent_Drawer).\nCallers declare arbitrary child widgets (icons, badges, labels) inside.\nReturns `(clicked, open)`.", params = {{name = "key", type_str = "number"}, {name = "selected", type_str = "boolean"}, {name = "label", type_str = "string?"}, {name = "body", type_str = "() -> ()", role = .Scope_Body}}, returns = {{name = "clicked", type_str = "boolean"}}}, _bind_adaptive_nav_item_scope)
+	bind.add_fast_proc(m, bind.Proc_Spec{name = "list_detail_two_pane", doc = "list_detail_two_pane reports whether the enclosing `list_detail_scope` is\ncurrently showing both panes side by side.", returns = {{name = "r0", type_str = "boolean"}}}, _bind_list_detail_two_pane)
+	bind.add_fast_proc(m, bind.Proc_Spec{name = "list_detail_scope", doc = "list_detail_scope opens an adaptive list-detail container: side-by-side\ntwo-pane on `.Expanded` viewports, single-pane on `.Compact`/`.Medium`.", params = {{name = "key", type_str = "number"}, {name = "has_detail", type_str = "boolean"}, {name = "opts", type_str = "List_Detail_Opts?"}, {name = "body", type_str = "() -> ()", role = .Scope_Body}}}, _bind_list_detail_scope)
+	bind.add_fast_proc(m, bind.Proc_Spec{name = "list_detail_list", doc = "list_detail_list opens the list pane when visible (always in two-pane mode;\nwhen `!has_detail` in single-pane mode).", params = {{name = "body", type_str = "() -> ()", role = .Scope_Body}}}, _bind_list_detail_list)
+	bind.add_fast_proc(m, bind.Proc_Spec{name = "list_detail_detail", doc = "list_detail_detail opens the detail pane when visible (always in two-pane\nmode; when `has_detail` in single-pane mode).", params = {{name = "body", type_str = "() -> ()", role = .Scope_Body}}}, _bind_list_detail_detail)
 	bind.add_fast_proc(m, bind.Proc_Spec{name = "date_picker", doc = "date_picker declares a Material 3 calendar date picker card bound to\n`value^`. Optional `view_year`/`view_month` track the displayed month\nindependently of `value^`. Returns true when the user picks a day.", params = {{name = "key", type_str = "number"}, {name = "value", type_str = "Date_Value", role = .In_Out}, {name = "view_year", type_str = "number?", role = .In_Out}, {name = "view_month", type_str = "number?", role = .In_Out}}, returns = {{name = "value", type_str = "Date_Value", role = .In_Out}, {name = "view_year", type_str = "number", role = .In_Out}, {name = "view_month", type_str = "number", role = .In_Out}, {name = "changed", type_str = "boolean"}}}, _bind_date_picker)
 	bind.add_fast_proc(m, bind.Proc_Spec{name = "time_picker", doc = "time_picker declares a Material 3 time picker card bound to `value^`.\nSupports 12-hour (with AM/PM toggle) and 24-hour modes. Returns true when\n`value^` changes.", params = {{name = "key", type_str = "number"}, {name = "value", type_str = "Time_Value", role = .In_Out}, {name = "use_24h", type_str = "boolean?"}}, returns = {{name = "value", type_str = "Time_Value", role = .In_Out}, {name = "changed", type_str = "boolean"}}}, _bind_time_picker)
 	bind.add_fast_proc(m, bind.Proc_Spec{name = "list_tile_scope", doc = "list_tile_scope opens a composable Material 3 list row (with state layer,\nsparkle ripple, and optional divider) for custom leading/body/trailing\nchildren. Query `ui.signal(ctx, key).left_clicked` for tap detection.", params = {{name = "key", type_str = "number"}, {name = "opts", type_str = "List_Tile_Scope_Opts?"}, {name = "body", type_str = "() -> ()", role = .Scope_Body}}}, _bind_list_tile_scope)

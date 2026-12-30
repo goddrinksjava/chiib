@@ -36,6 +36,7 @@ Scroll_State :: struct {
 	content_w, content_h: Px, // app model extents (0 = unknown -> measured)
 	last_content_w, last_content_h: Px, // measured last frame
 	contain_x, contain_y: bool, // decline stops chaining on that axis
+	last_shift_x:       Px, // horizontal shift applied to the wrapper last frame
 	last_shift_y:       Px, // shift applied to the wrapper last frame
 	key:                u64, // panel key (set by scroll_begin)
 	// thumb drag state (engine-driven; positive scroll convention)
@@ -216,6 +217,7 @@ scroll_sync_wrappers :: proc(ctx: ^Context) -> bool {
 				any_moved = true
 			}
 		}
+		reg.state.last_shift_x = reg.state.scroll_x
 		reg.state.last_shift_y = reg.state.scroll_y
 		update_scroll_thumb_node(ctx, reg, true)
 		update_scroll_thumb_node(ctx, reg, false)
@@ -494,6 +496,7 @@ scroll_update_thumbs :: proc(ctx: ^Context) {
 				}
 			}
 		}
+		st.last_shift_x = st.scroll_x
 		st.last_shift_y = st.scroll_y
 
 		has_v := reg.thumb_v_node >= 0

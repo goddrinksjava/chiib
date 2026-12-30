@@ -10,16 +10,35 @@ Top_Bar_Action :: struct {
 	icon_user: rawptr,
 }
 
+// Top_Bar_Scroll_Behavior selects how `top_bar` reacts to an attached `Scroll_State`.
+Top_Bar_Scroll_Behavior :: enum u8 {
+	None,                 // static bar (default)
+	Pinned,               // stays visible; lifts tonal color when scrolled
+	Enter_Always,         // slides out on scroll down, returns immediately on scroll up
+	Exit_Until_Collapsed, // collapses from large 112 dp height to compact 56 dp height
+}
+
+// Top_Bar_Scroll_State holds cross-frame collapse state for `Enter_Always` /
+// `Exit_Until_Collapsed` top app bars.
+Top_Bar_Scroll_State :: struct {
+	collapse_px:   f32,
+	prev_scroll_y: f32,
+	initialized:   bool,
+}
+
 // Top_Bar_Opts configures a safe-area-aware mobile top app bar.
 Top_Bar_Opts :: struct {
-	subtitle:   string,
-	show_back:  bool,
-	back_text:  string, // default "<"
-	back_icon:  Icon_Draw_Proc,
-	back_user:  rawptr,
-	actions:    []Top_Bar_Action,
-	out_action: ^i32, // set to clicked action index (>= 0) or -1
-	bg:         ui.Packed_Color,
+	subtitle:        string,
+	show_back:       bool,
+	back_text:       string, // default "<"
+	back_icon:       Icon_Draw_Proc,
+	back_user:       rawptr,
+	actions:         []Top_Bar_Action,
+	out_action:      ^i32, // set to clicked action index (>= 0) or -1
+	bg:              ui.Packed_Color,
+	scroll:          ^ui.Scroll_State,
+	scroll_behavior: Top_Bar_Scroll_Behavior,
+	scroll_state:    ^Top_Bar_Scroll_State,
 }
 
 @(private)
@@ -70,22 +89,76 @@ top_bar_scope :: proc(
 ) -> bool {
 	th := current_scheme(ctx)
 	ins := ui.safe_insets(ctx)
-	bg := opts.bg != 0 ? opts.bg : th.surface
 	if back_clicked != nil { back_clicked^ = false }
+
+	compact_h := f32(ui.dp(ctx, 56))
+	extra_h := f32(ui.dp(ctx, 56))
+	scrolled := opts.scroll != nil && opts.scroll.scroll_y > 0
+
+	collapse: f32 = 0
+	row_h := compact_h
+	slide_y: f32 = 0
+
+	if opts.scroll != nil {
+		cur_y := f32(opts.scroll.scroll_y)
+		switch opts.scroll_behavior {
+		case .None:
+		case .Pinned:
+		case .Enter_Always:
+			if opts.scroll_state != nil {
+				st := opts.scroll_state
+				if !st.initialized {
+					st.prev_scroll_y = cur_y
+					st.initialized = true
+				}
+				dy := cur_y - st.prev_scroll_y
+				st.prev_scroll_y = cur_y
+				if cur_y <= 0 {
+					st.collapse_px = 0
+				} else {
+					st.collapse_px = clamp(st.collapse_px + dy, 0, compact_h)
+				}
+				collapse = st.collapse_px
+			} else {
+				collapse = clamp(cur_y, 0, compact_h)
+			}
+			row_h = max(compact_h - collapse, 0)
+			slide_y = -collapse
+		case .Exit_Until_Collapsed:
+			if opts.scroll_state != nil {
+				st := opts.scroll_state
+				st.collapse_px = clamp(cur_y, 0, extra_h)
+				st.prev_scroll_y = cur_y
+				st.initialized = true
+				collapse = st.collapse_px
+			} else {
+				collapse = clamp(cur_y, 0, extra_h)
+			}
+			row_h = compact_h + (extra_h - collapse)
+		}
+	}
+
+	bg := opts.bg
+	if bg == 0 {
+		lifted := opts.scroll_behavior != .None && scrolled
+		bg = lifted ? th.surface_container : th.surface
+	}
 
 	ui.column(ctx, ui.Options{
 		key    = key,
 		width  = ui.fill(),
 		height = ui.fit(),
 		bg     = bg,
+		clip   = opts.scroll_behavior == .Enter_Always ? .Local : .None,
 		pad    = {t = ui.Px(ins.top), l = ui.Px(ins.left), r = ui.Px(ins.right)},
 	})
 	ui.row(ctx, ui.Options{
-		width  = ui.fill(),
-		height = ui.fixed(ui.dp(ctx, 56)),
-		pad    = ui.dp_pad_xy(ctx, 8, 0),
-		gap    = ui.dp(ctx, 8),
-		cross  = .Center,
+		width        = ui.fill(),
+		height       = ui.fixed(ui.Px(row_h)),
+		pad          = ui.dp_pad_xy(ctx, 8, 0),
+		gap          = ui.dp(ctx, 8),
+		cross        = .Center,
+		paint_offset = {0, ui.Px(slide_y)},
 	})
 	if opts.show_back {
 		bkey := ui.key_from(key, "back")

@@ -775,6 +775,38 @@ export type Material3ButtonVariant = "filled" | "tonal" | "outlined" | "text" | 
 
 -- BEGIN GENERATED: material3
 declare material3: {
+	--- current_scaffold_kind returns the resolved `Nav_Chrome_Kind` of the enclosing
+`adaptive_scaffold_scope` (defaults to `.Bottom_Bar` outside a scaffold).
+	current_scaffold_kind: () -> Nav_Chrome_Kind,
+	--- adaptive_scaffold_scope opens a responsive Material 3 navigation scaffold
+that positions `adaptive_nav_scope` at the bottom on Compact viewports and
+on the left (rail / permanent drawer) on Medium / Expanded viewports.
+	adaptive_scaffold_scope: (key: number, opts: Adaptive_Scaffold_Opts?, body: () -> ()) -> (),
+	--- adaptive_nav_scope opens the navigation container inside an
+`adaptive_scaffold_scope`. Callers may declare any widgets inside
+(typically `adaptive_nav_item_scope`, plus optional headers, dividers, or FABs).
+	adaptive_nav_scope: (body: () -> ()) -> (),
+	--- adaptive_content_scope opens the primary content pane inside an
+`adaptive_scaffold_scope`.
+	adaptive_content_scope: (body: () -> ()) -> (),
+	--- adaptive_nav_item_scope opens one clickable navigation destination inside
+`adaptive_nav_scope`, adapting its layout to the active chrome (vertical
+item for Bottom_Bar/Nav_Rail, full-width stadium row for Permanent_Drawer).
+Callers declare arbitrary child widgets (icons, badges, labels) inside.
+Returns `(clicked, open)`.
+	adaptive_nav_item_scope: (key: number, selected: boolean, label: string?, body: () -> ()) -> boolean,
+	--- list_detail_two_pane reports whether the enclosing `list_detail_scope` is
+currently showing both panes side by side.
+	list_detail_two_pane: () -> boolean,
+	--- list_detail_scope opens an adaptive list-detail container: side-by-side
+two-pane on `.Expanded` viewports, single-pane on `.Compact`/`.Medium`.
+	list_detail_scope: (key: number, has_detail: boolean, opts: List_Detail_Opts?, body: () -> ()) -> (),
+	--- list_detail_list opens the list pane when visible (always in two-pane mode;
+when `!has_detail` in single-pane mode).
+	list_detail_list: (body: () -> ()) -> (),
+	--- list_detail_detail opens the detail pane when visible (always in two-pane
+mode; when `has_detail` in single-pane mode).
+	list_detail_detail: (body: () -> ()) -> (),
 	--- date_picker declares a Material 3 calendar date picker card bound to
 `value^`. Optional `view_year`/`view_month` track the displayed month
 independently of `value^`. Returns true when the user picks a day.

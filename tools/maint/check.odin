@@ -317,6 +317,15 @@ M3_GENERATED_NAMES := [?]string{
 	"tooltip",
 	"date_picker",
 	"time_picker",
+	"adaptive_scaffold_scope",
+	"current_scaffold_kind",
+	"adaptive_nav_scope",
+	"adaptive_content_scope",
+	"adaptive_nav_item_scope",
+	"list_detail_scope",
+	"list_detail_two_pane",
+	"list_detail_list",
+	"list_detail_detail",
 }
 
 @(private = "file")

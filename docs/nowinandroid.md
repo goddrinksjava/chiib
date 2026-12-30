@@ -176,16 +176,19 @@ the UI/runtime side. The real gaps are below.
 
 - **Material 3**: theme/schemes, HCT/Monet dynamic color, contrast,
   typography/shapes/motion scopes, `text_field`, `toggle`/checkbox/radio, chips,
-  `search_bar`, `top_bar`, `bottom_bar`, `nav_rail`, `nav_drawer`, `list_tile`,
-  `card`, `tabs`, `menu`, `dialog`, `bottom_sheet`, `action_sheet`, `swipe_row`,
-  `pull_to_refresh`, `snackbar`, `progress`, `badge`, `divider`, icons via
-  `chiib-icons` (Lucide).
+  `search_bar`, `top_bar` (with scroll-aware `Pinned` / `Enter_Always` /
+  `Exit_Until_Collapsed`), `bottom_bar`, `nav_rail`, `nav_drawer`,
+  `adaptive_scaffold_scope` (composable nav + auto Compact/Medium/Expanded
+  switching), `list_detail_scope`, `list_tile`, `card`, `tabs`, `menu`,
+  `dialog`, `bottom_sheet`, `action_sheet`, `swipe_row`, `pull_to_refresh`,
+  `snackbar`, `progress`, `badge`, `divider`, icons via `chiib-icons` (Lucide).
 - **Mobile/runtime basics**: `platform/mobile` safe-area scope, IME/edge-to-edge
   insets, config-change preservation, predictive-back event primitives
   (`ui.back_progress`/`back_take`/`back_cancelled`), `ui.transition_scope` /
   `ui.transition_layer` + `ui.Tween` + Material 3 transition presets.
-- **Lists/scroll**: `ui.vlist` (vertical, measured heights), `ui.vgrid`, touch
-  fling/overscroll, `wrap_row`.
+- **Lists/scroll**: `ui.vlist` (vertical, measured heights), `ui.hlist`
+  (horizontal, measured widths + `hlist_snap_step` snap/pager helper),
+  `ui.vgrid`, touch fling/overscroll, `wrap_row`.
 - **Data plumbing**: `storage` sandboxed KV + files (atomic writes, quotas);
   `http` async calls, JSON codecs, interceptors, retry, cookies, TLS,
   WebSockets, bounded dispatcher + wake hook.
@@ -231,12 +234,11 @@ the UI/runtime side. The real gaps are below.
    table (app-level mapping from URL to typed view + back anchor is sufficient;
    no framework router).
 
-5. **Adaptive layout beyond basics**
-   `window_size_class` exists, but there is no adaptive scaffold
-   (`NavigationSuiteScaffold`-style bottom bar/rail/drawer switching),
-   list-detail/two-pane helper, scroll-aware/collapsing top app bar, or
-   horizontal lazy list/pager/carousel (`vlist`/`vgrid` are vertical-only;
-   horizontal scroll can host a non-virtualized row).
+5. **Adaptive layout beyond basics** *(covered)*
+   `adaptive_scaffold_scope` (with arbitrary widgets in `adaptive_nav_scope` /
+   `adaptive_nav_item_scope`), `list_detail_scope`, scroll-aware/collapsing
+   `top_bar`, and horizontal virtualized `ui.hlist` + `ui.hlist_snap_step` are
+   now implemented.
 
 6. **Async image loading**
    Decoding is synchronous. There is no ImageLoader/Coil equivalent: background

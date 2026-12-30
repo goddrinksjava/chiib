@@ -608,7 +608,20 @@ emit_scope_wrapper :: proc(
 	_ = close_name
 	_ = mode
 	strings.write_string(wrappers, "\t_body_err := \"\"\n")
-	if len(results) > 0 {
+	extra_rets := 0
+	if len(results) > 1 {
+		extra_rets = len(results) - 1
+		ret_names := make([dynamic]string, 0, len(results), context.temp_allocator)
+		for i in 0..<extra_rets {
+			append(&ret_names, fmt.tprintf("_r%d", i))
+		}
+		append(&ret_names, "_open")
+		fmt.sbprintf(wrappers, "\t%s := %s(%s)\n", strings.join(ret_names[:], ", ", context.temp_allocator), call_target, args_joined)
+		strings.write_string(wrappers, "\tif _open {\n")
+		strings.write_string(wrappers, "\t\tif body_idx >= 0 {\n")
+		strings.write_string(wrappers, "\t\t\tif bok, berr := io.call_body(io.user, body_idx); !bok { _body_err = berr }\n")
+		strings.write_string(wrappers, "\t\t}\n\t}\n")
+	} else if len(results) == 1 {
 		fmt.sbprintf(wrappers, "\tif %s(%s) {{\n", call_target, args_joined)
 		strings.write_string(wrappers, "\t\tif body_idx >= 0 {\n")
 		strings.write_string(wrappers, "\t\t\tif bok, berr := io.call_body(io.user, body_idx); !bok { _body_err = berr }\n")
@@ -620,6 +633,9 @@ emit_scope_wrapper :: proc(
 		strings.write_string(wrappers, "\t}\n")
 	}
 	strings.write_string(wrappers, "\tif len(_body_err) > 0 { return nil, bind.Error{message = _body_err} }\n")
+	for i in 0..<extra_rets {
+		fmt.sbprintf(wrappers, "\tbind.push_result_io(call, _r%d)\n", i)
+	}
 	strings.write_string(wrappers, "\treturn nil, {}\n}\n\n")
 
 	strings.write_string(reg_sb, "\tbind.add_fast_proc(m, bind.Proc_Spec{name = ")
@@ -639,8 +655,20 @@ emit_scope_wrapper :: proc(
 		strings.write_byte(reg_sb, '}')
 	}
 	if !first { strings.write_string(reg_sb, ", ") }
-	strings.write_string(reg_sb, "{name = \"body\", type_str = \"() -> ()\", role = .Scope_Body}}}")
-	fmt.sbprintf(reg_sb, ", %s)", wname)
+	strings.write_string(reg_sb, "{name = \"body\", type_str = \"() -> ()\", role = .Scope_Body}}")
+	if extra_rets > 0 {
+		strings.write_string(reg_sb, ", returns = {")
+		for i in 0..<extra_rets {
+			if i > 0 { strings.write_string(reg_sb, ", ") }
+			strings.write_string(reg_sb, "{name = ")
+			write_quoted(reg_sb, results[i].name)
+			strings.write_string(reg_sb, ", type_str = ")
+			write_quoted(reg_sb, results[i].script_type)
+			strings.write_byte(reg_sb, '}')
+		}
+		strings.write_byte(reg_sb, '}')
+	}
+	fmt.sbprintf(reg_sb, "}}, %s)", wname)
 }
 
 // generate_source builds the generated Odin registration source for the

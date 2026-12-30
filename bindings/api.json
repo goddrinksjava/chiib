@@ -1836,6 +1836,141 @@
       "doc": "Material 3 design system widgets and scopes.",
       "procs": [
         {
+          "name": "current_scaffold_kind",
+          "doc": "current_scaffold_kind returns the resolved `Nav_Chrome_Kind` of the enclosing\n`adaptive_scaffold_scope` (defaults to `.Bottom_Bar` outside a scaffold).",
+          "returns": [
+            {
+              "name": "r0",
+              "type": "Nav_Chrome_Kind"
+            }
+          ]
+        },
+        {
+          "name": "adaptive_scaffold_scope",
+          "doc": "adaptive_scaffold_scope opens a responsive Material 3 navigation scaffold\nthat positions `adaptive_nav_scope` at the bottom on Compact viewports and\non the left (rail / permanent drawer) on Medium / Expanded viewports.",
+          "params": [
+            {
+              "name": "key",
+              "type": "number"
+            },
+            {
+              "name": "opts",
+              "type": "Adaptive_Scaffold_Opts?"
+            },
+            {
+              "name": "body",
+              "type": "() -> ()",
+              "role": "scope_body"
+            }
+          ]
+        },
+        {
+          "name": "adaptive_nav_scope",
+          "doc": "adaptive_nav_scope opens the navigation container inside an\n`adaptive_scaffold_scope`. Callers may declare any widgets inside\n(typically `adaptive_nav_item_scope`, plus optional headers, dividers, or FABs).",
+          "params": [
+            {
+              "name": "body",
+              "type": "() -> ()",
+              "role": "scope_body"
+            }
+          ]
+        },
+        {
+          "name": "adaptive_content_scope",
+          "doc": "adaptive_content_scope opens the primary content pane inside an\n`adaptive_scaffold_scope`.",
+          "params": [
+            {
+              "name": "body",
+              "type": "() -> ()",
+              "role": "scope_body"
+            }
+          ]
+        },
+        {
+          "name": "adaptive_nav_item_scope",
+          "doc": "adaptive_nav_item_scope opens one clickable navigation destination inside\n`adaptive_nav_scope`, adapting its layout to the active chrome (vertical\nitem for Bottom_Bar/Nav_Rail, full-width stadium row for Permanent_Drawer).\nCallers declare arbitrary child widgets (icons, badges, labels) inside.\nReturns `(clicked, open)`.",
+          "params": [
+            {
+              "name": "key",
+              "type": "number"
+            },
+            {
+              "name": "selected",
+              "type": "boolean"
+            },
+            {
+              "name": "label",
+              "type": "string?"
+            },
+            {
+              "name": "body",
+              "type": "() -> ()",
+              "role": "scope_body"
+            }
+          ],
+          "returns": [
+            {
+              "name": "clicked",
+              "type": "boolean"
+            }
+          ]
+        },
+        {
+          "name": "list_detail_two_pane",
+          "doc": "list_detail_two_pane reports whether the enclosing `list_detail_scope` is\ncurrently showing both panes side by side.",
+          "returns": [
+            {
+              "name": "r0",
+              "type": "boolean"
+            }
+          ]
+        },
+        {
+          "name": "list_detail_scope",
+          "doc": "list_detail_scope opens an adaptive list-detail container: side-by-side\ntwo-pane on `.Expanded` viewports, single-pane on `.Compact`/`.Medium`.",
+          "params": [
+            {
+              "name": "key",
+              "type": "number"
+            },
+            {
+              "name": "has_detail",
+              "type": "boolean"
+            },
+            {
+              "name": "opts",
+              "type": "List_Detail_Opts?"
+            },
+            {
+              "name": "body",
+              "type": "() -> ()",
+              "role": "scope_body"
+            }
+          ]
+        },
+        {
+          "name": "list_detail_list",
+          "doc": "list_detail_list opens the list pane when visible (always in two-pane mode;\nwhen `!has_detail` in single-pane mode).",
+          "params": [
+            {
+              "name": "body",
+              "type": "() -> ()",
+              "role": "scope_body"
+            }
+          ]
+        },
+        {
+          "name": "list_detail_detail",
+          "doc": "list_detail_detail opens the detail pane when visible (always in two-pane\nmode; when `has_detail` in single-pane mode).",
+          "params": [
+            {
+              "name": "body",
+              "type": "() -> ()",
+              "role": "scope_body"
+            }
+          ]
+        },
+        {
           "name": "date_picker",
           "doc": "date_picker declares a Material 3 calendar date picker card bound to\n`value^`. Optional `view_year`/`view_month` track the displayed month\nindependently of `value^`. Returns true when the user picks a day.",
           "params": [
