@@ -3,42 +3,48 @@ package http
 import "core:mem"
 import "core:strings"
 import "core:sync"
-import "core:thread"
 
 // Call is an asynchronous, non-blocking HTTP request handle suitable for UI frames.
 // Start with `call_start`, poll each frame with `call_poll`, and free with `call_destroy`.
 Call :: struct {
-	client:    ^Client,
-	allocator: mem.Allocator,
-	req_url:   string,
-	req_hdrs:  [dynamic]Header,
-	req_body:  []u8,
-	req_ct:    string,
-	method:    Method,
+	client:     ^Client,
+	allocator:  mem.Allocator,
+	req_url:    string,
+	req_hdrs:   [dynamic]Header,
+	req_body:   []u8,
+	req_ct:     string,
+	method:     Method,
 	timeout_ms: i64,
-	cancel:    bool,
-	done:      bool, // atomic
-	res:       Response,
-	err:       Error,
-	thr:       ^thread.Thread,
+	cancel:     bool,
+	done:       bool, // atomic + guarded by done_mu for call_destroy wait
+	done_mu:    sync.Mutex,
+	done_cond:  sync.Cond,
+	res:        Response,
+	err:        Error,
 }
 
 @(private = "file")
-call_worker :: proc(t: ^thread.Thread) {
-	call := cast(^Call)t.data
-	req := Request{
-		method     = call.method,
-		url        = call.req_url,
-		headers    = call.req_hdrs[:],
-		body       = len(call.req_body) > 0 ? body_raw(call.req_body, call.req_ct) : Body_None{},
-		timeout_ms = call.timeout_ms,
-		cancel     = &call.cancel,
+call_worker :: proc(user: rawptr) {
+	call := cast(^Call)user
+	if sync.atomic_load(&call.cancel) {
+		call.err = .Cancelled
+	} else {
+		req := Request{
+			method     = call.method,
+			url        = call.req_url,
+			headers    = call.req_hdrs[:],
+			body       = len(call.req_body) > 0 ? body_raw(call.req_body, call.req_ct) : Body_None{},
+			timeout_ms = call.timeout_ms,
+			cancel     = &call.cancel,
+		}
+		res, err := send(call.client, req, call.allocator)
+		call.res = res
+		call.err = err
 	}
-	res, err := send(call.client, req, call.allocator)
-	call.res = res
-	call.err = err
+	sync.mutex_lock(&call.done_mu)
 	sync.atomic_store(&call.done, true)
-	free_all(context.temp_allocator)
+	sync.cond_broadcast(&call.done_cond)
+	sync.mutex_unlock(&call.done_mu)
 }
 
 // call_start launches `req` on a background thread and returns a heap-allocated Call handle.
@@ -85,9 +91,10 @@ call_start :: proc(c: ^Client, req: Request, allocator := context.allocator) -> 
 		call.req_body = enc
 		call.req_ct = ct
 	}
-	call.thr = thread.create(call_worker)
-	call.thr.data = call
-	thread.start(call.thr)
+	if !client_enqueue(c, call.req_url, call_worker, call) {
+		call.err = .Closed
+		sync.atomic_store(&call.done, true)
+	}
 	return call
 }
 
@@ -97,11 +104,6 @@ call_poll :: proc(call: ^Call) -> (res: Response, err: Error, ready: bool) {
 	if call == nil { return {}, .Closed, true }
 	if !sync.atomic_load(&call.done) {
 		return {}, .None, false
-	}
-	if call.thr != nil {
-		thread.join(call.thr)
-		thread.destroy(call.thr)
-		call.thr = nil
 	}
 	res = call.res
 	call.res = {}
@@ -115,15 +117,16 @@ call_cancel :: proc(call: ^Call) {
 	sync.atomic_store(&call.cancel, true)
 }
 
-// call_destroy joins any running worker thread and frees `call` (and any unclaimed Response).
+// call_destroy cancels any in-flight work, waits for completion, and frees `call`
+// (and any unclaimed Response).
 call_destroy :: proc(call: ^Call) {
 	if call == nil { return }
 	sync.atomic_store(&call.cancel, true)
-	if call.thr != nil {
-		thread.join(call.thr)
-		thread.destroy(call.thr)
-		call.thr = nil
+	sync.mutex_lock(&call.done_mu)
+	for !sync.atomic_load(&call.done) {
+		sync.cond_wait(&call.done_cond, &call.done_mu)
 	}
+	sync.mutex_unlock(&call.done_mu)
 	response_destroy(&call.res)
 	al := call.allocator.procedure != nil ? call.allocator : context.allocator
 	if len(call.req_url) > 0 { delete(call.req_url, al) }

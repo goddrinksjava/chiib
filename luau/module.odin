@@ -336,7 +336,7 @@ copy_table_field :: proc(L: ^Lua_State, src_idx, dst_idx: c.int, name: string) {
 @(private = "file")
 is_gated_global :: proc(k: string) -> bool {
 	switch k {
-	case "_G", "require", "ui", "wdg", "material3", "platform", "plugin", "json", "task", "http", "chiib":
+	case "_G", "require", "ui", "wdg", "material3", "platform", "plugin", "json", "task", "http", "ws", "chiib":
 		return true
 	}
 	return false
@@ -382,7 +382,10 @@ push_filtered_globals :: proc(rt: ^Runtime, sandbox: Sandbox) {
 	if .Json in sandbox.globals { getglobal(L, "json"); if type(L, -1) != LUA_TNIL { setfield(L, base_idx, "json") } else { lua_pop(L, 1) } }
 	if .Task in sandbox.globals { getglobal(L, "task"); if type(L, -1) != LUA_TNIL { setfield(L, base_idx, "task") } else { lua_pop(L, 1) } }
 	if .Plugin in sandbox.globals { getglobal(L, "plugin"); if type(L, -1) != LUA_TNIL { setfield(L, base_idx, "plugin") } else { lua_pop(L, 1) } }
-	if .Http in sandbox.globals { getglobal(L, "http"); if type(L, -1) != LUA_TNIL { setfield(L, base_idx, "http") } else { lua_pop(L, 1) } }
+	if .Http in sandbox.globals {
+		getglobal(L, "http"); if type(L, -1) != LUA_TNIL { setfield(L, base_idx, "http") } else { lua_pop(L, 1) }
+		getglobal(L, "ws");   if type(L, -1) != LUA_TNIL { setfield(L, base_idx, "ws") }   else { lua_pop(L, 1) }
+	}
 
 	// Third-party registry modules: exposed only when explicitly allowed by
 	// the sandbox (or "*"). App-mode modules see the whole _G via __index.

@@ -1,7 +1,11 @@
 package luau_std
 
+import "core:fmt"
+import "core:net"
 import "core:strings"
+import "core:sync"
 import "core:testing"
+import "core:thread"
 import "core:time"
 import bind_wdg "chiib:bindings/widgets"
 import http_pkg "chiib:http"
@@ -629,4 +633,140 @@ return {
 		testing.expectf(t, rerr3.kind == luau.Error_Kind.None, "edit2 error: %s", rerr3.message)
 		testing.expect(t, string(st_amt.text[:]) == "12.34", "Luau decimal filter rejected 3rd decimal digit")
 	}
+}
+
+@(test)
+test_async_ws_connect_send_recv_and_policy :: proc(t: ^testing.T) {
+	// Minimal local RFC 6455 echo server on loopback ephemeral port.
+	Ws_Echo_Srv :: struct {
+		listener: net.TCP_Socket,
+		port:     int,
+		thr:      ^thread.Thread,
+	}
+	listener, lerr := net.listen_tcp(net.Endpoint{address = net.IP4_Loopback, port = 0})
+	testing.expect(t, lerr == nil, "listen_tcp for ws test")
+	if lerr != nil { return }
+	ep, _ := net.bound_endpoint(listener)
+
+	srv := Ws_Echo_Srv{listener = listener, port = ep.port}
+	srv.thr = thread.create(proc(th: ^thread.Thread) {
+		s := cast(^Ws_Echo_Srv)th.data
+		client_sock, _, aerr := net.accept_tcp(s.listener)
+		if aerr != nil { return }
+		defer net.close(client_sock)
+
+		req_buf: [2048]u8
+		n, _ := net.recv_tcp(client_sock, req_buf[:])
+		req_str := string(req_buf[:n])
+		ws_key := ""
+		for line in strings.split_lines(req_str, context.temp_allocator) {
+			if strings.has_prefix(strings.to_lower(line, context.temp_allocator), "sec-websocket-key:") {
+				ws_key = strings.trim_space(line[len("sec-websocket-key:"):])
+				break
+			}
+		}
+		accept := http_pkg.ws_compute_accept(ws_key, context.temp_allocator)
+		resp := fmt.tprintf(
+			"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: %s\r\n\r\n",
+			accept,
+		)
+		_, _ = net.send_tcp(client_sock, transmute([]u8)resp)
+
+		// Read one masked client text frame (<126 bytes) and echo it unmasked.
+		hdr: [2]u8
+		if rn, _ := net.recv_tcp(client_sock, hdr[:]); rn < 2 { return }
+		plen := int(hdr[1] & 0x7F)
+		mask: [4]u8
+		_, _ = net.recv_tcp(client_sock, mask[:])
+		payload := make([]u8, plen, context.temp_allocator)
+		_, _ = net.recv_tcp(client_sock, payload)
+		for i in 0 ..< plen { payload[i] ~= mask[i % 4] }
+
+		reply := fmt.tprintf("echo:%s", string(payload))
+		frame := make([dynamic]u8, 0, 2 + len(reply), context.temp_allocator)
+		append(&frame, 0x81, u8(len(reply)))
+		append(&frame, ..transmute([]u8)reply)
+		_, _ = net.send_tcp(client_sock, frame[:])
+		// Keep socket open briefly until client closes.
+		tmp: [16]u8
+		_, _ = net.recv_tcp(client_sock, tmp[:])
+	})
+	srv.thr.data = &srv
+	thread.start(srv.thr)
+	defer {
+		net.close(srv.listener)
+		thread.join(srv.thr)
+		thread.destroy(srv.thr)
+	}
+
+	wake_count := 0
+	client: http_pkg.Client
+	http_pkg.client_init(&client, {
+		on_wake = proc(user: rawptr) {
+			sync.atomic_add(cast(^int)user, 1)
+		},
+		wake_user = &wake_count,
+	})
+	defer http_pkg.client_destroy(&client)
+
+	rt: luau.Runtime
+	testing.expect(t, luau.init(&rt, {modules = {ws(&client)}}))
+	defer luau.destroy(&rt)
+
+	logged := ""
+	rt.on_log = proc(_, msg: string, user: rawptr) {
+		out := cast(^string)user
+		delete(out^)
+		out^ = strings.clone(msg)
+	}
+	rt.log_user = &logged
+	defer delete(logged)
+
+	src := fmt.tprintf(`
+return {{
+	init = function() return {{ started = false, id = nil, status = "init" }} end,
+	frame = function(st)
+		if not st.started then
+			st.started = true
+			local _, derr = ws.connect("ws://blocked.example.com/ws", {{}})
+			assert(derr == "ws host denied by policy")
+			local id, err = ws.connect("ws://127.0.0.1:%d/echo", {{
+				on_open = function()
+					st.status = "open"
+					local ok, serr = ws.send(st.id, "ping")
+					assert(ok and serr == nil)
+				end,
+				on_message = function(data, is_bin)
+					assert(is_bin == false)
+					st.status = data
+					ws.close(st.id)
+				end,
+			}})
+			assert(id ~= nil and err == nil)
+			st.id = id
+		end
+		chiib.log(st.status)
+	end,
+}}
+`, srv.port)
+
+	mod_id, merr := luau.load_module(&rt, "ws_test.luau", src, {allowed_http_hosts = {"127.0.0.1"}})
+	testing.expectf(t, merr.kind == .None, "ws load error: %s", merr.message)
+
+	ctx: ui.Context
+	ui.keymap_init(&ctx)
+	defer ui.destroy_context(&ctx)
+
+	for i in 0 ..< 80 {
+		ui.begin_frame(&ctx, {400, 300}, 1, i64(i * 16))
+		ui.column(&ctx, ui.Options{width = ui.fill(), height = ui.fill()})
+		rerr := luau.render(&rt, &ctx, mod_id)
+		testing.expectf(t, rerr.kind == .None, "ws render error: %s", rerr.message)
+		ui.end(&ctx)
+		_ = ui.end_frame(&ctx)
+		if logged == "echo:ping" { break }
+		time.sleep(2 * time.Millisecond)
+	}
+	testing.expect_value(t, logged, "echo:ping")
+	testing.expect(t, sync.atomic_load(&wake_count) >= 2, "on_wake fired on open + message")
 }

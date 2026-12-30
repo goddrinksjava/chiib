@@ -4,6 +4,7 @@ import "core:fmt"
 import "core:mem"
 import "core:net"
 import "core:strings"
+import "core:sync"
 import "core:testing"
 import "core:thread"
 import "core:time"
@@ -333,4 +334,102 @@ test_http_gzip_streaming_retry_and_cookies :: proc(tst: ^testing.T) {
 	})
 	defer response_destroy(&r_st)
 	testing.expect(tst, e_st == .None && len(r_st.body) == 0 && string(acc[:]) == "got-cookie")
+}
+
+@(test)
+test_dispatcher_per_host_limit_wake_and_idle_shrink :: proc(tst: ^testing.T) {
+	Probe :: struct {
+		cur:   int,
+		peak:  int,
+		wakes: int,
+		mu:    sync.Mutex,
+	}
+	probe: Probe
+
+	Mock_Conn :: struct {
+		resp:   string,
+		offset: int,
+	}
+	mock_tr := Transport{
+		user = &probe,
+		dial = proc(user: rawptr, scheme, host: string, port: int, timeout_ms: i64) -> (Conn, Timings, Error) {
+			p := cast(^Probe)user
+			sync.mutex_lock(&p.mu)
+			p.cur += 1
+			if p.cur > p.peak { p.peak = p.cur }
+			sync.mutex_unlock(&p.mu)
+			time.sleep(15 * time.Millisecond)
+			mc := new(Mock_Conn)
+			mc.resp = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"
+			return Conn(mc), {}, .None
+		},
+		read = proc(user: rawptr, conn: Conn, buf: []u8, timeout_ms: i64) -> (int, Error) {
+			mc := cast(^Mock_Conn)conn
+			if mc.offset >= len(mc.resp) { return 0, .None }
+			n := copy(buf, mc.resp[mc.offset:])
+			mc.offset += n
+			return n, .None
+		},
+		write = proc(user: rawptr, conn: Conn, buf: []u8, timeout_ms: i64) -> (int, Error) {
+			return len(buf), .None
+		},
+		close = proc(user: rawptr, conn: Conn) {
+			p := cast(^Probe)user
+			sync.mutex_lock(&p.mu)
+			p.cur -= 1
+			sync.mutex_unlock(&p.mu)
+			free(cast(^Mock_Conn)conn)
+		},
+	}
+
+	c: Client
+	client_init(&c, Client_Config{
+		transport              = mock_tr,
+		max_requests           = 4,
+		max_requests_per_host  = 2,
+		worker_idle_timeout_ms = 40,
+		on_wake = proc(user: rawptr) {
+			p := cast(^Probe)user
+			sync.atomic_add(&p.wakes, 1)
+		},
+		wake_user = &probe,
+	})
+	defer client_destroy(&c)
+
+	// Starts with 0 worker threads (lazy spawn).
+	testing.expect_value(tst, client_dispatcher_stats(&c).worker_threads, 0)
+
+	// Launch 5 calls to the same host; max_requests_per_host=2 must hold.
+	calls: [5]^Call
+	for i in 0 ..< 5 {
+		calls[i] = call_start(&c, Request{method = .Get, url = "http://api.example.com/item"})
+	}
+	defer for call in calls { call_destroy(call) }
+
+	done_cnt := 0
+	for _ in 0 ..< 200 {
+		done_cnt = 0
+		for call in calls {
+			if sync.atomic_load(&call.done) { done_cnt += 1 }
+		}
+		if done_cnt == 5 { break }
+		time.sleep(2 * time.Millisecond)
+	}
+	testing.expect_value(tst, done_cnt, 5)
+	for call in calls {
+		res, err, ready := call_poll(call)
+		defer response_destroy(&res)
+		testing.expect(tst, ready && err == .None && res.status == 200 && response_text(&res) == "ok")
+	}
+
+	// Never exceeded max_requests_per_host == 2, and on_wake fired for all 5 jobs.
+	testing.expectf(tst, probe.peak <= 2 && probe.peak >= 1, "expected peak <= 2, got %d", probe.peak)
+	testing.expect(tst, sync.atomic_load(&probe.wakes) >= 5, "on_wake fired for completed jobs")
+
+	// Wait past worker_idle_timeout_ms (40ms) and verify workers shrink back to 0.
+	for _ in 0 ..< 60 {
+		if client_dispatcher_stats(&c).worker_threads == 0 { break }
+		time.sleep(5 * time.Millisecond)
+	}
+	testing.expect_value(tst, client_dispatcher_stats(&c).worker_threads, 0)
 }

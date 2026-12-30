@@ -4,7 +4,6 @@ import "core:c"
 import "core:fmt"
 import "core:strings"
 import "core:sync"
-import "core:thread"
 import http_pkg "chiib:http"
 import luau "chiib:luau"
 import plug "chiib:plugin"
@@ -24,6 +23,7 @@ Http_Completion :: struct {
 Http_State :: struct {
 	client:   ^http_pkg.Client,
 	mu:       sync.Mutex,
+	cond:     sync.Cond,
 	done:     [dynamic]Http_Completion,
 	inflight: int,
 }
@@ -43,7 +43,8 @@ Http_Job :: struct {
 }
 
 @(private = "file")
-http_worker :: proc(job: ^Http_Job) {
+http_worker :: proc(user: rawptr) {
+	job := cast(^Http_Job)user
 	rt := job.rt
 	st := job.state
 	alloc := rt.allocator
@@ -85,6 +86,7 @@ http_worker :: proc(job: ^Http_Job) {
 	sync.mutex_lock(&st.mu)
 	append(&st.done, comp)
 	if st.inflight > 0 { st.inflight -= 1 }
+	if st.inflight == 0 { sync.cond_broadcast(&st.cond) }
 	sync.mutex_unlock(&st.mu)
 }
 
@@ -184,10 +186,27 @@ l_http_request_raw :: proc "c" (L: ^luau.Lua_State) -> c.int {
 	st.inflight += 1
 	sync.mutex_unlock(&st.mu)
 
-	if rt.active_ctx != nil {
+	if !http_pkg.client_enqueue(st.client, url, http_worker, job) {
+		sync.mutex_lock(&st.mu)
+		if st.inflight > 0 { st.inflight -= 1 }
+		if st.inflight == 0 { sync.cond_broadcast(&st.cond) }
+		sync.mutex_unlock(&st.mu)
+		luau.unref(L, cb_ref)
+		delete(job.url, alloc)
+		delete(job.body, alloc)
+		for h in job.headers {
+			delete(h.name, alloc)
+			delete(h.value, alloc)
+		}
+		delete(job.headers, alloc)
+		free(job, alloc)
+		luau.pushboolean(L, 0)
+		luau.push_string(L, "http client is closed")
+		return 2
+	}
+	if rt.active_ctx != nil && st.client.on_wake == nil {
 		ui.wake(rt.active_ctx, rt.active_ctx.now_ms + 16)
 	}
-	thread.create_and_start_with_poly_data(job, http_worker, self_cleanup = true)
 	luau.pushboolean(L, 1)
 	luau.pushnil(L)
 	return 2
@@ -253,7 +272,7 @@ drain_http :: proc(rt: ^luau.Runtime, ctx: ^ui.Context, mod_id: luau.Module_Id, 
 	}
 	sync.mutex_unlock(&st.mu)
 
-	if inflight > 0 && ctx != nil {
+	if inflight > 0 && ctx != nil && (st.client == nil || st.client.on_wake == nil) {
 		ui.wake(ctx, ctx.now_ms + 16)
 	}
 
@@ -304,6 +323,9 @@ destroy_http :: proc(rt: ^luau.Runtime, user: rawptr) {
 	st := cast(^Http_State)user
 	if st == nil { return }
 	sync.mutex_lock(&st.mu)
+	for st.inflight > 0 {
+		sync.cond_wait(&st.cond, &st.mu)
+	}
 	for h in st.done {
 		if rt.L != nil && h.cb_ref != luau.LUA_NOREF { luau.unref(rt.L, h.cb_ref) }
 		delete(h.body, rt.allocator)

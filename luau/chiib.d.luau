@@ -1008,6 +1008,27 @@ declare http: {
 	post: (url: string, body: string, opts: HttpGetOpts?, cb: ((res: HttpResponse?, err: string?) -> ())?) -> (HttpResponse?, string?),
 }
 
+export type WsConnectOpts = {
+	headers: { [string]: string }?,
+	on_open: (() -> ())?,
+	on_message: ((data: string, is_binary: boolean) -> ())?,
+	on_close: (() -> ())?,
+	on_error: ((err: string) -> ())?,
+}
+
+declare ws: {
+	--- Opens a non-blocking WebSocket connection under the sandbox host policy; returns (handle, err).
+	connect: (url: string, opts: WsConnectOpts?) -> (number?, string?),
+	--- Sends a UTF-8 text frame on an open WebSocket; returns (ok, err).
+	send: (id: number, text: string) -> (boolean, string?),
+	--- Sends a binary frame on an open WebSocket; returns (ok, err).
+	send_binary: (id: number, data: string) -> (boolean, string?),
+	--- Closes an open WebSocket connection.
+	close: (id: number) -> boolean,
+	--- Reports whether a WebSocket handle is currently open.
+	is_open: (id: number) -> boolean,
+}
+
 declare task: {
 	--- Schedules a callback after a delay in milliseconds (state is preserved across reloads).
 	delay: <T>(ms: number, fn: (state: T) -> ()) -> (),

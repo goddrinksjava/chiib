@@ -19,8 +19,13 @@ Client_Config :: struct {
 	json_marshal:     Marshal_Proc,   // nil = default_json_marshal
 	json_unmarshal:   Unmarshal_Proc, // nil = default_json_unmarshal
 	codec_user:       rawptr,
-	observer:         Observer_Proc,
-	observer_user:    rawptr,
+	observer:               Observer_Proc,
+	observer_user:          rawptr,
+	max_requests:           int,       // <= 0 defaults to 64 (OkHttp default)
+	max_requests_per_host:  int,       // <= 0 defaults to 5 (OkHttp default)
+	worker_idle_timeout_ms: i64,       // <= 0 defaults to 60_000 ms (60s)
+	on_wake:                Wake_Proc, // optional UI-loop wake hook fired when an async job completes
+	wake_user:              rawptr,
 }
 
 // Client executes HTTP and WebSocket requests with shared configuration,
@@ -40,7 +45,10 @@ Client :: struct {
 	codec_user:       rawptr,
 	observer:         Observer_Proc,
 	observer_user:    rawptr,
+	on_wake:          Wake_Proc,
+	wake_user:        rawptr,
 	next_req_id:      u64, // accessed atomically
+	dispatcher:       Dispatcher,
 }
 
 // client_init initializes `c` with `cfg`. Call `client_destroy(&c)` when done.
@@ -65,11 +73,15 @@ client_init :: proc(c: ^Client, cfg: Client_Config = {}, allocator := context.al
 	c.codec_user = cfg.codec_user
 	c.observer = cfg.observer
 	c.observer_user = cfg.observer_user
+	c.on_wake = cfg.on_wake
+	c.wake_user = cfg.wake_user
+	dispatcher_init(&c.dispatcher, c, cfg, allocator)
 }
 
-// client_destroy frees all memory owned by `c`.
+// client_destroy joins all async dispatcher workers and frees all memory owned by `c`.
 client_destroy :: proc(c: ^Client) {
 	if c == nil { return }
+	dispatcher_destroy(&c.dispatcher)
 	if c.transport.destroy != nil {
 		c.transport.destroy(c.transport.user)
 	}
@@ -95,6 +107,16 @@ client_set_observer :: proc(c: ^Client, obs: Observer_Proc, user: rawptr = nil) 
 	if c == nil { return }
 	c.observer = obs
 	c.observer_user = user
+}
+
+// client_set_wake installs or clears the UI wake callback fired whenever an
+// asynchronous HTTP job finishes.
+client_set_wake :: proc(c: ^Client, on_wake: Wake_Proc, user: rawptr = nil) {
+	if c == nil { return }
+	sync.mutex_lock(&c.dispatcher.mu)
+	c.on_wake = on_wake
+	c.wake_user = user
+	sync.mutex_unlock(&c.dispatcher.mu)
 }
 
 @(private = "package")
