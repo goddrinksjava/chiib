@@ -84,7 +84,7 @@ local helper = require("../lib/helper")
 return {
 	globals_ok = function()
 		return plugin == nil and http == nil and task == nil and json == nil
-			and ui ~= nil and wdg ~= nil and _G.plugin == nil and _G.ui ~= nil
+			and ui ~= nil and wdg == nil and _G.plugin == nil and _G.ui ~= nil
 			and helper.val == 41
 	end,
 	call_allowed = function() return chiib.call("allowed") end,
@@ -253,7 +253,7 @@ test_call_export_with_ctx_and_scope_unwind :: proc(t: ^testing.T) {
 return {
 	draw = function(title)
 		ui.label(title, { key = ui.key("agent_lbl") })
-		if wdg.button(ui.key("agent_btn"), "Go", "primary") then end
+		ui.box({ key = ui.key("agent_btn"), width = ui.fixed(60), height = ui.fixed(28) })
 	end,
 	leak = function()
 		ui.open_column({ width = ui.fill(), height = ui.fill() })

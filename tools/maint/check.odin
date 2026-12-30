@@ -383,7 +383,7 @@ cmd_check :: proc(root: string, args: []string) -> int {
 		"app", "logging", "ui", "widgets", "widgets/material3", "hot", "render",
 		"text", "buffer", "images", "video", "audio", "audio/aaudio", "video/android",
 		"platform/android", "backends/software", "http", "http/inspect",
-		"icons/compiler", "plugin", "capabilities", "bindings", "storage", "luau",
+		"icons/compiler", "plugin", "capabilities", "bindings", "storage", "luau", "luau/std",
 	}
 	for pkg in base_tests {
 		append(&test_tasks, Test_Pkg_Task{pkg = pkg, tmpdir = tmpdir})

@@ -21,6 +21,7 @@ import inspect "chiib:inspect"
 import logging "chiib:logging"
 import remote "chiib:inspect/remote"
 import luau "chiib:luau"
+import luau_std "chiib:luau/std"
 import plug "chiib:plugin"
 import ui "chiib:ui"
 
@@ -41,6 +42,7 @@ setup :: proc(a: ^app.Context) {
 		remote.install(a, {app_name = "my_app", port = 0, dev_mode = true})
 	}
 	luau.install(a, {
+		modules = {luau_std.all()},
 		scripts = {
 			{name = "app.luau", source = INITIAL_LUAU},
 			// nested modules are resolved with require("./...") or require("@ns:path")

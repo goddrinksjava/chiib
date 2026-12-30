@@ -9,7 +9,6 @@ import "core:mem"
 import "core:strings"
 import app "chiib:app"
 import bind "chiib:bindings"
-import http "chiib:http"
 import plug "chiib:plugin"
 import ui "chiib:ui"
 
@@ -22,7 +21,7 @@ Install_Options :: struct {
 	default_frame_budget_us: u32,
 	plugins:                 ^plug.Registry, // default: app plugin.Registry service
 	bindings:                ^bind.Registry, // default: app bindings.Registry service
-	http_client:             ^http.Client,
+	modules:                 []Module_Installer,
 	resolve_image:           Image_Resolve_Proc,
 	image_user:              rawptr,
 	on_log:                  Log_Handler,
@@ -94,7 +93,7 @@ install :: proc(a: ^app.Context, opts: Install_Options = {}) -> ^Runtime {
 		default_frame_budget_us = opts.default_frame_budget_us,
 		plugins                 = plugins,
 		bindings                = bindings,
-		http_client             = opts.http_client,
+		modules                 = opts.modules,
 		on_log                  = log_trampoline,
 		log_user                = data,
 		resolve_image           = opts.resolve_image,

@@ -186,6 +186,16 @@ register_capability_bindings :: proc(rt: ^Runtime) {
 	createtable(L, 0, 2)
 	register_fn(L, "delay", l_task_delay)
 	setglobal(L, "task")
+	_ = eval_builtin_chunk(rt, "=chiib_task", `
+function task.spawn(fn, ...)
+	local co = coroutine.create(fn)
+	local ok, err = coroutine.resume(co, ...)
+	if not ok then
+		error(err, 0)
+	end
+	return co
+end
+`)
 
 	createtable(L, 0, 5)
 	register_fn(L, "log", l_chiib_log)

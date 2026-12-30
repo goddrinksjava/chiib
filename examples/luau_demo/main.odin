@@ -15,6 +15,7 @@ import inspect "chiib:inspect"
 import logging "chiib:logging"
 import remote "chiib:inspect/remote"
 import luau "chiib:luau"
+import luau_std "chiib:luau/std"
 import plug "chiib:plugin"
 import sh "chiib:shell"
 import ui "chiib:ui"
@@ -151,6 +152,7 @@ setup :: proc(a: ^app.Context) {
 	}
 	rt := luau.install(a, {
 		plugins = reg,
+		modules = {luau_std.all()},
 		scripts = scripts,
 		entry = "applet.luau",
 		sandbox = luau.Sandbox{policy = {

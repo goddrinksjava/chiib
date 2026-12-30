@@ -9,7 +9,6 @@ import "core:mem"
 import "core:strings"
 import plug "chiib:plugin"
 import ui "chiib:ui"
-import wdg "chiib:widgets"
 
 // Script_File is one Luau source file in a namespace. Names are canonical
 // POSIX-like relative paths (`"views/counter.luau"`).
@@ -1080,15 +1079,16 @@ call_export_internal :: proc(
 	rt.active_ctx = ctx
 	rt.host_context = context
 	ui_mark: ui.Scope_Mark
-	wdg_mark: wdg.Style_Scope_Mark
+	guard_marks: [8]Frame_Guard_Mark
+	guard_n := 0
 	if ctx != nil {
 		ui_mark = ui.scope_mark(ctx)
-		wdg_mark = wdg.style_scope_mark(ctx)
+		guard_n = save_frame_guards(rt, ctx, guard_marks[:])
 	}
 	defer {
 		if ctx != nil {
 			ui.scope_unwind(ctx, ui_mark)
-			wdg.style_scope_unwind(ctx, wdg_mark)
+			unwind_frame_guards(rt, ctx, guard_marks[:], guard_n)
 		}
 		rt.active_mod = prev_mod
 		rt.active_ctx = prev_ctx

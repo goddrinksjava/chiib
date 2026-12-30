@@ -11,8 +11,6 @@ import "core:log"
 import "core:mem"
 import ui "chiib:ui"
 import sh "chiib:shell"
-import vk_backend "chiib:backends/vulkan"
-import vk "vendor:vulkan"
 
 // HOT_ABI_VERSION guards host/DLL layout compatibility alongside ui_ctx_size.
 HOT_ABI_VERSION :: u32(8)
@@ -201,20 +199,4 @@ default_logger :: proc() -> log.Logger {
 		if active_api != nil { return active_api.default_logger }
 	}
 	return {}
-}
-
-// hydrate_vulkan reloads vendor:vulkan global proc pointers inside a hot DLL
-// from the host Backend's live instance and device so custom Gpu_Canvas code
-// can invoke vk.* directly.
-hydrate_vulkan :: proc(b: ^vk_backend.Backend) {
-	when #config(CHIIB_HOT, false) {
-		if b == nil { return }
-		if b.disp.GetInstanceProcAddr != nil && b.instance != nil {
-			vk.load_proc_addresses_global(rawptr(b.disp.GetInstanceProcAddr))
-			vk.load_proc_addresses_instance(b.instance)
-		}
-		if b.device != nil {
-			vk.load_proc_addresses_device(b.device)
-		}
-	}
 }

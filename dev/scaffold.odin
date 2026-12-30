@@ -598,6 +598,7 @@ import inspect "chiib:inspect"
 import logging "chiib:logging"
 import remote "chiib:inspect/remote"
 import luau "chiib:luau"
+import luau_std "chiib:luau/std"
 import sh "chiib:shell"
 import ui "chiib:ui"
 import wdg "chiib:widgets"
@@ -617,6 +618,7 @@ setup :: proc(a: ^app.Context) {{
 		remote.install(a, {{app_name = "%s", port = 0, dev_mode = true}})
 	}}
 	luau.install(a, {{
+		modules = {{luau_std.all()}},
 		scripts = SCRIPTS,
 		entry = "app.luau",
 		on_log = on_luau_log,

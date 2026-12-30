@@ -5,13 +5,9 @@ import "core:c"
 import "core:fmt"
 import "core:mem"
 import "core:strings"
-import "core:sync"
 import bind "chiib:bindings"
-import http "chiib:http"
 import plug "chiib:plugin"
 import ui "chiib:ui"
-import wdg "chiib:widgets"
-import pm "chiib:platform/mobile"
 
 // Error_Kind classifies Luau compilation, execution, budget, and policy errors.
 Error_Kind :: enum u8 {
@@ -88,6 +84,40 @@ Module_Slot :: struct {
 // for `ui.image(key, src, opts)` in Luau. Returns `ok = false` while loading.
 Image_Resolve_Proc :: proc(src: string, user: rawptr) -> (tex: ui.Texture_Id, w, h: i32, ok: bool)
 
+// Module_Installer mounts an optional Luau global library (such as `wdg`,
+// `material3`, `platform`, or `http` from `chiib:luau/std`) onto a Runtime
+// during `init`, before the global table is sandboxed.
+Module_Installer :: struct {
+	install: proc(rt: ^Runtime, user: rawptr),
+	user:    rawptr,
+}
+
+// Frame_Guard_Mark is an opaque stack-allocated token returned by
+// `Frame_Guard.mark` and passed back to `Frame_Guard.unwind`.
+Frame_Guard_Mark :: [4]uintptr
+
+// Frame_Guard saves and unwinds external ambient scope state (such as widget
+// style scopes) around Luau frame execution and exported calls.
+Frame_Guard :: struct {
+	mark:   proc(ctx: ^ui.Context, user: rawptr) -> Frame_Guard_Mark,
+	unwind: proc(ctx: ^ui.Context, mark: Frame_Guard_Mark, user: rawptr),
+	user:   rawptr,
+}
+
+// Drain_Hook runs before each frame for an active module to deliver background
+// completions (e.g. async HTTP callbacks). Return ok == false on a Lua error.
+Drain_Hook :: struct {
+	drain: proc(rt: ^Runtime, ctx: ^ui.Context, mod_id: Module_Id, generation: u32, budget_us: u32, user: rawptr) -> (ok: bool, kind: Error_Kind, msg: string),
+	user:  rawptr,
+}
+
+// Destroy_Hook runs during `destroy` before `close(rt.L)` so optional modules
+// can unref Lua callbacks and free module-owned state.
+Destroy_Hook :: struct {
+	destroy: proc(rt: ^Runtime, user: rawptr),
+	user:    rawptr,
+}
+
 // Config configures a Luau `Runtime`. Zero values pick safe defaults
 // (16 MiB memory cap, 16 ms default per-frame CPU budget).
 Config :: struct {
@@ -96,7 +126,7 @@ Config :: struct {
 	plugins:                 ^plug.Registry,
 	bindings:                ^bind.Registry,
 	builtin_bindings:        bind.Registry,
-	http_client:             ^http.Client,
+	modules:                 []Module_Installer,
 	on_log:                  Log_Proc,
 	log_user:                rawptr,
 	resolve_image:           Image_Resolve_Proc,
@@ -111,7 +141,6 @@ Runtime :: struct {
 	plugins:                 ^plug.Registry,
 	bindings:                ^bind.Registry,
 	builtin_bindings:        bind.Registry,
-	http_client:             ^http.Client,
 	on_log:                  Log_Proc,
 	log_user:                rawptr,
 	resolve_image:           Image_Resolve_Proc,
@@ -128,15 +157,14 @@ Runtime :: struct {
 	timers:       [dynamic]Timer_Entry,
 	loc_intern:   map[string]bool, // stable Lua source/procedure strings for Source_Code_Location
 
-	http_mu:       sync.Mutex,
-	http_done:     [dynamic]Http_Completion,
-	http_inflight: int,
+	frame_guards:  [dynamic]Frame_Guard,
+	drain_hooks:   [dynamic]Drain_Hook,
+	destroy_hooks: [dynamic]Destroy_Hook,
 
 	// Transient widget states owned per-key via shared chiib:bindings.State_Store.
 	states:       bind.State_Store,
 	vlists:       map[u64]ui.VList_State,
 	vgrids:       map[u64]ui.VGrid_State,
-	mob_nav:      pm.Nav_Stack,
 
 	// Bound only during render / module load so C callbacks can reach context.
 	active_ctx:   ^ui.Context,
@@ -328,7 +356,8 @@ return s
 `
 
 // init initializes a Luau `Runtime` with the given `cfg` and registers built-in
-// `ui`, `wdg`, `plugin`, `json`, `task`, and `chiib` libraries.
+// `ui`, `plugin`, `json`, `task`, and `chiib` libraries, plus any opt-in
+// `cfg.modules` (such as `chiib:luau/std`).
 init :: proc(rt: ^Runtime, cfg: Config = {}, allocator := context.allocator) -> bool {
 	rt.allocator = allocator
 	rt.host_context = context
@@ -336,7 +365,6 @@ init :: proc(rt: ^Runtime, cfg: Config = {}, allocator := context.allocator) -> 
 	rt.plugins = cfg.plugins
 	rt.bindings = cfg.bindings
 	bind.registry_init(&rt.builtin_bindings, rt.allocator)
-	rt.http_client = cfg.http_client
 	rt.on_log = cfg.on_log
 	rt.log_user = cfg.log_user
 	rt.resolve_image = cfg.resolve_image
@@ -347,11 +375,12 @@ init :: proc(rt: ^Runtime, cfg: Config = {}, allocator := context.allocator) -> 
 	rt.custom_procs = make(map[string]Custom_Proc_Entry, 8, allocator)
 	rt.loc_intern = make(map[string]bool, 8, allocator)
 	rt.timers = make([dynamic]Timer_Entry, 0, 8, allocator)
-	rt.http_done = make([dynamic]Http_Completion, 0, 8, allocator)
+	rt.frame_guards = make([dynamic]Frame_Guard, 0, 4, allocator)
+	rt.drain_hooks = make([dynamic]Drain_Hook, 0, 4, allocator)
+	rt.destroy_hooks = make([dynamic]Destroy_Hook, 0, 4, allocator)
 	bind.state_store_init(&rt.states, allocator)
 	rt.vlists = make(map[u64]ui.VList_State, 4, allocator)
 	rt.vgrids = make(map[u64]ui.VGrid_State, 4, allocator)
-	pm.nav_stack_init(&rt.mob_nav, "home", allocator)
 
 	max_mem := cfg.max_memory_bytes > 0 ? cfg.max_memory_bytes : 16 * 1024 * 1024
 	rt.L = open(c.size_t(max_mem))
@@ -359,12 +388,12 @@ init :: proc(rt: ^Runtime, cfg: Config = {}, allocator := context.allocator) -> 
 	set_app_userdata(rt.L, rt)
 
 	register_ui_bindings(rt)
-	register_widget_bindings(rt)
-	register_material3_bindings(rt)
 	register_capability_bindings(rt)
-	register_http_bindings(rt)
 	register_binding_modules(rt)
 	install_schema_library(rt)
+	for m in cfg.modules {
+		if m.install != nil { m.install(rt, m.user) }
+	}
 	sandbox(rt.L)
 	return true
 }
@@ -372,6 +401,13 @@ init :: proc(rt: ^Runtime, cfg: Config = {}, allocator := context.allocator) -> 
 // destroy frees the Luau VM, all loaded modules, timers, and transient widget states.
 destroy :: proc(rt: ^Runtime) {
 	if rt == nil { return }
+	for i := len(rt.destroy_hooks) - 1; i >= 0; i -= 1 {
+		h := rt.destroy_hooks[i]
+		if h.destroy != nil { h.destroy(rt, h.user) }
+	}
+	delete(rt.destroy_hooks)
+	delete(rt.drain_hooks)
+	delete(rt.frame_guards)
 	for m in rt.modules {
 		destroy_module_slot(rt, m)
 	}
@@ -384,14 +420,6 @@ destroy :: proc(rt: ^Runtime) {
 		if rt.L != nil && t.fn_ref != LUA_NOREF { unref(rt.L, t.fn_ref) }
 	}
 	delete(rt.timers)
-	sync.mutex_lock(&rt.http_mu)
-	for h in rt.http_done {
-		if rt.L != nil && h.cb_ref != LUA_NOREF { unref(rt.L, h.cb_ref) }
-		delete(h.body, rt.allocator)
-		delete(h.err_msg, rt.allocator)
-	}
-	delete(rt.http_done)
-	sync.mutex_unlock(&rt.http_mu)
 	for k in rt.custom_procs { delete(k, rt.allocator) }
 	delete(rt.custom_procs)
 	for k in rt.loc_intern { delete(k, rt.allocator) }
@@ -401,10 +429,65 @@ destroy :: proc(rt: ^Runtime) {
 	for _, &vl in rt.vlists { ui.vlist_free(&vl) }
 	delete(rt.vlists)
 	delete(rt.vgrids)
-	pm.nav_stack_destroy(&rt.mob_nav)
 	if rt.L != nil {
 		close(rt.L)
 		rt.L = nil
+	}
+}
+
+// add_frame_guard registers an external scope guard unwound around Luau frames.
+add_frame_guard :: proc(rt: ^Runtime, guard: Frame_Guard) {
+	if rt == nil || guard.mark == nil || guard.unwind == nil { return }
+	append(&rt.frame_guards, guard)
+}
+
+// add_drain_hook registers a per-frame completion drain hook for optional modules.
+add_drain_hook :: proc(rt: ^Runtime, hook: Drain_Hook) {
+	if rt == nil || hook.drain == nil { return }
+	append(&rt.drain_hooks, hook)
+}
+
+// add_destroy_hook registers a teardown hook invoked before `close(rt.L)`.
+add_destroy_hook :: proc(rt: ^Runtime, hook: Destroy_Hook) {
+	if rt == nil || hook.destroy == nil { return }
+	append(&rt.destroy_hooks, hook)
+}
+
+// eval_builtin_chunk compiles and executes a trusted Luau helper chunk during
+// module installation (before `sandbox`).
+eval_builtin_chunk :: proc(rt: ^Runtime, chunk_name: cstring, src: string) -> bool {
+	if rt == nil || rt.L == nil { return false }
+	L := rt.L
+	bc_len: c.size_t = 0
+	bc := compile(raw_data(src), c.size_t(len(src)), 2, &bc_len)
+	if bc == nil { return false }
+	defer free_bytecode(bc)
+	if load(L, chunk_name, bc, bc_len, 0) != LUA_OK {
+		lua_pop(L, 1)
+		return false
+	}
+	if pcall(L, 0, 0) != LUA_OK {
+		lua_pop(L, 1)
+		return false
+	}
+	return true
+}
+
+@(private)
+save_frame_guards :: proc(rt: ^Runtime, ctx: ^ui.Context, marks: []Frame_Guard_Mark) -> int {
+	if rt == nil || ctx == nil { return 0 }
+	n := min(len(rt.frame_guards), len(marks))
+	for i in 0 ..< n {
+		marks[i] = rt.frame_guards[i].mark(ctx, rt.frame_guards[i].user)
+	}
+	return n
+}
+
+@(private)
+unwind_frame_guards :: proc(rt: ^Runtime, ctx: ^ui.Context, marks: []Frame_Guard_Mark, count: int) {
+	if rt == nil || ctx == nil { return }
+	for i := count - 1; i >= 0; i -= 1 {
+		rt.frame_guards[i].unwind(ctx, marks[i], rt.frame_guards[i].user)
 	}
 }
 
@@ -919,7 +1002,8 @@ render :: proc(rt: ^Runtime, ctx: ^ui.Context, id: Module_Id, action: Error_Acti
 	budget := m.policy.frame_cpu_budget_us > 0 ? m.policy.frame_cpu_budget_us : rt.default_frame_budget_us
 
 	ui_mark := ui.scope_mark(ctx)
-	wdg_mark := wdg.style_scope_mark(ctx)
+	guard_marks: [8]Frame_Guard_Mark
+	guard_n := save_frame_guards(rt, ctx, guard_marks[:])
 
 	prev_ctx := rt.active_ctx
 	prev_mod := rt.active_mod
@@ -953,7 +1037,7 @@ render :: proc(rt: ^Runtime, ctx: ^ui.Context, id: Module_Id, action: Error_Acti
 				msg := strings.clone(lua_to_str(L, -1), context.temp_allocator)
 				lua_pop(L, 1)
 				ui.scope_unwind(ctx, ui_mark)
-				wdg.style_scope_unwind(ctx, wdg_mark)
+				unwind_frame_guards(rt, ctx, guard_marks[:], guard_n)
 				err := set_module_error(rt, m, kind, msg)
 				if action == .Panic { panic(err.message) }
 				return err
@@ -966,13 +1050,15 @@ render :: proc(rt: ^Runtime, ctx: ^ui.Context, id: Module_Id, action: Error_Acti
 		ui.wake(ctx, next_wake)
 	}
 
-	// Drain completed background HTTP requests for this module.
-	if h_ok, h_kind, h_msg := drain_http_completions(rt, ctx, m, budget); !h_ok {
-		ui.scope_unwind(ctx, ui_mark)
-		wdg.style_scope_unwind(ctx, wdg_mark)
-		err := set_module_error(rt, m, h_kind, h_msg)
-		if action == .Panic { panic(err.message) }
-		return err
+	// Drain optional module background completions (e.g. HTTP).
+	for dh in rt.drain_hooks {
+		if h_ok, h_kind, h_msg := dh.drain(rt, ctx, m.id, m.generation, budget, dh.user); !h_ok {
+			ui.scope_unwind(ctx, ui_mark)
+			unwind_frame_guards(rt, ctx, guard_marks[:], guard_n)
+			err := set_module_error(rt, m, h_kind, h_msg)
+			if action == .Panic { panic(err.message) }
+			return err
+		}
 	}
 
 	// Invoke frame(state).
@@ -988,7 +1074,7 @@ render :: proc(rt: ^Runtime, ctx: ^ui.Context, id: Module_Id, action: Error_Acti
 		msg := strings.clone(lua_to_str(L, -1), context.temp_allocator)
 		lua_pop(L, 1)
 		ui.scope_unwind(ctx, ui_mark)
-		wdg.style_scope_unwind(ctx, wdg_mark)
+		unwind_frame_guards(rt, ctx, guard_marks[:], guard_n)
 		err := set_module_error(rt, m, kind, msg)
 		if action == .Panic { panic(err.message) }
 		return err
@@ -996,7 +1082,7 @@ render :: proc(rt: ^Runtime, ctx: ^ui.Context, id: Module_Id, action: Error_Acti
 
 	// Unwind any scopes accidentally left open by a non-throwing script.
 	ui.scope_unwind(ctx, ui_mark)
-	wdg.style_scope_unwind(ctx, wdg_mark)
+	unwind_frame_guards(rt, ctx, guard_marks[:], guard_n)
 
 	gc_step(L, 4)
 	m.last_error = {}
@@ -1008,6 +1094,64 @@ module_last_error :: proc(rt: ^Runtime, id: Module_Id) -> Error {
 	m := find_module(rt, id)
 	if m == nil { return {} }
 	return m.last_error
+}
+
+// runtime_from_lua returns the Runtime owning `L` (nil if unbound).
+runtime_from_lua :: #force_inline proc(L: ^Lua_State) -> ^Runtime {
+	return get_runtime(L)
+}
+
+// active_module_info returns the currently executing module's id, generation,
+// and policy (ok == false outside module execution).
+active_module_info :: proc(rt: ^Runtime) -> (id: Module_Id, generation: u32, policy: ^plug.Policy, ok: bool) {
+	if rt == nil || rt.active_mod == nil { return 0, 0, nil, false }
+	return rt.active_mod.id, rt.active_mod.generation, &rt.active_mod.policy, true
+}
+
+// require_active_ui returns the active Runtime and ui.Context, or raises a
+// Luau error if called outside `frame(state)`.
+require_active_ui :: proc(L: ^Lua_State) -> (^Runtime, ^ui.Context) {
+	return require_active_ctx(L)
+}
+
+// odin_context recovers the host Odin context inside a C-ABI Lua_CFunction.
+odin_context :: #force_inline proc "contextless" (L: ^Lua_State) -> runtime.Context {
+	return odin_ctx_for_c(L)
+}
+
+// stack_string reads a Luau string at stack index `idx` (empty if not string).
+stack_string :: proc(L: ^Lua_State, idx: c.int) -> string {
+	return lua_to_str(L, idx)
+}
+
+// push_string pushes an Odin string onto the Luau stack.
+push_string :: proc(L: ^Lua_State, s: string) {
+	lua_push_str(L, s)
+}
+
+// pop removes `n` values from the top of the Luau stack.
+pop :: proc(L: ^Lua_State, n: c.int = 1) {
+	lua_pop(L, n)
+}
+
+// raise throws a Luau runtime error with `msg`.
+raise :: proc(L: ^Lua_State, msg: string) -> ! {
+	lua_raise(L, msg)
+}
+
+// stack_key reads a widget key at stack index `idx` or raises a Luau error.
+stack_key :: proc(L: ^Lua_State, idx: c.int, ctx: ^ui.Context) -> u64 {
+	return lua_key(L, idx, ctx)
+}
+
+// classify_pcall_error maps a non-LUA_OK pcall status and top-of-stack error
+// value into `(Error_Kind, message)` (cloned with `context.temp_allocator`)
+// and pops the error value.
+classify_pcall_error :: proc(L: ^Lua_State, status: c.int) -> (Error_Kind, string) {
+	kind := classify_lua_error(L, status)
+	msg := strings.clone(lua_to_str(L, -1), context.temp_allocator)
+	lua_pop(L, 1)
+	return kind, msg
 }
 
 @(private)

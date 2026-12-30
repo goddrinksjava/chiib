@@ -153,6 +153,7 @@ setup :: proc(a: ^app.Context) {
 		remote.install(a, {app_name = "my_app", port = 0, dev_mode = true})
 	}
 	luau.install(a, {
+		modules = {luau_std.all()}, // opt-in wdg, material3, platform, http
 		scripts = SCRIPTS,
 		entry = "app.luau",
 		on_log = on_luau_log,

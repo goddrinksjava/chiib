@@ -460,6 +460,17 @@ mount_binding_module_into_table :: proc(L: ^Lua_State, mod: ^bind.Module) {
 	}
 }
 
+// mount_binding_module mounts `mod` as a global Luau table named `mod.name`.
+// Must be called during `init` (via a `Module_Installer`), before `sandbox`.
+mount_binding_module :: proc(rt: ^Runtime, mod: ^bind.Module) {
+	if rt == nil || rt.L == nil || mod == nil { return }
+	L := rt.L
+	createtable(L, 0, c.int(len(mod.procs) + len(mod.scopes) + len(mod.values)))
+	mount_binding_module_into_table(L, mod)
+	mname := strings.clone_to_cstring(mod.name, context.temp_allocator)
+	setglobal(L, mname)
+}
+
 @(private)
 register_binding_modules :: proc(rt: ^Runtime) {
 	if rt == nil || rt.L == nil || rt.bindings == nil { return }
