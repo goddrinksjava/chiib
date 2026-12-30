@@ -168,6 +168,36 @@ emit_registry_json :: proc(reg: ^Registry, allocator := context.allocator) -> (s
 	return string(bytes), true
 }
 
+// emit_module_luau_block emits a single `declare <mod.name>: { ... }` block
+// from `mod` for splicing into `chiib.d.luau`.
+emit_module_luau_block :: proc(sb: ^strings.Builder, mod: ^API_Module_IR) {
+	if mod == nil { return }
+	fmt.sbprintf(sb, "declare %s: {{\n", mod.name)
+	for p in mod.procs {
+		if len(p.doc) > 0 { fmt.sbprintf(sb, "\t--- %s\n", p.doc) }
+		fmt.sbprintf(sb, "\t%s: (", p.name)
+		for a, i in p.params {
+			if i > 0 { strings.write_string(sb, ", ") }
+			fmt.sbprintf(sb, "%s: %s", a.name, a.type)
+		}
+		strings.write_string(sb, ") -> ")
+		if len(p.returns) == 0 {
+			strings.write_string(sb, "()")
+		} else if len(p.returns) == 1 {
+			strings.write_string(sb, p.returns[0].type)
+		} else {
+			strings.write_byte(sb, '(')
+			for r, i in p.returns {
+				if i > 0 { strings.write_string(sb, ", ") }
+				strings.write_string(sb, r.type)
+			}
+			strings.write_byte(sb, ')')
+		}
+		strings.write_string(sb, ",\n")
+	}
+	strings.write_string(sb, "}")
+}
+
 // emit_defs_from_api_ir emits `.d.luau` or `.d.ts` declarations directly from
 // a parsed `API_IR` (enabling external tools to project any target language
 // solely from `api.json`).

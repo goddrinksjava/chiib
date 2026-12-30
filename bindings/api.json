@@ -7,91 +7,519 @@
       "procs": [
         {
           "name": "button",
-          "doc": "Standard button."
+          "doc": "Standard button.",
+          "params": [
+            {
+              "name": "key",
+              "type": "Key"
+            },
+            {
+              "name": "label",
+              "type": "string"
+            },
+            {
+              "name": "variant",
+              "type": "ButtonVariant?"
+            },
+            {
+              "name": "style",
+              "type": "{ [string]: any }?"
+            }
+          ],
+          "returns": [
+            {
+              "name": "r0",
+              "type": "boolean"
+            }
+          ]
         },
         {
           "name": "icon",
-          "doc": "Lucide vector icon."
+          "doc": "Lucide vector icon.",
+          "params": [
+            {
+              "name": "name",
+              "type": "string"
+            },
+            {
+              "name": "size_dp",
+              "type": "number?"
+            },
+            {
+              "name": "color",
+              "type": "PackedColor?"
+            }
+          ]
         },
         {
           "name": "icon_button",
-          "doc": "Icon button."
+          "doc": "Icon button.",
+          "params": [
+            {
+              "name": "key",
+              "type": "Key"
+            },
+            {
+              "name": "icon_name",
+              "type": "string"
+            },
+            {
+              "name": "opts",
+              "type": "IconButtonOpts?"
+            }
+          ],
+          "returns": [
+            {
+              "name": "r0",
+              "type": "boolean"
+            }
+          ]
         },
         {
           "name": "checkbox",
-          "doc": "Checkbox."
+          "doc": "Checkbox.",
+          "params": [
+            {
+              "name": "key",
+              "type": "Key"
+            },
+            {
+              "name": "label",
+              "type": "string"
+            },
+            {
+              "name": "value",
+              "type": "boolean"
+            },
+            {
+              "name": "style",
+              "type": "{ [string]: any }?"
+            }
+          ],
+          "returns": [
+            {
+              "name": "r0",
+              "type": "boolean"
+            },
+            {
+              "name": "r1",
+              "type": "boolean"
+            }
+          ]
         },
         {
           "name": "toggle",
-          "doc": "Toggle switch."
+          "doc": "Toggle switch.",
+          "params": [
+            {
+              "name": "key",
+              "type": "Key"
+            },
+            {
+              "name": "label",
+              "type": "string"
+            },
+            {
+              "name": "value",
+              "type": "boolean"
+            },
+            {
+              "name": "style",
+              "type": "{ [string]: any }?"
+            }
+          ],
+          "returns": [
+            {
+              "name": "r0",
+              "type": "boolean"
+            },
+            {
+              "name": "r1",
+              "type": "boolean"
+            }
+          ]
         },
         {
           "name": "radio",
-          "doc": "Radio button."
+          "doc": "Radio button.",
+          "params": [
+            {
+              "name": "key",
+              "type": "Key"
+            },
+            {
+              "name": "label",
+              "type": "string"
+            },
+            {
+              "name": "selected",
+              "type": "boolean"
+            },
+            {
+              "name": "style",
+              "type": "{ [string]: any }?"
+            }
+          ],
+          "returns": [
+            {
+              "name": "r0",
+              "type": "boolean"
+            }
+          ]
         },
         {
           "name": "chip",
-          "doc": "Toggleable chip."
+          "doc": "Toggleable chip.",
+          "params": [
+            {
+              "name": "key",
+              "type": "Key"
+            },
+            {
+              "name": "label",
+              "type": "string"
+            },
+            {
+              "name": "active",
+              "type": "boolean"
+            },
+            {
+              "name": "style",
+              "type": "{ [string]: any }?"
+            }
+          ],
+          "returns": [
+            {
+              "name": "r0",
+              "type": "boolean"
+            }
+          ]
         },
         {
           "name": "slider",
-          "doc": "Horizontal slider."
+          "doc": "Horizontal slider.",
+          "params": [
+            {
+              "name": "key",
+              "type": "Key"
+            },
+            {
+              "name": "value",
+              "type": "number"
+            },
+            {
+              "name": "min",
+              "type": "number"
+            },
+            {
+              "name": "max",
+              "type": "number"
+            },
+            {
+              "name": "opts",
+              "type": "{ [string]: any }?"
+            },
+            {
+              "name": "style",
+              "type": "{ [string]: any }?"
+            }
+          ],
+          "returns": [
+            {
+              "name": "r0",
+              "type": "number"
+            },
+            {
+              "name": "r1",
+              "type": "boolean"
+            }
+          ]
         },
         {
           "name": "number_input",
-          "doc": "Numeric stepper/input."
+          "doc": "Numeric stepper/input.",
+          "params": [
+            {
+              "name": "key",
+              "type": "Key"
+            },
+            {
+              "name": "value",
+              "type": "number"
+            },
+            {
+              "name": "opts",
+              "type": "{ [string]: any }?"
+            }
+          ],
+          "returns": [
+            {
+              "name": "r0",
+              "type": "number"
+            },
+            {
+              "name": "r1",
+              "type": "boolean"
+            }
+          ]
         },
         {
           "name": "text_input",
-          "doc": "Text input with optional on_filter."
+          "doc": "Text input with optional on_filter.",
+          "params": [
+            {
+              "name": "key",
+              "type": "Key"
+            },
+            {
+              "name": "value",
+              "type": "string"
+            },
+            {
+              "name": "opts",
+              "type": "TextInputOpts?"
+            }
+          ],
+          "returns": [
+            {
+              "name": "r0",
+              "type": "string"
+            },
+            {
+              "name": "r1",
+              "type": "boolean"
+            },
+            {
+              "name": "r2",
+              "type": "boolean"
+            }
+          ]
         },
         {
           "name": "filter_digits",
-          "doc": "Built-in digits text filter."
+          "doc": "Built-in digits text filter.",
+          "params": [
+            {
+              "name": "old_text",
+              "type": "string"
+            },
+            {
+              "name": "proposed",
+              "type": "string"
+            }
+          ],
+          "returns": [
+            {
+              "name": "r0",
+              "type": "boolean"
+            }
+          ]
         },
         {
           "name": "filter_int",
-          "doc": "Built-in integer text filter."
+          "doc": "Built-in integer text filter.",
+          "params": [
+            {
+              "name": "old_text",
+              "type": "string"
+            },
+            {
+              "name": "proposed",
+              "type": "string"
+            }
+          ],
+          "returns": [
+            {
+              "name": "r0",
+              "type": "boolean"
+            }
+          ]
         },
         {
           "name": "filter_decimal",
-          "doc": "Built-in decimal text filter."
+          "doc": "Built-in decimal text filter.",
+          "params": [
+            {
+              "name": "old_text",
+              "type": "string"
+            },
+            {
+              "name": "proposed",
+              "type": "string"
+            },
+            {
+              "name": "max_decimals",
+              "type": "number?"
+            }
+          ],
+          "returns": [
+            {
+              "name": "r0",
+              "type": "boolean"
+            }
+          ]
         },
         {
           "name": "filter_uppercase",
-          "doc": "Built-in uppercase text filter."
+          "doc": "Built-in uppercase text filter.",
+          "params": [
+            {
+              "name": "old_text",
+              "type": "string"
+            },
+            {
+              "name": "proposed",
+              "type": "string"
+            }
+          ],
+          "returns": [
+            {
+              "name": "r0",
+              "type": "string"
+            }
+          ]
         },
         {
           "name": "text",
-          "doc": "Themed text."
+          "doc": "Themed text.",
+          "params": [
+            {
+              "name": "content",
+              "type": "string"
+            },
+            {
+              "name": "role",
+              "type": "TextRole?"
+            },
+            {
+              "name": "opts",
+              "type": "TextOptions?"
+            }
+          ]
         },
         {
           "name": "badge",
-          "doc": "Status badge."
+          "doc": "Status badge.",
+          "params": [
+            {
+              "name": "content",
+              "type": "string"
+            },
+            {
+              "name": "tone",
+              "type": "BadgeTone?"
+            },
+            {
+              "name": "style",
+              "type": "{ [string]: any }?"
+            }
+          ]
         },
         {
           "name": "kbd",
-          "doc": "Keyboard shortcut keycap."
+          "doc": "Keyboard shortcut keycap.",
+          "params": [
+            {
+              "name": "shortcut",
+              "type": "string"
+            },
+            {
+              "name": "style",
+              "type": "{ [string]: any }?"
+            }
+          ]
         },
         {
           "name": "kv_row",
-          "doc": "Key-value display row."
+          "doc": "Key-value display row.",
+          "params": [
+            {
+              "name": "key",
+              "type": "Key"
+            },
+            {
+              "name": "label",
+              "type": "string"
+            },
+            {
+              "name": "value",
+              "type": "string"
+            },
+            {
+              "name": "opts",
+              "type": "{ [string]: any }?"
+            }
+          ]
         },
         {
           "name": "divider",
-          "doc": "Horizontal or vertical divider."
+          "doc": "Horizontal or vertical divider.",
+          "params": [
+            {
+              "name": "vertical",
+              "type": "boolean?"
+            },
+            {
+              "name": "style",
+              "type": "{ [string]: any }?"
+            }
+          ]
         },
         {
           "name": "progress",
-          "doc": "Linear progress bar."
+          "doc": "Linear progress bar.",
+          "params": [
+            {
+              "name": "key",
+              "type": "Key"
+            },
+            {
+              "name": "fraction",
+              "type": "number"
+            },
+            {
+              "name": "style",
+              "type": "{ [string]: any }?"
+            }
+          ]
         },
         {
           "name": "spinner",
-          "doc": "Indeterminate spinner."
+          "doc": "Indeterminate spinner.",
+          "params": [
+            {
+              "name": "key",
+              "type": "Key"
+            },
+            {
+              "name": "size_dp",
+              "type": "number?"
+            },
+            {
+              "name": "style",
+              "type": "{ [string]: any }?"
+            }
+          ]
         },
         {
           "name": "list_row",
-          "doc": "Selectable list row."
+          "doc": "Selectable list row.",
+          "params": [
+            {
+              "name": "key",
+              "type": "Key"
+            },
+            {
+              "name": "opts",
+              "type": "ListRowOpts"
+            }
+          ],
+          "returns": [
+            {
+              "name": "r0",
+              "type": "boolean"
+            }
+          ]
         },
         {
           "name": "segmented",
@@ -99,16 +527,30 @@
           "params": [
             {
               "name": "key",
-              "type": "number"
+              "type": "Key"
             },
             {
               "name": "items",
-              "type": "any"
+              "type": "{ SegmentedItem }"
             },
             {
               "name": "selected",
               "type": "number",
               "role": "index"
+            },
+            {
+              "name": "style",
+              "type": "{ [string]: any }?"
+            }
+          ],
+          "returns": [
+            {
+              "name": "r0",
+              "type": "number"
+            },
+            {
+              "name": "r1",
+              "type": "boolean"
             }
           ]
         },
@@ -118,16 +560,34 @@
           "params": [
             {
               "name": "key",
-              "type": "number"
+              "type": "Key"
             },
             {
               "name": "items",
-              "type": "any"
+              "type": "{ TabItem }"
             },
             {
               "name": "active",
               "type": "number",
               "role": "index"
+            },
+            {
+              "name": "variant",
+              "type": "TabVariant?"
+            },
+            {
+              "name": "style",
+              "type": "{ [string]: any }?"
+            }
+          ],
+          "returns": [
+            {
+              "name": "r0",
+              "type": "number"
+            },
+            {
+              "name": "r1",
+              "type": "boolean"
             }
           ]
         },
@@ -137,162 +597,618 @@
           "params": [
             {
               "name": "key",
-              "type": "number"
+              "type": "Key"
             },
             {
               "name": "options",
-              "type": "any"
+              "type": "{ ComboOption }"
             },
             {
               "name": "selected",
               "type": "number",
               "role": "index"
+            },
+            {
+              "name": "opts",
+              "type": "{ [string]: any }?"
+            },
+            {
+              "name": "style",
+              "type": "{ [string]: any }?"
+            }
+          ],
+          "returns": [
+            {
+              "name": "r0",
+              "type": "number"
+            },
+            {
+              "name": "r1",
+              "type": "boolean"
             }
           ]
         },
         {
           "name": "sparkline",
-          "doc": "Inline sparkline chart."
+          "doc": "Inline sparkline chart.",
+          "params": [
+            {
+              "name": "key",
+              "type": "Key"
+            },
+            {
+              "name": "values",
+              "type": "{ number }"
+            },
+            {
+              "name": "opts",
+              "type": "{ [string]: any }?"
+            }
+          ]
         },
         {
           "name": "card",
-          "doc": "Card container scope."
+          "doc": "Card container scope.",
+          "params": [
+            {
+              "name": "(body",
+              "type": "() -> ()) -> ()) & ((key: Key, body: () -> ()) -> ()) & ((key: Key, style: { [string]: any }, body: () -> ()"
+            }
+          ],
+          "returns": [
+            {
+              "name": "r0",
+              "type": ")"
+            }
+          ]
         },
         {
           "name": "toolbar",
-          "doc": "Toolbar scope."
+          "doc": "Toolbar scope.",
+          "params": [
+            {
+              "name": "(body",
+              "type": "() -> ()) -> ()) & ((key: Key, body: () -> ()) -> ()) & ((key: Key, style: { [string]: any }, body: () -> ()"
+            }
+          ],
+          "returns": [
+            {
+              "name": "r0",
+              "type": ")"
+            }
+          ]
         },
         {
           "name": "collapsible",
-          "doc": "Collapsible disclosure scope."
+          "doc": "Collapsible disclosure scope.",
+          "params": [
+            {
+              "name": "key",
+              "type": "Key"
+            },
+            {
+              "name": "title",
+              "type": "string"
+            },
+            {
+              "name": "open",
+              "type": "boolean"
+            },
+            {
+              "name": "body",
+              "type": "() -> (), style: { [string]: any }?"
+            }
+          ],
+          "returns": [
+            {
+              "name": "r0",
+              "type": "boolean"
+            }
+          ]
         },
         {
           "name": "modal",
-          "doc": "Modal overlay scope."
+          "doc": "Modal overlay scope.",
+          "params": [
+            {
+              "name": "key",
+              "type": "Key"
+            },
+            {
+              "name": "open",
+              "type": "boolean"
+            },
+            {
+              "name": "body",
+              "type": "() -> (), style: { [string]: any }?"
+            }
+          ],
+          "returns": [
+            {
+              "name": "r0",
+              "type": "boolean"
+            },
+            {
+              "name": "r1",
+              "type": "boolean"
+            }
+          ]
         },
         {
           "name": "toast_push",
-          "doc": "Enqueue a toast notification."
+          "doc": "Enqueue a toast notification.",
+          "params": [
+            {
+              "name": "title",
+              "type": "string"
+            },
+            {
+              "name": "body",
+              "type": "string?"
+            },
+            {
+              "name": "tone",
+              "type": "ToastTone?"
+            },
+            {
+              "name": "ttl_ms",
+              "type": "number?"
+            }
+          ]
         },
         {
           "name": "toasts",
-          "doc": "Render active toast queue."
+          "doc": "Render active toast queue.",
+          "params": [
+            {
+              "name": "key",
+              "type": "Key?"
+            },
+            {
+              "name": "style",
+              "type": "{ [string]: any }?"
+            }
+          ],
+          "returns": [
+            {
+              "name": "r0",
+              "type": "number"
+            }
+          ]
         },
         {
           "name": "style_scope",
-          "doc": "Push style overrides for body."
+          "doc": "Push style overrides for body.",
+          "params": [
+            {
+              "name": "overrides",
+              "type": "StyleOverrides"
+            },
+            {
+              "name": "body",
+              "type": "() -> ()",
+              "role": "scope_body"
+            }
+          ]
         },
         {
           "name": "text_font_scope",
-          "doc": "Push font override for body."
+          "doc": "Push font override for body.",
+          "params": [
+            {
+              "name": "font",
+              "type": "number"
+            },
+            {
+              "name": "body",
+              "type": "() -> ()",
+              "role": "scope_body"
+            }
+          ]
         },
         {
           "name": "text_size_scope",
-          "doc": "Push font size override for body."
+          "doc": "Push font size override for body.",
+          "params": [
+            {
+              "name": "size_dp",
+              "type": "number"
+            },
+            {
+              "name": "body",
+              "type": "() -> ()",
+              "role": "scope_body"
+            }
+          ]
         },
         {
           "name": "text_color_scope",
-          "doc": "Push text color override for body."
+          "doc": "Push text color override for body.",
+          "params": [
+            {
+              "name": "color",
+              "type": "PackedColor"
+            },
+            {
+              "name": "body",
+              "type": "() -> ()",
+              "role": "scope_body"
+            }
+          ]
         },
         {
           "name": "text_weight_scope",
-          "doc": "Push font weight override for body."
+          "doc": "Push font weight override for body.",
+          "params": [
+            {
+              "name": "weight",
+              "type": "number"
+            },
+            {
+              "name": "body",
+              "type": "() -> ()",
+              "role": "scope_body"
+            }
+          ]
         },
         {
           "name": "text_slant_scope",
-          "doc": "Push font slant override for body."
+          "doc": "Push font slant override for body.",
+          "params": [
+            {
+              "name": "slant",
+              "type": "TextSlant"
+            },
+            {
+              "name": "body",
+              "type": "() -> ()",
+              "role": "scope_body"
+            }
+          ]
         },
         {
           "name": "line_height_scope",
-          "doc": "Push line height override for body."
+          "doc": "Push line height override for body.",
+          "params": [
+            {
+              "name": "height_dp",
+              "type": "number"
+            },
+            {
+              "name": "body",
+              "type": "() -> ()",
+              "role": "scope_body"
+            }
+          ]
         },
         {
           "name": "letter_spacing_scope",
-          "doc": "Push letter spacing override for body."
+          "doc": "Push letter spacing override for body.",
+          "params": [
+            {
+              "name": "spacing",
+              "type": "number"
+            },
+            {
+              "name": "body",
+              "type": "() -> ()",
+              "role": "scope_body"
+            }
+          ]
         },
         {
           "name": "hinting_scope",
-          "doc": "Push font hinting override for body."
+          "doc": "Push font hinting override for body.",
+          "params": [
+            {
+              "name": "mode",
+              "type": "(\"default\" | \"off\" | \"on\")"
+            },
+            {
+              "name": "body",
+              "type": "() -> ()",
+              "role": "scope_body"
+            }
+          ]
         },
         {
           "name": "selection_color_scope",
-          "doc": "Push selection background color override."
+          "doc": "Push selection background color override.",
+          "params": [
+            {
+              "name": "color",
+              "type": "PackedColor"
+            },
+            {
+              "name": "body",
+              "type": "() -> ()",
+              "role": "scope_body"
+            }
+          ]
         },
         {
           "name": "selection_text_color_scope",
-          "doc": "Push selection text color override."
+          "doc": "Push selection text color override.",
+          "params": [
+            {
+              "name": "color",
+              "type": "PackedColor"
+            },
+            {
+              "name": "body",
+              "type": "() -> ()",
+              "role": "scope_body"
+            }
+          ]
         },
         {
           "name": "background_scope",
-          "doc": "Push background color override."
+          "doc": "Push background color override.",
+          "params": [
+            {
+              "name": "color",
+              "type": "PackedColor"
+            },
+            {
+              "name": "body",
+              "type": "() -> ()",
+              "role": "scope_body"
+            }
+          ]
         },
         {
           "name": "border_scope",
-          "doc": "Push border color override."
+          "doc": "Push border color override.",
+          "params": [
+            {
+              "name": "color",
+              "type": "PackedColor"
+            },
+            {
+              "name": "body",
+              "type": "() -> ()",
+              "role": "scope_body"
+            }
+          ]
         },
         {
           "name": "border_width_scope",
-          "doc": "Push border width override."
+          "doc": "Push border width override.",
+          "params": [
+            {
+              "name": "width_dp",
+              "type": "number"
+            },
+            {
+              "name": "body",
+              "type": "() -> ()",
+              "role": "scope_body"
+            }
+          ]
         },
         {
           "name": "radius_scope",
-          "doc": "Push corner radius override."
+          "doc": "Push corner radius override.",
+          "params": [
+            {
+              "name": "radius_dp",
+              "type": "number"
+            },
+            {
+              "name": "body",
+              "type": "() -> ()",
+              "role": "scope_body"
+            }
+          ]
         },
         {
           "name": "caret_color_scope",
-          "doc": "Push caret color override."
+          "doc": "Push caret color override.",
+          "params": [
+            {
+              "name": "color",
+              "type": "PackedColor"
+            },
+            {
+              "name": "body",
+              "type": "() -> ()",
+              "role": "scope_body"
+            }
+          ]
         },
         {
           "name": "editor_style_scope",
-          "doc": "Push code editor style for body."
+          "doc": "Push code editor style for body.",
+          "params": [
+            {
+              "name": "style",
+              "type": "{ [string]: any }"
+            },
+            {
+              "name": "body",
+              "type": "() -> ()",
+              "role": "scope_body"
+            }
+          ]
         },
         {
           "name": "theme_default",
-          "doc": "Default theme preset."
+          "doc": "Default theme preset.",
+          "returns": [
+            {
+              "name": "r0",
+              "type": "Theme"
+            }
+          ]
         },
         {
           "name": "theme_dark",
-          "doc": "Dark theme preset."
+          "doc": "Dark theme preset.",
+          "params": [
+            {
+              "name": "fonts",
+              "type": "ThemeFonts?"
+            }
+          ],
+          "returns": [
+            {
+              "name": "r0",
+              "type": "Theme"
+            }
+          ]
         },
         {
           "name": "theme_light",
-          "doc": "Light theme preset."
+          "doc": "Light theme preset.",
+          "params": [
+            {
+              "name": "fonts",
+              "type": "ThemeFonts?"
+            }
+          ],
+          "returns": [
+            {
+              "name": "r0",
+              "type": "Theme"
+            }
+          ]
         },
         {
           "name": "theme_catppuccin_mocha",
-          "doc": "Catppuccin Mocha theme preset."
+          "doc": "Catppuccin Mocha theme preset.",
+          "params": [
+            {
+              "name": "fonts",
+              "type": "ThemeFonts?"
+            }
+          ],
+          "returns": [
+            {
+              "name": "r0",
+              "type": "Theme"
+            }
+          ]
         },
         {
           "name": "theme_catppuccin_latte",
-          "doc": "Catppuccin Latte theme preset."
+          "doc": "Catppuccin Latte theme preset.",
+          "params": [
+            {
+              "name": "fonts",
+              "type": "ThemeFonts?"
+            }
+          ],
+          "returns": [
+            {
+              "name": "r0",
+              "type": "Theme"
+            }
+          ]
         },
         {
           "name": "theme_one_dark",
-          "doc": "One Dark theme preset."
+          "doc": "One Dark theme preset.",
+          "params": [
+            {
+              "name": "fonts",
+              "type": "ThemeFonts?"
+            }
+          ],
+          "returns": [
+            {
+              "name": "r0",
+              "type": "Theme"
+            }
+          ]
         },
         {
           "name": "theme_one_light",
-          "doc": "One Light theme preset."
+          "doc": "One Light theme preset.",
+          "params": [
+            {
+              "name": "fonts",
+              "type": "ThemeFonts?"
+            }
+          ],
+          "returns": [
+            {
+              "name": "r0",
+              "type": "Theme"
+            }
+          ]
         },
         {
           "name": "theme_gruvbox_dark",
-          "doc": "Gruvbox Dark theme preset."
+          "doc": "Gruvbox Dark theme preset.",
+          "params": [
+            {
+              "name": "fonts",
+              "type": "ThemeFonts?"
+            }
+          ],
+          "returns": [
+            {
+              "name": "r0",
+              "type": "Theme"
+            }
+          ]
         },
         {
           "name": "theme_gruvbox_light",
-          "doc": "Gruvbox Light theme preset."
+          "doc": "Gruvbox Light theme preset.",
+          "params": [
+            {
+              "name": "fonts",
+              "type": "ThemeFonts?"
+            }
+          ],
+          "returns": [
+            {
+              "name": "r0",
+              "type": "Theme"
+            }
+          ]
         },
         {
           "name": "theme_ayu_dark",
-          "doc": "Ayu Dark theme preset."
+          "doc": "Ayu Dark theme preset.",
+          "params": [
+            {
+              "name": "fonts",
+              "type": "ThemeFonts?"
+            }
+          ],
+          "returns": [
+            {
+              "name": "r0",
+              "type": "Theme"
+            }
+          ]
         },
         {
           "name": "theme_scope",
-          "doc": "Push a Theme table for body."
+          "doc": "Push a Theme table for body.",
+          "params": [
+            {
+              "name": "theme",
+              "type": "Theme"
+            },
+            {
+              "name": "body",
+              "type": "() -> ()",
+              "role": "scope_body"
+            }
+          ]
         },
         {
           "name": "current_theme",
-          "doc": "Active Theme table."
+          "doc": "Active Theme table.",
+          "returns": [
+            {
+              "name": "r0",
+              "type": "Theme"
+            }
+          ]
         },
         {
           "name": "tree_branch_end",
@@ -300,7 +1216,19 @@
         },
         {
           "name": "status_bar",
-          "doc": "Status bar container scope."
+          "doc": "Status bar container scope.",
+          "params": [
+            {
+              "name": "(body",
+              "type": "() -> ()) -> ()) & ((key: Key, body: () -> ()) -> ()) & ((key: Key, style: { [string]: any }, body: () -> ()"
+            }
+          ],
+          "returns": [
+            {
+              "name": "r0",
+              "type": ")"
+            }
+          ]
         },
         {
           "name": "bottom_nav",
@@ -308,144 +1236,598 @@
           "params": [
             {
               "name": "key",
-              "type": "number"
+              "type": "Key"
             },
             {
               "name": "items",
-              "type": "any"
+              "type": "{ TabItem }"
             },
             {
               "name": "active",
               "type": "number",
               "role": "index"
+            },
+            {
+              "name": "safe_bottom_dp",
+              "type": "number?"
+            },
+            {
+              "name": "style",
+              "type": "{ [string]: any }?"
+            }
+          ],
+          "returns": [
+            {
+              "name": "r0",
+              "type": "number"
+            },
+            {
+              "name": "r1",
+              "type": "boolean"
             }
           ]
         },
         {
           "name": "breadcrumb",
           "doc": "Breadcrumb navigation trail.",
+          "params": [
+            {
+              "name": "key",
+              "type": "Key"
+            },
+            {
+              "name": "crumbs",
+              "type": "{ string }"
+            },
+            {
+              "name": "style",
+              "type": "{ [string]: any }?"
+            }
+          ],
           "returns": [
             {
-              "name": "clicked",
-              "type": "number",
-              "role": "index"
+              "name": "r0",
+              "type": "number"
             }
           ]
         },
         {
           "name": "banner",
-          "doc": "Inline notification banner."
+          "doc": "Inline notification banner.",
+          "params": [
+            {
+              "name": "key",
+              "type": "Key"
+            },
+            {
+              "name": "text",
+              "type": "string"
+            },
+            {
+              "name": "tone",
+              "type": "ToastTone?"
+            },
+            {
+              "name": "dismissible",
+              "type": "boolean?"
+            },
+            {
+              "name": "style",
+              "type": "{ [string]: any }?"
+            }
+          ],
+          "returns": [
+            {
+              "name": "r0",
+              "type": "boolean"
+            }
+          ]
         },
         {
           "name": "toast_dismiss",
-          "doc": "Dismiss a toast by id."
+          "doc": "Dismiss a toast by id.",
+          "params": [
+            {
+              "name": "id",
+              "type": "number"
+            }
+          ]
         },
         {
           "name": "settings_row_label",
-          "doc": "Settings row title and subtitle."
+          "doc": "Settings row title and subtitle.",
+          "params": [
+            {
+              "name": "title",
+              "type": "string"
+            },
+            {
+              "name": "subtitle",
+              "type": "string?"
+            }
+          ]
         },
         {
           "name": "text_title",
-          "doc": "Title-role themed text."
+          "doc": "Title-role themed text.",
+          "params": [
+            {
+              "name": "content",
+              "type": "string"
+            },
+            {
+              "name": "opts",
+              "type": "TextOptions?"
+            }
+          ]
         },
         {
           "name": "text_body",
-          "doc": "Body-role themed text."
+          "doc": "Body-role themed text.",
+          "params": [
+            {
+              "name": "content",
+              "type": "string"
+            },
+            {
+              "name": "opts",
+              "type": "TextOptions?"
+            }
+          ]
         },
         {
           "name": "text_small",
-          "doc": "Small-role themed text."
+          "doc": "Small-role themed text.",
+          "params": [
+            {
+              "name": "content",
+              "type": "string"
+            },
+            {
+              "name": "opts",
+              "type": "TextOptions?"
+            }
+          ]
         },
         {
           "name": "text_caption",
-          "doc": "Caption-role themed text."
+          "doc": "Caption-role themed text.",
+          "params": [
+            {
+              "name": "content",
+              "type": "string"
+            },
+            {
+              "name": "opts",
+              "type": "TextOptions?"
+            }
+          ]
         },
         {
           "name": "text_field",
-          "doc": "Field-role themed text."
+          "doc": "Field-role themed text.",
+          "params": [
+            {
+              "name": "content",
+              "type": "string"
+            },
+            {
+              "name": "opts",
+              "type": "TextOptions?"
+            }
+          ]
         },
         {
           "name": "sash",
-          "doc": "Draggable resize sash."
+          "doc": "Draggable resize sash.",
+          "params": [
+            {
+              "name": "key",
+              "type": "Key"
+            },
+            {
+              "name": "opts",
+              "type": "{ [string]: any }?"
+            }
+          ],
+          "returns": [
+            {
+              "name": "r0",
+              "type": "boolean"
+            },
+            {
+              "name": "r1",
+              "type": "number"
+            },
+            {
+              "name": "r2",
+              "type": "boolean"
+            },
+            {
+              "name": "r3",
+              "type": "boolean"
+            },
+            {
+              "name": "r4",
+              "type": "boolean"
+            }
+          ]
         },
         {
           "name": "tooltip",
-          "doc": "Hover tooltip anchored to a key."
+          "doc": "Hover tooltip anchored to a key.",
+          "params": [
+            {
+              "name": "key",
+              "type": "Key"
+            },
+            {
+              "name": "anchor_key",
+              "type": "Key"
+            },
+            {
+              "name": "text",
+              "type": "string"
+            },
+            {
+              "name": "opts",
+              "type": "{ [string]: any }?"
+            }
+          ],
+          "returns": [
+            {
+              "name": "r0",
+              "type": "boolean"
+            }
+          ]
         },
         {
           "name": "menu",
           "doc": "Popup menu anchored to a key.",
-          "returns": [
+          "params": [
             {
-              "name": "kind",
-              "type": "string"
+              "name": "key",
+              "type": "Key"
             },
             {
-              "name": "index",
-              "type": "number",
-              "role": "index"
+              "name": "anchor_key",
+              "type": "Key"
+            },
+            {
+              "name": "items",
+              "type": "{ MenuItem }"
+            },
+            {
+              "name": "opts",
+              "type": "{ [string]: any }?"
+            }
+          ],
+          "returns": [
+            {
+              "name": "r0",
+              "type": "\"open\" | \"chosen\" | \"dismissed\""
+            },
+            {
+              "name": "r1",
+              "type": "number"
             }
           ]
         },
         {
           "name": "multi_select",
-          "doc": "Multi-select dropdown."
+          "doc": "Multi-select dropdown.",
+          "params": [
+            {
+              "name": "key",
+              "type": "Key"
+            },
+            {
+              "name": "options",
+              "type": "{ MultiSelectOption }"
+            },
+            {
+              "name": "selected",
+              "type": "{ string }"
+            },
+            {
+              "name": "opts",
+              "type": "MultiSelectOpts?"
+            }
+          ],
+          "returns": [
+            {
+              "name": "r0",
+              "type": "{ string }"
+            },
+            {
+              "name": "r1",
+              "type": "boolean"
+            }
+          ]
         },
         {
           "name": "split_pane",
-          "doc": "Resizable split pane scope."
+          "doc": "Resizable split pane scope.",
+          "params": [
+            {
+              "name": "key",
+              "type": "Key"
+            },
+            {
+              "name": "axis",
+              "type": "(\"horizontal\" | \"vertical\")"
+            },
+            {
+              "name": "opts",
+              "type": "SplitPaneOpts"
+            },
+            {
+              "name": "primary",
+              "type": "() -> (), secondary: (() -> ())?"
+            }
+          ]
         },
         {
           "name": "tree",
-          "doc": "Flat-list tree view."
+          "doc": "Flat-list tree view.",
+          "params": [
+            {
+              "name": "key",
+              "type": "Key"
+            },
+            {
+              "name": "nodes",
+              "type": "{ any }"
+            },
+            {
+              "name": "style",
+              "type": "{ [string]: any }?"
+            }
+          ],
+          "returns": [
+            {
+              "name": "r0",
+              "type": "number"
+            },
+            {
+              "name": "r1",
+              "type": "number"
+            },
+            {
+              "name": "r2",
+              "type": "number"
+            }
+          ]
         },
         {
           "name": "tree_branch_begin",
-          "doc": "Begin a collapsible tree branch."
+          "doc": "Begin a collapsible tree branch.",
+          "params": [
+            {
+              "name": "key",
+              "type": "Key"
+            },
+            {
+              "name": "label",
+              "type": "string"
+            },
+            {
+              "name": "depth",
+              "type": "number"
+            },
+            {
+              "name": "open",
+              "type": "boolean"
+            },
+            {
+              "name": "selected",
+              "type": "boolean?"
+            },
+            {
+              "name": "badge",
+              "type": "string?"
+            },
+            {
+              "name": "style",
+              "type": "{ [string]: any }?"
+            }
+          ],
+          "returns": [
+            {
+              "name": "r0",
+              "type": "boolean"
+            },
+            {
+              "name": "r1",
+              "type": "boolean"
+            },
+            {
+              "name": "r2",
+              "type": "boolean"
+            }
+          ]
         },
         {
           "name": "tree_leaf",
-          "doc": "Tree leaf row."
+          "doc": "Tree leaf row.",
+          "params": [
+            {
+              "name": "key",
+              "type": "Key"
+            },
+            {
+              "name": "label",
+              "type": "string"
+            },
+            {
+              "name": "depth",
+              "type": "number"
+            },
+            {
+              "name": "selected",
+              "type": "boolean?"
+            },
+            {
+              "name": "trailing",
+              "type": "string?"
+            },
+            {
+              "name": "style",
+              "type": "{ [string]: any }?"
+            }
+          ],
+          "returns": [
+            {
+              "name": "r0",
+              "type": "boolean"
+            }
+          ]
         },
         {
           "name": "table",
           "doc": "Virtualized data table.",
-          "returns": [
+          "params": [
             {
-              "name": "sort_col",
-              "type": "number",
-              "role": "index"
+              "name": "key",
+              "type": "Key"
             },
             {
-              "name": "sort_desc",
+              "name": "columns",
+              "type": "{ TableColumn }"
+            },
+            {
+              "name": "row_count",
+              "type": "number"
+            },
+            {
+              "name": "render_cell",
+              "type": "((row: number, col: number) -> ()), style: { [string]: any }?"
+            }
+          ],
+          "returns": [
+            {
+              "name": "r0",
+              "type": "number"
+            },
+            {
+              "name": "r1",
               "type": "boolean"
             },
             {
-              "name": "activated",
-              "type": "number",
-              "role": "index"
+              "name": "r2",
+              "type": "number"
             }
           ]
         },
         {
           "name": "bar_chart",
-          "doc": "Grouped or stacked bar chart."
+          "doc": "Grouped or stacked bar chart.",
+          "params": [
+            {
+              "name": "key",
+              "type": "Key"
+            },
+            {
+              "name": "categories",
+              "type": "{ string }"
+            },
+            {
+              "name": "series",
+              "type": "{ any }"
+            },
+            {
+              "name": "opts",
+              "type": "{ [string]: any }?"
+            }
+          ]
         },
         {
           "name": "line_plot",
-          "doc": "Multi-series line/area plot."
+          "doc": "Multi-series line/area plot.",
+          "params": [
+            {
+              "name": "key",
+              "type": "Key"
+            },
+            {
+              "name": "series",
+              "type": "{ any }"
+            },
+            {
+              "name": "opts",
+              "type": "{ [string]: any }?"
+            },
+            {
+              "name": "style",
+              "type": "{ [string]: any }?"
+            }
+          ]
         },
         {
           "name": "radar_chart",
-          "doc": "Radar / spider chart."
+          "doc": "Radar / spider chart.",
+          "params": [
+            {
+              "name": "key",
+              "type": "Key"
+            },
+            {
+              "name": "axes",
+              "type": "{ string }"
+            },
+            {
+              "name": "series",
+              "type": "{ any }"
+            },
+            {
+              "name": "opts",
+              "type": "{ [string]: any }?"
+            }
+          ]
         },
         {
           "name": "donut_chart",
-          "doc": "Donut / pie chart."
+          "doc": "Donut / pie chart.",
+          "params": [
+            {
+              "name": "key",
+              "type": "Key"
+            },
+            {
+              "name": "slices",
+              "type": "{ any }"
+            },
+            {
+              "name": "opts",
+              "type": "{ [string]: any }?"
+            }
+          ]
         },
         {
           "name": "ring_gauge",
-          "doc": "Concentric ring gauge."
+          "doc": "Concentric ring gauge.",
+          "params": [
+            {
+              "name": "key",
+              "type": "Key"
+            },
+            {
+              "name": "arcs",
+              "type": "{ any }"
+            },
+            {
+              "name": "center_title",
+              "type": "string?"
+            },
+            {
+              "name": "center_sub",
+              "type": "string?"
+            },
+            {
+              "name": "style",
+              "type": "{ [string]: any }?"
+            }
+          ]
         }
       ]
     },
@@ -454,28 +1836,103 @@
       "doc": "Material 3 design system widgets and scopes.",
       "procs": [
         {
-          "name": "current_scheme",
-          "doc": "Active Material 3 Color_Scheme.",
+          "name": "date_picker",
+          "doc": "date_picker declares a Material 3 calendar date picker card bound to\n`value^`. Optional `view_year`/`view_month` track the displayed month\nindependently of `value^`. Returns true when the user picks a day.",
+          "params": [
+            {
+              "name": "key",
+              "type": "number"
+            },
+            {
+              "name": "value",
+              "type": "Date_Value",
+              "role": "in_out"
+            },
+            {
+              "name": "view_year",
+              "type": "number?",
+              "role": "in_out"
+            },
+            {
+              "name": "view_month",
+              "type": "number?",
+              "role": "in_out"
+            }
+          ],
           "returns": [
             {
-              "name": "scheme",
-              "type": "Color_Scheme"
+              "name": "value",
+              "type": "Date_Value",
+              "role": "in_out"
+            },
+            {
+              "name": "view_year",
+              "type": "number",
+              "role": "in_out"
+            },
+            {
+              "name": "view_month",
+              "type": "number",
+              "role": "in_out"
+            },
+            {
+              "name": "changed",
+              "type": "boolean"
             }
           ]
         },
         {
-          "name": "window_size_class",
-          "doc": "Material 3 window width class.",
+          "name": "time_picker",
+          "doc": "time_picker declares a Material 3 time picker card bound to `value^`.\nSupports 12-hour (with AM/PM toggle) and 24-hour modes. Returns true when\n`value^` changes.",
+          "params": [
+            {
+              "name": "key",
+              "type": "number"
+            },
+            {
+              "name": "value",
+              "type": "Time_Value",
+              "role": "in_out"
+            },
+            {
+              "name": "use_24h",
+              "type": "boolean?"
+            }
+          ],
           "returns": [
             {
-              "name": "class",
-              "type": "Window_Size_Class"
+              "name": "value",
+              "type": "Time_Value",
+              "role": "in_out"
+            },
+            {
+              "name": "changed",
+              "type": "boolean"
+            }
+          ]
+        },
+        {
+          "name": "list_tile_scope",
+          "doc": "list_tile_scope opens a composable Material 3 list row (with state layer,\nsparkle ripple, and optional divider) for custom leading/body/trailing\nchildren. Query `ui.signal(ctx, key).left_clicked` for tap detection.",
+          "params": [
+            {
+              "name": "key",
+              "type": "number"
+            },
+            {
+              "name": "opts",
+              "type": "List_Tile_Scope_Opts?"
+            },
+            {
+              "name": "body",
+              "type": "() -> ()",
+              "role": "scope_body"
             }
           ]
         },
         {
           "name": "shapes_scope",
-          "doc": "Material 3 shapes scope.",
+          "doc": "shapes_scope pushes `shapes` for the lexical scope (`if m3.shapes_scope(...)`).",
           "params": [
             {
               "name": "shapes",
@@ -490,7 +1947,7 @@
         },
         {
           "name": "motion_scope",
-          "doc": "Material 3 motion scope.",
+          "doc": "motion_scope pushes `scheme` for the lexical scope (`if m3.motion_scope(...)`).",
           "params": [
             {
               "name": "scheme",
@@ -504,40 +1961,29 @@
           ]
         },
         {
-          "name": "list_tile_scope",
-          "doc": "Composable Material 3 list tile scope.",
-          "params": [
-            {
-              "name": "key",
-              "type": "number"
-            },
-            {
-              "name": "opts",
-              "type": "List_Tile_Opts?"
-            },
-            {
-              "name": "body",
-              "type": "() -> ()",
-              "role": "scope_body"
-            }
-          ],
+          "name": "window_size_class",
+          "doc": "window_size_class returns the Material 3 width class for `ctx.avail.x`.",
           "returns": [
             {
-              "name": "clicked",
-              "type": "boolean"
+              "name": "r0",
+              "type": "Window_Size_Class"
             }
           ]
         },
         {
-          "name": "toggle",
-          "doc": "Material 3 switch.",
+          "name": "checkbox",
+          "doc": "checkbox declares a Material 3 checkbox bound to `checked^`; returns true on\nthe frame its value changes.",
           "params": [
             {
               "name": "key",
               "type": "number"
             },
             {
-              "name": "val",
+              "name": "label",
+              "type": "string"
+            },
+            {
+              "name": "checked",
               "type": "boolean",
               "role": "in_out"
             },
@@ -548,99 +1994,32 @@
           ],
           "returns": [
             {
-              "name": "val",
+              "name": "checked",
               "type": "boolean",
               "role": "in_out"
             },
             {
-              "name": "changed",
-              "type": "boolean"
-            }
-          ]
-        },
-        {
-          "name": "checkbox",
-          "doc": "Material 3 checkbox.",
-          "params": [
-            {
-              "name": "key",
-              "type": "number"
-            },
-            {
-              "name": "val",
-              "type": "boolean",
-              "role": "in_out"
-            },
-            {
-              "name": "label",
-              "type": "string?"
-            },
-            {
-              "name": "opts",
-              "type": "Checkbox_Opts?"
-            }
-          ],
-          "returns": [
-            {
-              "name": "val",
-              "type": "boolean",
-              "role": "in_out"
-            },
-            {
-              "name": "changed",
+              "name": "r0",
               "type": "boolean"
             }
           ]
         },
         {
           "name": "checkbox_tristate",
-          "doc": "Material 3 tri-state checkbox.",
+          "doc": "checkbox_tristate declares a Material 3 tri-state checkbox; clicking cycles\nUnchecked/Indeterminate -> Checked -> Unchecked.",
           "params": [
             {
               "name": "key",
               "type": "number"
             },
             {
-              "name": "state",
-              "type": "Checkbox_State",
-              "role": "in_out"
-            },
-            {
               "name": "label",
-              "type": "string?"
+              "type": "string"
             },
-            {
-              "name": "opts",
-              "type": "Checkbox_Opts?"
-            }
-          ],
-          "returns": [
             {
               "name": "state",
               "type": "Checkbox_State",
               "role": "in_out"
-            },
-            {
-              "name": "changed",
-              "type": "boolean"
-            }
-          ]
-        },
-        {
-          "name": "radio",
-          "doc": "Material 3 radio button.",
-          "params": [
-            {
-              "name": "key",
-              "type": "number"
-            },
-            {
-              "name": "selected",
-              "type": "boolean"
-            },
-            {
-              "name": "label",
-              "type": "string?"
             },
             {
               "name": "disabled",
@@ -649,21 +2028,54 @@
           ],
           "returns": [
             {
-              "name": "clicked",
+              "name": "state",
+              "type": "Checkbox_State",
+              "role": "in_out"
+            },
+            {
+              "name": "r0",
+              "type": "boolean"
+            }
+          ]
+        },
+        {
+          "name": "radio",
+          "doc": "radio declares a Material 3 radio button with spring-animated inner dot.\nReturns true when clicked or activated while unselected.",
+          "params": [
+            {
+              "name": "key",
+              "type": "number"
+            },
+            {
+              "name": "label",
+              "type": "string"
+            },
+            {
+              "name": "selected",
+              "type": "boolean"
+            },
+            {
+              "name": "disabled",
+              "type": "boolean?"
+            }
+          ],
+          "returns": [
+            {
+              "name": "r0",
               "type": "boolean"
             }
           ]
         },
         {
           "name": "slider",
-          "doc": "Material 3 slider.",
+          "doc": "slider declares a Material 3 slider bound to `value^` in `[opts.min, opts.max]`.\nReturns true on frames where `value^` changes via pointer drag or arrow keys.",
           "params": [
             {
               "name": "key",
               "type": "number"
             },
             {
-              "name": "val",
+              "name": "value",
               "type": "number",
               "role": "in_out"
             },
@@ -674,31 +2086,31 @@
           ],
           "returns": [
             {
-              "name": "val",
+              "name": "value",
               "type": "number",
               "role": "in_out"
             },
             {
-              "name": "changed",
+              "name": "r0",
               "type": "boolean"
             }
           ]
         },
         {
           "name": "range_slider",
-          "doc": "Material 3 two-thumb range slider.",
+          "doc": "range_slider declares a Material 3 two-thumb range slider bound to\n`lo_val^..hi_val^` within `[opts.min, opts.max]`. Dragging grabs the nearer\nthumb and clamps `lo_val^ <= hi_val^`. Returns true when either end changes.",
           "params": [
             {
               "name": "key",
               "type": "number"
             },
             {
-              "name": "lo",
+              "name": "lo_val",
               "type": "number",
               "role": "in_out"
             },
             {
-              "name": "hi",
+              "name": "hi_val",
               "type": "number",
               "role": "in_out"
             },
@@ -709,24 +2121,60 @@
           ],
           "returns": [
             {
-              "name": "lo",
+              "name": "lo_val",
               "type": "number",
               "role": "in_out"
             },
             {
-              "name": "hi",
+              "name": "hi_val",
               "type": "number",
               "role": "in_out"
             },
             {
-              "name": "changed",
+              "name": "r0",
               "type": "boolean"
             }
           ]
         },
         {
+          "name": "current_scheme",
+          "doc": "current_scheme returns the active Material 3 color scheme. When no scope is\nactive it returns the default light scheme.",
+          "returns": [
+            {
+              "name": "r0",
+              "type": "Color_Scheme"
+            }
+          ]
+        },
+        {
+          "name": "tooltip",
+          "doc": "tooltip declares a Material 3 tooltip anchored to `anchor_key` whenever that\nanchor is hovered or focused.",
+          "params": [
+            {
+              "name": "key",
+              "type": "number"
+            },
+            {
+              "name": "anchor_key",
+              "type": "number"
+            },
+            {
+              "name": "message",
+              "type": "string"
+            },
+            {
+              "name": "title",
+              "type": "string?"
+            },
+            {
+              "name": "variant",
+              "type": "Tooltip_Variant?"
+            }
+          ]
+        },
+        {
           "name": "badge_dot",
-          "doc": "Material 3 6dp notification dot badge.",
+          "doc": "badge_dot declares a 6 dp Material 3 small notification dot badge (`error`\ncolor by default).",
           "params": [
             {
               "name": "color",
@@ -736,168 +2184,328 @@
         },
         {
           "name": "badge_count",
-          "doc": "Material 3 numeric count badge.",
+          "doc": "badge_count declares a Material 3 numeric count badge (`\"3\"`, `\"99+\"`) in\n`error` / `on_error` roles. Does nothing when `count <= 0`.",
           "params": [
             {
               "name": "count",
               "type": "number"
             },
             {
-              "name": "max_display",
+              "name": "max_count",
               "type": "number?"
             }
           ]
         },
         {
-          "name": "tooltip",
-          "doc": "Material 3 plain or rich tooltip.",
+          "name": "toggle",
+          "doc": "toggle declares a Material 3 switch row bound to `value`; returns true on\nthe frame it is toggled by click or activation. The effective `value^`\nupdates immediately while thumb slide, thumb size, and track color animate\nvia M3 springs.",
           "params": [
             {
               "name": "key",
               "type": "number"
             },
             {
-              "name": "anchor",
-              "type": "number"
+              "name": "label",
+              "type": "string"
             },
             {
-              "name": "opts",
-              "type": "Tooltip_Opts"
+              "name": "value",
+              "type": "boolean",
+              "role": "in_out"
             }
           ],
           "returns": [
             {
-              "name": "action_clicked",
-              "type": "boolean"
-            }
-          ]
-        },
-        {
-          "name": "date_picker",
-          "doc": "Material 3 calendar date picker.",
-          "params": [
-            {
-              "name": "key",
-              "type": "number"
-            },
-            {
-              "name": "val",
-              "type": "Date_Value",
+              "name": "value",
+              "type": "boolean",
               "role": "in_out"
             },
             {
-              "name": "title",
-              "type": "string?"
-            }
-          ],
-          "returns": [
-            {
-              "name": "val",
-              "type": "Date_Value",
-              "role": "in_out"
-            },
-            {
-              "name": "changed",
-              "type": "boolean"
-            }
-          ]
-        },
-        {
-          "name": "time_picker",
-          "doc": "Material 3 time picker.",
-          "params": [
-            {
-              "name": "key",
-              "type": "number"
-            },
-            {
-              "name": "val",
-              "type": "Time_Value",
-              "role": "in_out"
-            },
-            {
-              "name": "title",
-              "type": "string?"
-            }
-          ],
-          "returns": [
-            {
-              "name": "val",
-              "type": "Time_Value",
-              "role": "in_out"
-            },
-            {
-              "name": "changed",
+              "name": "r0",
               "type": "boolean"
             }
           ]
         },
         {
           "name": "default_scheme",
-          "doc": "Default Material 3 Color_Scheme."
+          "doc": "Default Material 3 Color_Scheme.",
+          "params": [
+            {
+              "name": "opts",
+              "type": "SchemeOptions?"
+            }
+          ],
+          "returns": [
+            {
+              "name": "r0",
+              "type": "ColorScheme"
+            }
+          ]
         },
         {
           "name": "theme_scope",
-          "doc": "Push a Material 3 Color_Scheme for body."
+          "doc": "Push a Material 3 Color_Scheme for body.",
+          "params": [
+            {
+              "name": "scheme",
+              "type": "ColorScheme"
+            },
+            {
+              "name": "body",
+              "type": "() -> ()",
+              "role": "scope_body"
+            }
+          ]
         },
         {
           "name": "color_scope",
-          "doc": "Override active Material 3 colors for body."
+          "doc": "Override active Material 3 colors for body.",
+          "params": [
+            {
+              "name": "overrides",
+              "type": "ColorOverrides"
+            },
+            {
+              "name": "body",
+              "type": "() -> ()",
+              "role": "scope_body"
+            }
+          ]
         },
         {
           "name": "scheme_from_seed",
-          "doc": "Generate a Material 3 Color_Scheme from a seed color."
+          "doc": "Generate a Material 3 Color_Scheme from a seed color.",
+          "params": [
+            {
+              "name": "seed",
+              "type": "PackedColor"
+            },
+            {
+              "name": "opts",
+              "type": "SchemeOptions?"
+            }
+          ],
+          "returns": [
+            {
+              "name": "r0",
+              "type": "ColorScheme"
+            }
+          ]
         },
         {
           "name": "seed_scope",
-          "doc": "Push a seed-generated Material 3 Color_Scheme for body."
+          "doc": "Push a seed-generated Material 3 Color_Scheme for body.",
+          "params": [
+            {
+              "name": "opts",
+              "type": "SeedSchemeOptions"
+            },
+            {
+              "name": "body",
+              "type": "() -> ()",
+              "role": "scope_body"
+            }
+          ]
         },
         {
           "name": "typography_scope",
-          "doc": "Material 3 typography scope."
+          "doc": "Material 3 typography scope.",
+          "params": [
+            {
+              "name": "overrides",
+              "type": "{ [string]: { [string]: any } }"
+            },
+            {
+              "name": "body",
+              "type": "() -> ()",
+              "role": "scope_body"
+            }
+          ]
         },
         {
           "name": "text",
-          "doc": "Material 3 typographic text."
+          "doc": "Material 3 typographic text.",
+          "params": [
+            {
+              "name": "content",
+              "type": "string"
+            },
+            {
+              "name": "role",
+              "type": "Material3TypeRole?"
+            },
+            {
+              "name": "opts",
+              "type": "{ [string]: any }?"
+            }
+          ]
         },
         {
           "name": "divider",
-          "doc": "Material 3 divider."
+          "doc": "Material 3 divider.",
+          "params": [
+            {
+              "name": "vertical",
+              "type": "boolean?"
+            }
+          ]
         },
         {
           "name": "badge",
-          "doc": "Material 3 badge."
+          "doc": "Material 3 badge.",
+          "params": [
+            {
+              "name": "label",
+              "type": "string"
+            },
+            {
+              "name": "style",
+              "type": "{ [string]: any }?"
+            }
+          ]
         },
         {
           "name": "button",
-          "doc": "Material 3 button."
+          "doc": "Material 3 button.",
+          "params": [
+            {
+              "name": "key",
+              "type": "Key"
+            },
+            {
+              "name": "label",
+              "type": "string"
+            },
+            {
+              "name": "variant",
+              "type": "Material3ButtonVariant?"
+            },
+            {
+              "name": "opts",
+              "type": "{ height: number?, disabled: boolean? }?"
+            }
+          ],
+          "returns": [
+            {
+              "name": "r0",
+              "type": "boolean"
+            }
+          ]
         },
         {
           "name": "button_scope",
-          "doc": "Composable Material 3 button scope."
+          "doc": "Composable Material 3 button scope.",
+          "params": [
+            {
+              "name": "key",
+              "type": "Key"
+            },
+            {
+              "name": "variant",
+              "type": "Material3ButtonVariant?"
+            },
+            {
+              "name": "opts",
+              "type": "{ [string]: any }?"
+            },
+            {
+              "name": "body",
+              "type": "() -> ()",
+              "role": "scope_body"
+            }
+          ],
+          "returns": [
+            {
+              "name": "r0",
+              "type": "boolean"
+            }
+          ]
         },
         {
           "name": "card",
-          "doc": "Composable Material 3 card container."
+          "doc": "Composable Material 3 card container.",
+          "params": [
+            {
+              "name": "key",
+              "type": "Key"
+            },
+            {
+              "name": "variant",
+              "type": "(\"elevated\" | \"filled\" | \"outlined\")?"
+            },
+            {
+              "name": "opts",
+              "type": "{ [string]: any }?"
+            },
+            {
+              "name": "body",
+              "type": "() -> ()",
+              "role": "scope_body"
+            }
+          ],
+          "returns": [
+            {
+              "name": "r0",
+              "type": "boolean"
+            }
+          ]
         },
         {
           "name": "top_bar",
           "doc": "Material 3 top app bar.",
+          "params": [
+            {
+              "name": "key",
+              "type": "Key"
+            },
+            {
+              "name": "title",
+              "type": "string"
+            },
+            {
+              "name": "opts",
+              "type": "{ subtitle: string?, show_back: boolean?, back_text: string?, actions: { TopBarAction }?, bg: PackedColor? }?"
+            }
+          ],
           "returns": [
             {
-              "name": "back",
+              "name": "r0",
               "type": "boolean"
             },
             {
-              "name": "action",
-              "type": "number",
-              "role": "index"
+              "name": "r1",
+              "type": "number"
             }
           ]
         },
         {
           "name": "top_bar_scope",
-          "doc": "Composable Material 3 top bar scope."
+          "doc": "Composable Material 3 top bar scope.",
+          "params": [
+            {
+              "name": "key",
+              "type": "Key"
+            },
+            {
+              "name": "title",
+              "type": "string"
+            },
+            {
+              "name": "opts",
+              "type": "{ subtitle: string?, show_back: boolean?, back_text: string?, bg: PackedColor? }?"
+            },
+            {
+              "name": "body",
+              "type": "() -> ()",
+              "role": "scope_body"
+            }
+          ],
+          "returns": [
+            {
+              "name": "r0",
+              "type": "boolean"
+            }
+          ]
         },
         {
           "name": "bottom_bar",
@@ -905,16 +2513,26 @@
           "params": [
             {
               "name": "key",
-              "type": "number"
+              "type": "Key"
             },
             {
               "name": "items",
-              "type": "any"
+              "type": "{ BottomNavItem }"
             },
             {
               "name": "active",
               "type": "number",
               "role": "index"
+            }
+          ],
+          "returns": [
+            {
+              "name": "r0",
+              "type": "number"
+            },
+            {
+              "name": "r1",
+              "type": "boolean"
             }
           ]
         },
@@ -924,34 +2542,124 @@
           "params": [
             {
               "name": "key",
-              "type": "number"
+              "type": "Key"
             },
             {
               "name": "items",
-              "type": "any"
+              "type": "{ BottomNavItem }"
             },
             {
               "name": "active",
               "type": "number",
               "role": "index"
             }
+          ],
+          "returns": [
+            {
+              "name": "r0",
+              "type": "number"
+            },
+            {
+              "name": "r1",
+              "type": "boolean"
+            }
           ]
         },
         {
           "name": "fab",
-          "doc": "Material 3 floating action button."
+          "doc": "Material 3 floating action button.",
+          "params": [
+            {
+              "name": "key",
+              "type": "Key"
+            },
+            {
+              "name": "opts",
+              "type": "{ icon: string?, label: string?, bg: PackedColor?, fg: PackedColor? }?"
+            }
+          ],
+          "returns": [
+            {
+              "name": "r0",
+              "type": "boolean"
+            }
+          ]
         },
         {
           "name": "list_tile",
-          "doc": "Material 3 list tile."
+          "doc": "Material 3 list tile.",
+          "params": [
+            {
+              "name": "key",
+              "type": "Key"
+            },
+            {
+              "name": "opts",
+              "type": "{ title: string, subtitle: string?, leading_badge: string?, trailing_text: string?, selected: boolean?, show_divider: boolean? }"
+            }
+          ],
+          "returns": [
+            {
+              "name": "r0",
+              "type": "boolean"
+            }
+          ]
         },
         {
           "name": "search_bar",
-          "doc": "Material 3 search bar."
+          "doc": "Material 3 search bar.",
+          "params": [
+            {
+              "name": "key",
+              "type": "Key"
+            },
+            {
+              "name": "placeholder",
+              "type": "string"
+            },
+            {
+              "name": "value",
+              "type": "string?"
+            }
+          ],
+          "returns": [
+            {
+              "name": "r0",
+              "type": "string"
+            },
+            {
+              "name": "r1",
+              "type": "boolean"
+            },
+            {
+              "name": "r2",
+              "type": "boolean"
+            }
+          ]
         },
         {
           "name": "filter_chip",
-          "doc": "Material 3 filter chip."
+          "doc": "Material 3 filter chip.",
+          "params": [
+            {
+              "name": "key",
+              "type": "Key"
+            },
+            {
+              "name": "label",
+              "type": "string"
+            },
+            {
+              "name": "selected",
+              "type": "boolean"
+            }
+          ],
+          "returns": [
+            {
+              "name": "r0",
+              "type": "boolean"
+            }
+          ]
         },
         {
           "name": "segmented",
@@ -959,16 +2667,26 @@
           "params": [
             {
               "name": "key",
-              "type": "number"
+              "type": "Key"
             },
             {
               "name": "labels",
-              "type": "any"
+              "type": "{ string }"
             },
             {
               "name": "selected",
               "type": "number",
               "role": "index"
+            }
+          ],
+          "returns": [
+            {
+              "name": "r0",
+              "type": "number"
+            },
+            {
+              "name": "r1",
+              "type": "boolean"
             }
           ]
         },
@@ -978,94 +2696,444 @@
           "params": [
             {
               "name": "key",
-              "type": "number"
+              "type": "Key"
             },
             {
               "name": "options",
-              "type": "any"
+              "type": "{ string }"
             },
             {
               "name": "selected",
               "type": "number",
               "role": "index"
+            },
+            {
+              "name": "visible_rows",
+              "type": "number?"
+            }
+          ],
+          "returns": [
+            {
+              "name": "r0",
+              "type": "number"
+            },
+            {
+              "name": "r1",
+              "type": "boolean"
             }
           ]
         },
         {
           "name": "dialog",
-          "doc": "Material 3 dialog scope."
+          "doc": "Material 3 dialog scope.",
+          "params": [
+            {
+              "name": "key",
+              "type": "Key"
+            },
+            {
+              "name": "open",
+              "type": "boolean"
+            },
+            {
+              "name": "title",
+              "type": "string"
+            },
+            {
+              "name": "body",
+              "type": "() -> (), width_dp: number?"
+            }
+          ],
+          "returns": [
+            {
+              "name": "r0",
+              "type": "boolean"
+            }
+          ]
         },
         {
           "name": "bottom_sheet",
-          "doc": "Material 3 bottom sheet scope."
+          "doc": "Material 3 bottom sheet scope.",
+          "params": [
+            {
+              "name": "key",
+              "type": "Key"
+            },
+            {
+              "name": "open",
+              "type": "boolean"
+            },
+            {
+              "name": "body",
+              "type": "() -> ()",
+              "role": "scope_body"
+            }
+          ],
+          "returns": [
+            {
+              "name": "r0",
+              "type": "boolean"
+            },
+            {
+              "name": "r1",
+              "type": "boolean"
+            }
+          ]
         },
         {
           "name": "action_sheet",
           "doc": "Material 3 action sheet.",
-          "returns": [
+          "params": [
+            {
+              "name": "key",
+              "type": "Key"
+            },
             {
               "name": "open",
-              "type": "boolean",
-              "role": "in_out"
+              "type": "boolean"
             },
             {
-              "name": "chosen",
-              "type": "number",
-              "role": "index"
+              "name": "title",
+              "type": "string"
             },
             {
-              "name": "picked",
+              "name": "items",
+              "type": "{ MobileActionItem }"
+            }
+          ],
+          "returns": [
+            {
+              "name": "r0",
+              "type": "boolean"
+            },
+            {
+              "name": "r1",
+              "type": "number"
+            },
+            {
+              "name": "r2",
               "type": "boolean"
             }
           ]
         },
         {
           "name": "alert_dialog",
-          "doc": "Material 3 alert dialog."
+          "doc": "Material 3 alert dialog.",
+          "params": [
+            {
+              "name": "key",
+              "type": "Key"
+            },
+            {
+              "name": "open",
+              "type": "boolean"
+            },
+            {
+              "name": "title",
+              "type": "string"
+            },
+            {
+              "name": "message",
+              "type": "string"
+            },
+            {
+              "name": "confirm",
+              "type": "string?"
+            },
+            {
+              "name": "cancel",
+              "type": "string?"
+            },
+            {
+              "name": "destructive",
+              "type": "boolean?"
+            }
+          ],
+          "returns": [
+            {
+              "name": "r0",
+              "type": "boolean"
+            },
+            {
+              "name": "r1",
+              "type": "\"none\" | \"confirmed\" | \"cancelled\""
+            }
+          ]
         },
         {
           "name": "swipe_row",
-          "doc": "Material 3 swipe-to-reveal row."
+          "doc": "Material 3 swipe-to-reveal row.",
+          "params": [
+            {
+              "name": "key",
+              "type": "Key"
+            },
+            {
+              "name": "title",
+              "type": "string"
+            },
+            {
+              "name": "action_label",
+              "type": "string"
+            },
+            {
+              "name": "subtitle",
+              "type": "string?"
+            }
+          ],
+          "returns": [
+            {
+              "name": "r0",
+              "type": "boolean"
+            },
+            {
+              "name": "r1",
+              "type": "boolean"
+            }
+          ]
         },
         {
           "name": "pull_to_refresh",
-          "doc": "Material 3 pull-to-refresh container."
+          "doc": "Material 3 pull-to-refresh container.",
+          "params": [
+            {
+              "name": "key",
+              "type": "Key"
+            },
+            {
+              "name": "refreshing",
+              "type": "boolean"
+            },
+            {
+              "name": "body",
+              "type": "() -> ()",
+              "role": "scope_body"
+            }
+          ],
+          "returns": [
+            {
+              "name": "r0",
+              "type": "boolean"
+            }
+          ]
         },
         {
           "name": "snackbar_show",
-          "doc": "Queue a Material 3 snackbar message."
+          "doc": "Queue a Material 3 snackbar message.",
+          "params": [
+            {
+              "name": "message",
+              "type": "string"
+            },
+            {
+              "name": "action_label",
+              "type": "string?"
+            },
+            {
+              "name": "ttl_ms",
+              "type": "number?"
+            }
+          ]
         },
         {
           "name": "snackbar",
-          "doc": "Render active Material 3 snackbar."
+          "doc": "Render active Material 3 snackbar.",
+          "params": [
+            {
+              "name": "key",
+              "type": "Key?"
+            },
+            {
+              "name": "bottom_offset_dp",
+              "type": "number?"
+            }
+          ],
+          "returns": [
+            {
+              "name": "r0",
+              "type": "boolean"
+            }
+          ]
         },
         {
           "name": "icon_button",
-          "doc": "Material 3 icon button."
+          "doc": "Material 3 icon button.",
+          "params": [
+            {
+              "name": "key",
+              "type": "Key"
+            },
+            {
+              "name": "variant",
+              "type": "(\"standard\" | \"filled\" | \"tonal\" | \"outlined\")?"
+            },
+            {
+              "name": "opts",
+              "type": "{ icon: string?, label: string?, selected: boolean?, toggleable: boolean?, disabled: boolean?, size_dp: number? }?"
+            }
+          ],
+          "returns": [
+            {
+              "name": "r0",
+              "type": "boolean"
+            }
+          ]
         },
         {
           "name": "text_field",
-          "doc": "Material 3 text field with on_filter."
+          "doc": "Material 3 text field with on_filter.",
+          "params": [
+            {
+              "name": "key",
+              "type": "Key"
+            },
+            {
+              "name": "value",
+              "type": "string"
+            },
+            {
+              "name": "variant",
+              "type": "(\"outlined\" | \"filled\")?"
+            },
+            {
+              "name": "opts",
+              "type": "{ label: string?, placeholder: string?, supporting_text: string?, error_text: string?, prefix: string?, suffix: string?, obscure: boolean?, max_length: number?, on_filter: TextFilterFn?, disabled: boolean?, read_only: boolean? }?"
+            }
+          ],
+          "returns": [
+            {
+              "name": "r0",
+              "type": "string"
+            },
+            {
+              "name": "r1",
+              "type": "boolean"
+            },
+            {
+              "name": "r2",
+              "type": "boolean"
+            }
+          ]
         },
         {
           "name": "progress_linear",
-          "doc": "Material 3 linear progress indicator."
+          "doc": "Material 3 linear progress indicator.",
+          "params": [
+            {
+              "name": "key",
+              "type": "Key"
+            },
+            {
+              "name": "value",
+              "type": "number?"
+            }
+          ]
         },
         {
           "name": "progress_circular",
-          "doc": "Material 3 circular progress indicator."
+          "doc": "Material 3 circular progress indicator.",
+          "params": [
+            {
+              "name": "key",
+              "type": "Key"
+            },
+            {
+              "name": "value",
+              "type": "number?"
+            },
+            {
+              "name": "size_dp",
+              "type": "number?"
+            },
+            {
+              "name": "stroke_dp",
+              "type": "number?"
+            }
+          ]
         },
         {
           "name": "assist_chip",
-          "doc": "Material 3 assist chip."
+          "doc": "Material 3 assist chip.",
+          "params": [
+            {
+              "name": "key",
+              "type": "Key"
+            },
+            {
+              "name": "label",
+              "type": "string"
+            },
+            {
+              "name": "opts",
+              "type": "{ icon: string?, elevated: boolean?, disabled: boolean? }?"
+            }
+          ],
+          "returns": [
+            {
+              "name": "r0",
+              "type": "boolean"
+            }
+          ]
         },
         {
           "name": "suggestion_chip",
-          "doc": "Material 3 suggestion chip."
+          "doc": "Material 3 suggestion chip.",
+          "params": [
+            {
+              "name": "key",
+              "type": "Key"
+            },
+            {
+              "name": "label",
+              "type": "string"
+            },
+            {
+              "name": "opts",
+              "type": "{ icon: string?, elevated: boolean?, disabled: boolean? }?"
+            }
+          ],
+          "returns": [
+            {
+              "name": "r0",
+              "type": "boolean"
+            }
+          ]
         },
         {
           "name": "input_chip",
-          "doc": "Material 3 input chip."
+          "doc": "Material 3 input chip.",
+          "params": [
+            {
+              "name": "key",
+              "type": "Key"
+            },
+            {
+              "name": "label",
+              "type": "string"
+            },
+            {
+              "name": "selected",
+              "type": "boolean?"
+            },
+            {
+              "name": "dismissible",
+              "type": "boolean?"
+            },
+            {
+              "name": "opts",
+              "type": "{ icon: string?, disabled: boolean? }?"
+            }
+          ],
+          "returns": [
+            {
+              "name": "r0",
+              "type": "boolean"
+            },
+            {
+              "name": "r1",
+              "type": "boolean"
+            }
+          ]
         },
         {
           "name": "tabs",
@@ -1073,16 +3141,30 @@
           "params": [
             {
               "name": "key",
-              "type": "number"
+              "type": "Key"
             },
             {
               "name": "items",
-              "type": "any"
+              "type": "{ string | { label: string, icon: string? } }"
             },
             {
               "name": "active",
               "type": "number",
               "role": "index"
+            },
+            {
+              "name": "variant",
+              "type": "(\"primary\" | \"secondary\")?"
+            }
+          ],
+          "returns": [
+            {
+              "name": "r0",
+              "type": "number"
+            },
+            {
+              "name": "r1",
+              "type": "boolean"
             }
           ]
         },
@@ -1092,50 +3174,157 @@
           "params": [
             {
               "name": "key",
-              "type": "number"
+              "type": "Key"
             },
             {
               "name": "items",
-              "type": "any"
+              "type": "{ { label: string, icon: string?, badge: string? } }"
             },
             {
               "name": "active",
               "type": "number",
               "role": "index"
+            },
+            {
+              "name": "opts",
+              "type": "{ open: boolean?, variant: (\"standard\" | \"modal\")?, header: string?, width_dp: number? }?"
+            }
+          ],
+          "returns": [
+            {
+              "name": "r0",
+              "type": "number"
+            },
+            {
+              "name": "r1",
+              "type": "boolean"
+            },
+            {
+              "name": "r2",
+              "type": "boolean"
             }
           ]
         },
         {
           "name": "menu",
           "doc": "Material 3 dropdown menu.",
-          "returns": [
+          "params": [
             {
-              "name": "picked",
-              "type": "number",
-              "role": "index"
+              "name": "key",
+              "type": "Key"
+            },
+            {
+              "name": "anchor",
+              "type": "Key"
             },
             {
               "name": "open",
               "type": "boolean",
               "role": "in_out"
+            },
+            {
+              "name": "items",
+              "type": "{ string | { label: string, icon: string?, trailing: string?, disabled: boolean?, divider_after: boolean? } }"
+            },
+            {
+              "name": "min_width_dp",
+              "type": "number?"
+            }
+          ],
+          "returns": [
+            {
+              "name": "r0",
+              "type": "number"
+            },
+            {
+              "name": "r1",
+              "type": "boolean"
             }
           ]
         },
         {
           "name": "filter_digits",
-          "doc": "Built-in digits text filter."
+          "doc": "Built-in digits text filter.",
+          "params": [
+            {
+              "name": "old_text",
+              "type": "string"
+            },
+            {
+              "name": "proposed",
+              "type": "string"
+            }
+          ],
+          "returns": [
+            {
+              "name": "r0",
+              "type": "boolean"
+            }
+          ]
         },
         {
           "name": "filter_int",
-          "doc": "Built-in integer text filter."
+          "doc": "Built-in integer text filter.",
+          "params": [
+            {
+              "name": "old_text",
+              "type": "string"
+            },
+            {
+              "name": "proposed",
+              "type": "string"
+            }
+          ],
+          "returns": [
+            {
+              "name": "r0",
+              "type": "boolean"
+            }
+          ]
         },
         {
           "name": "filter_decimal",
-          "doc": "Built-in decimal text filter."
+          "doc": "Built-in decimal text filter.",
+          "params": [
+            {
+              "name": "old_text",
+              "type": "string"
+            },
+            {
+              "name": "proposed",
+              "type": "string"
+            },
+            {
+              "name": "max_decimals",
+              "type": "number?"
+            }
+          ],
+          "returns": [
+            {
+              "name": "r0",
+              "type": "boolean"
+            }
+          ]
         },
         {
           "name": "filter_uppercase",
-          "doc": "Built-in uppercase text filter."
+          "doc": "Built-in uppercase text filter.",
+          "params": [
+            {
+              "name": "old_text",
+              "type": "string"
+            },
+            {
+              "name": "proposed",
+              "type": "string"
+            }
+          ],
+          "returns": [
+            {
+              "name": "r0",
+              "type": "string"
+            }
+          ]
         }
       ]
     }

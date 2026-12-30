@@ -466,182 +466,184 @@ declare ui: {
 	clipboard_get: () -> (string, boolean),
 }
 
+-- BEGIN GENERATED: wdg
 declare wdg: {
-	--- Declares a button and returns true when clicked or activated.
+	--- Standard button.
 	button: (key: Key, label: string, variant: ButtonVariant?, style: { [string]: any }?) -> boolean,
-	--- Draws a named Lucide icon.
+	--- Lucide vector icon.
 	icon: (name: string, size_dp: number?, color: PackedColor?) -> (),
-	--- Declares an icon button; returns true when clicked.
+	--- Icon button.
 	icon_button: (key: Key, icon_name: string, opts: IconButtonOpts?) -> boolean,
-	--- Declares a checkbox; returns (value, changed).
+	--- Checkbox.
 	checkbox: (key: Key, label: string, value: boolean, style: { [string]: any }?) -> (boolean, boolean),
-	--- Declares a toggle switch; returns (value, changed).
+	--- Toggle switch.
 	toggle: (key: Key, label: string, value: boolean, style: { [string]: any }?) -> (boolean, boolean),
-	--- Declares a radio button; returns true when clicked.
+	--- Radio button.
 	radio: (key: Key, label: string, selected: boolean, style: { [string]: any }?) -> boolean,
-	--- Declares a toggle chip; returns true when clicked.
+	--- Toggleable chip.
 	chip: (key: Key, label: string, active: boolean, style: { [string]: any }?) -> boolean,
-	--- Declares a slider; returns (value, changed).
+	--- Horizontal slider.
 	slider: (key: Key, value: number, min: number, max: number, opts: { [string]: any }?, style: { [string]: any }?) -> (number, boolean),
-	--- Declares a numeric input; returns (value, changed).
+	--- Numeric stepper/input.
 	number_input: (key: Key, value: number, opts: { [string]: any }?) -> (number, boolean),
-	--- Declares a text input; returns (text, changed, committed).
+	--- Text input with optional on_filter.
 	text_input: (key: Key, value: string, opts: TextInputOpts?) -> (string, boolean, boolean),
-	--- Built-in text filter accepting ASCII digits only.
+	--- Built-in digits text filter.
 	filter_digits: (old_text: string, proposed: string) -> boolean,
-	--- Built-in text filter accepting optional leading '-' and ASCII digits.
+	--- Built-in integer text filter.
 	filter_int: (old_text: string, proposed: string) -> boolean,
-	--- Built-in text filter accepting decimals with optional max fractional digits.
+	--- Built-in decimal text filter.
 	filter_decimal: (old_text: string, proposed: string, max_decimals: number?) -> boolean,
-	--- Built-in text filter transforming ASCII lowercase letters to uppercase.
+	--- Built-in uppercase text filter.
 	filter_uppercase: (old_text: string, proposed: string) -> string,
-	--- Declares a themed text label with an optional role and TextOptions.
+	--- Themed text.
 	text: (content: string, role: TextRole?, opts: TextOptions?) -> (),
-	--- Declares a themed title text label.
-	text_title: (content: string, opts: TextOptions?) -> (),
-	--- Declares a themed body text label.
-	text_body: (content: string, opts: TextOptions?) -> (),
-	--- Declares a themed small text label.
-	text_small: (content: string, opts: TextOptions?) -> (),
-	--- Declares a themed caption text label.
-	text_caption: (content: string, opts: TextOptions?) -> (),
-	--- Declares a themed field text label.
-	text_field: (content: string, opts: TextOptions?) -> (),
-	--- Declares a compact status or count badge pill.
+	--- Status badge.
 	badge: (content: string, tone: BadgeTone?, style: { [string]: any }?) -> (),
-	--- Draws a keyboard shortcut hint.
+	--- Keyboard shortcut keycap.
 	kbd: (shortcut: string, style: { [string]: any }?) -> (),
-	--- Declares a key/value settings row.
+	--- Key-value display row.
 	kv_row: (key: Key, label: string, value: string, opts: { [string]: any }?) -> (),
-	--- Declares a horizontal or vertical divider.
+	--- Horizontal or vertical divider.
 	divider: (vertical: boolean?, style: { [string]: any }?) -> (),
-	--- Draws a progress bar at fraction 0..1.
+	--- Linear progress bar.
 	progress: (key: Key, fraction: number, style: { [string]: any }?) -> (),
-	--- Draws an animated spinner.
+	--- Indeterminate spinner.
 	spinner: (key: Key, size_dp: number?, style: { [string]: any }?) -> (),
-	--- Declares a selectable list row; returns true when left-clicked.
+	--- Selectable list row.
 	list_row: (key: Key, opts: ListRowOpts) -> boolean,
-	--- Declares a segmented button row; returns (selected 1-based, changed).
+	--- Segmented control.
 	segmented: (key: Key, items: { SegmentedItem }, selected: number, style: { [string]: any }?) -> (number, boolean),
-	--- Declares a tab bar; returns (active 1-based, changed).
+	--- Tab strip.
 	tabs: (key: Key, items: { TabItem }, active: number, variant: TabVariant?, style: { [string]: any }?) -> (number, boolean),
-	--- Declares a searchable combobox; returns (selected 1-based, changed).
+	--- Searchable combobox.
 	combo: (key: Key, options: { ComboOption }, selected: number, opts: { [string]: any }?, style: { [string]: any }?) -> (number, boolean),
-	--- Draws a sparkline chart from a numeric array.
+	--- Inline sparkline chart.
 	sparkline: (key: Key, values: { number }, opts: { [string]: any }?) -> (),
-	--- Declares a card container around the callback body.
-	card: ((body: () -> ()) -> ()) & ((key: Key, body: () -> ()) -> ()) & ((key: Key, style: { [string]: any }, body: () -> ()) -> ()),
-	--- Declares a toolbar container around the callback body.
-	toolbar: ((body: () -> ()) -> ()) & ((key: Key, body: () -> ()) -> ()) & ((key: Key, style: { [string]: any }, body: () -> ()) -> ()),
-	--- Declares a status bar container around the callback body.
-	status_bar: ((body: () -> ()) -> ()) & ((key: Key, body: () -> ()) -> ()) & ((key: Key, style: { [string]: any }, body: () -> ()) -> ()),
-	--- Declares a mobile-friendly bottom navigation bar; returns (active 1-based, changed).
-	bottom_nav: (key: Key, items: { TabItem }, active: number, safe_bottom_dp: number?, style: { [string]: any }?) -> (number, boolean),
-	--- Draws a clickable breadcrumb trail; returns the clicked segment (1-based) or 0.
-	breadcrumb: (key: Key, crumbs: { string }, style: { [string]: any }?) -> number,
-	--- Declares a status banner; returns true when dismissed.
-	banner: (key: Key, text: string, tone: ToastTone?, dismissible: boolean?, style: { [string]: any }?) -> boolean,
-	--- Declares a collapsible section; returns current open state.
+	--- Card container scope.
+	card: ((body: () -> ()) -> ()) & ((key: Key, body: () -> ()) -> ()) & ((key: Key, style: { [string]: any }, body: () -> ()) -> ),
+	--- Toolbar scope.
+	toolbar: ((body: () -> ()) -> ()) & ((key: Key, body: () -> ()) -> ()) & ((key: Key, style: { [string]: any }, body: () -> ()) -> ),
+	--- Collapsible disclosure scope.
 	collapsible: (key: Key, title: string, open: boolean, body: () -> (), style: { [string]: any }?) -> boolean,
-	--- Declares a modal dialog; returns (open, dismissed).
+	--- Modal overlay scope.
 	modal: (key: Key, open: boolean, body: () -> (), style: { [string]: any }?) -> (boolean, boolean),
-	--- Queues a toast notification.
+	--- Enqueue a toast notification.
 	toast_push: (title: string, body: string?, tone: ToastTone?, ttl_ms: number?) -> (),
-	--- Draws active toast notifications; returns the toast count.
+	--- Render active toast queue.
 	toasts: (key: Key?, style: { [string]: any }?) -> number,
-	--- Dismisses a toast notification by id.
-	toast_dismiss: (id: number) -> (),
-	--- Draws a settings row label with an optional subtitle.
-	settings_row_label: (title: string, subtitle: string?) -> (),
-	--- Shows a tooltip anchored to another widget; returns true when visible.
-	tooltip: (key: Key, anchor_key: Key, text: string, opts: { [string]: any }?) -> boolean,
-	--- Declares an anchored popup menu; returns (status, chosen 1-based index).
-	menu: (key: Key, anchor_key: Key, items: { MenuItem }, opts: { [string]: any }?) -> ("open" | "chosen" | "dismissed", number),
-	--- Declares a multi-selection dropdown; returns (selected labels, changed).
-	multi_select: (key: Key, options: { MultiSelectOption }, selected: { string }, opts: MultiSelectOpts?) -> ({ string }, boolean),
-	--- Declares a resizable split pane with primary and secondary callbacks.
-	split_pane: (key: Key, axis: ("horizontal" | "vertical"), opts: SplitPaneOpts, primary: () -> (), secondary: (() -> ())?) -> (),
-	--- Renders a virtualized tree; returns (selected_id, toggled_id, hovered_id).
-	tree: (key: Key, nodes: { any }, style: { [string]: any }?) -> (number, number, number),
-	--- Opens a collapsible tree branch; returns (open, show_children, clicked).
-	tree_branch_begin: (key: Key, label: string, depth: number, open: boolean, selected: boolean?, badge: string?, style: { [string]: any }?) -> (boolean, boolean, boolean),
-	--- Closes a tree branch opened with `tree_branch_begin`.
-	tree_branch_end: () -> (),
-	--- Declares a tree leaf row; returns true when clicked.
-	tree_leaf: (key: Key, label: string, depth: number, selected: boolean?, trailing: string?, style: { [string]: any }?) -> boolean,
-	--- Declares a virtualized sortable table; returns (sort column 1-based, descending, activated row 1-based).
-	table: (key: Key, columns: { TableColumn }, row_count: number, render_cell: ((row: number, col: number) -> ()), style: { [string]: any }?) -> (number, boolean, number),
-	--- Draws a grouped bar chart.
-	bar_chart: (key: Key, categories: { string }, series: { any }, opts: { [string]: any }?) -> (),
-	--- Draws a multi-series line chart.
-	line_plot: (key: Key, series: { any }, opts: { [string]: any }?, style: { [string]: any }?) -> (),
-	--- Draws a radar chart.
-	radar_chart: (key: Key, axes: { string }, series: { any }, opts: { [string]: any }?) -> (),
-	--- Draws a donut chart.
-	donut_chart: (key: Key, slices: { any }, opts: { [string]: any }?) -> (),
-	--- Draws a multi-arc ring gauge with optional center title and subtitle.
-	ring_gauge: (key: Key, arcs: { any }, center_title: string?, center_sub: string?, style: { [string]: any }?) -> (),
-	--- Declares a splitter sash; returns (offset, changed, started, ended, hovering).
-	sash: (key: Key, opts: { [string]: any }?) -> (boolean, number, boolean, boolean, boolean),
-	--- Applies style overrides to widgets declared inside the callback scope.
+	--- Push style overrides for body.
 	style_scope: (overrides: StyleOverrides, body: () -> ()) -> (),
-	--- Applies a text font id override to the callback scope.
+	--- Push font override for body.
 	text_font_scope: (font: number, body: () -> ()) -> (),
-	--- Applies a text size override in dp to the callback scope.
+	--- Push font size override for body.
 	text_size_scope: (size_dp: number, body: () -> ()) -> (),
-	--- Applies a text color override to the callback scope.
+	--- Push text color override for body.
 	text_color_scope: (color: PackedColor, body: () -> ()) -> (),
-	--- Applies a font weight override to the callback scope.
+	--- Push font weight override for body.
 	text_weight_scope: (weight: number, body: () -> ()) -> (),
-	--- Applies a font slant override to the callback scope.
+	--- Push font slant override for body.
 	text_slant_scope: (slant: TextSlant, body: () -> ()) -> (),
-	--- Applies a line height override in dp to the callback scope.
+	--- Push line height override for body.
 	line_height_scope: (height_dp: number, body: () -> ()) -> (),
-	--- Applies a letter spacing override in dp to the callback scope.
+	--- Push letter spacing override for body.
 	letter_spacing_scope: (spacing: number, body: () -> ()) -> (),
-	--- Applies a glyph hinting mode override to the callback scope.
+	--- Push font hinting override for body.
 	hinting_scope: (mode: ("default" | "off" | "on"), body: () -> ()) -> (),
-	--- Applies a selection band color override to the callback scope.
+	--- Push selection background color override.
 	selection_color_scope: (color: PackedColor, body: () -> ()) -> (),
-	--- Applies a selected text color override to the callback scope.
+	--- Push selection text color override.
 	selection_text_color_scope: (color: PackedColor, body: () -> ()) -> (),
-	--- Applies a background color override to the callback scope.
+	--- Push background color override.
 	background_scope: (color: PackedColor, body: () -> ()) -> (),
-	--- Applies a border color override to the callback scope.
+	--- Push border color override.
 	border_scope: (color: PackedColor, body: () -> ()) -> (),
-	--- Applies a border width override in dp to the callback scope.
+	--- Push border width override.
 	border_width_scope: (width_dp: number, body: () -> ()) -> (),
-	--- Applies a corner radius override in dp to the callback scope.
+	--- Push corner radius override.
 	radius_scope: (radius_dp: number, body: () -> ()) -> (),
-	--- Applies a caret color override to the callback scope.
+	--- Push caret color override.
 	caret_color_scope: (color: PackedColor, body: () -> ()) -> (),
-	--- Applies editor style overrides to the callback scope.
+	--- Push code editor style for body.
 	editor_style_scope: (style: { [string]: any }, body: () -> ()) -> (),
-	--- Returns the default dark theme (Catppuccin Mocha).
+	--- Default theme preset.
 	theme_default: () -> Theme,
-	--- Returns the Catppuccin Mocha dark theme; optional fonts override body/mono font ids.
+	--- Dark theme preset.
 	theme_dark: (fonts: ThemeFonts?) -> Theme,
-	--- Returns the Catppuccin Latte light theme; optional fonts override body/mono font ids.
+	--- Light theme preset.
 	theme_light: (fonts: ThemeFonts?) -> Theme,
-	--- Returns the Catppuccin Mocha dark theme; optional fonts override body/mono font ids.
+	--- Catppuccin Mocha theme preset.
 	theme_catppuccin_mocha: (fonts: ThemeFonts?) -> Theme,
-	--- Returns the Catppuccin Latte light theme; optional fonts override body/mono font ids.
+	--- Catppuccin Latte theme preset.
 	theme_catppuccin_latte: (fonts: ThemeFonts?) -> Theme,
-	--- Returns the One Dark theme; optional fonts override body/mono font ids.
+	--- One Dark theme preset.
 	theme_one_dark: (fonts: ThemeFonts?) -> Theme,
-	--- Returns the One Light theme; optional fonts override body/mono font ids.
+	--- One Light theme preset.
 	theme_one_light: (fonts: ThemeFonts?) -> Theme,
-	--- Returns the Gruvbox Dark theme; optional fonts override body/mono font ids.
+	--- Gruvbox Dark theme preset.
 	theme_gruvbox_dark: (fonts: ThemeFonts?) -> Theme,
-	--- Returns the Gruvbox Light theme; optional fonts override body/mono font ids.
+	--- Gruvbox Light theme preset.
 	theme_gruvbox_light: (fonts: ThemeFonts?) -> Theme,
-	--- Returns the Ayu Dark theme; optional fonts override body/mono font ids.
+	--- Ayu Dark theme preset.
 	theme_ayu_dark: (fonts: ThemeFonts?) -> Theme,
-	--- Pushes a theme for the callback scope; widgets declared inside use it.
+	--- Push a Theme table for body.
 	theme_scope: (theme: Theme, body: () -> ()) -> (),
-	--- Returns a copy of the active theme token table.
+	--- Active Theme table.
 	current_theme: () -> Theme,
+	--- End a tree branch container.
+	tree_branch_end: () -> (),
+	--- Status bar container scope.
+	status_bar: ((body: () -> ()) -> ()) & ((key: Key, body: () -> ()) -> ()) & ((key: Key, style: { [string]: any }, body: () -> ()) -> ),
+	--- Bottom navigation bar.
+	bottom_nav: (key: Key, items: { TabItem }, active: number, safe_bottom_dp: number?, style: { [string]: any }?) -> (number, boolean),
+	--- Breadcrumb navigation trail.
+	breadcrumb: (key: Key, crumbs: { string }, style: { [string]: any }?) -> number,
+	--- Inline notification banner.
+	banner: (key: Key, text: string, tone: ToastTone?, dismissible: boolean?, style: { [string]: any }?) -> boolean,
+	--- Dismiss a toast by id.
+	toast_dismiss: (id: number) -> (),
+	--- Settings row title and subtitle.
+	settings_row_label: (title: string, subtitle: string?) -> (),
+	--- Title-role themed text.
+	text_title: (content: string, opts: TextOptions?) -> (),
+	--- Body-role themed text.
+	text_body: (content: string, opts: TextOptions?) -> (),
+	--- Small-role themed text.
+	text_small: (content: string, opts: TextOptions?) -> (),
+	--- Caption-role themed text.
+	text_caption: (content: string, opts: TextOptions?) -> (),
+	--- Field-role themed text.
+	text_field: (content: string, opts: TextOptions?) -> (),
+	--- Draggable resize sash.
+	sash: (key: Key, opts: { [string]: any }?) -> (boolean, number, boolean, boolean, boolean),
+	--- Hover tooltip anchored to a key.
+	tooltip: (key: Key, anchor_key: Key, text: string, opts: { [string]: any }?) -> boolean,
+	--- Popup menu anchored to a key.
+	menu: (key: Key, anchor_key: Key, items: { MenuItem }, opts: { [string]: any }?) -> ("open" | "chosen" | "dismissed", number),
+	--- Multi-select dropdown.
+	multi_select: (key: Key, options: { MultiSelectOption }, selected: { string }, opts: MultiSelectOpts?) -> ({ string }, boolean),
+	--- Resizable split pane scope.
+	split_pane: (key: Key, axis: ("horizontal" | "vertical"), opts: SplitPaneOpts, primary: () -> (), secondary: (() -> ())?) -> (),
+	--- Flat-list tree view.
+	tree: (key: Key, nodes: { any }, style: { [string]: any }?) -> (number, number, number),
+	--- Begin a collapsible tree branch.
+	tree_branch_begin: (key: Key, label: string, depth: number, open: boolean, selected: boolean?, badge: string?, style: { [string]: any }?) -> (boolean, boolean, boolean),
+	--- Tree leaf row.
+	tree_leaf: (key: Key, label: string, depth: number, selected: boolean?, trailing: string?, style: { [string]: any }?) -> boolean,
+	--- Virtualized data table.
+	table: (key: Key, columns: { TableColumn }, row_count: number, render_cell: ((row: number, col: number) -> ()), style: { [string]: any }?) -> (number, boolean, number),
+	--- Grouped or stacked bar chart.
+	bar_chart: (key: Key, categories: { string }, series: { any }, opts: { [string]: any }?) -> (),
+	--- Multi-series line/area plot.
+	line_plot: (key: Key, series: { any }, opts: { [string]: any }?, style: { [string]: any }?) -> (),
+	--- Radar / spider chart.
+	radar_chart: (key: Key, axes: { string }, series: { any }, opts: { [string]: any }?) -> (),
+	--- Donut / pie chart.
+	donut_chart: (key: Key, slices: { any }, opts: { [string]: any }?) -> (),
+	--- Concentric ring gauge.
+	ring_gauge: (key: Key, arcs: { any }, center_title: string?, center_sub: string?, style: { [string]: any }?) -> (),
 }
+-- END GENERATED: wdg
 
 export type ColorScheme = {
 	primary: PackedColor,
@@ -771,128 +773,149 @@ export type Material3TypeRole =
 
 export type Material3ButtonVariant = "filled" | "tonal" | "outlined" | "text" | "elevated" | "danger"
 
+-- BEGIN GENERATED: material3
 declare material3: {
-	--- Returns the baseline Material 3 color scheme for light/dark and contrast.
-	default_scheme: (opts: SchemeOptions?) -> ColorScheme,
-	--- Applies a complete Material 3 color scheme to the callback scope.
-	theme_scope: (scheme: ColorScheme, body: () -> ()) -> (),
-	--- Applies sparse color-role overrides to the active scheme for the callback scope.
-	color_scope: (overrides: ColorOverrides, body: () -> ()) -> (),
-	--- Returns the active Material 3 color scheme.
-	current_scheme: () -> ColorScheme,
-	--- Generates a Material 3 color scheme from a seed color and options.
-	scheme_from_seed: (seed: PackedColor, opts: SchemeOptions?) -> ColorScheme,
-	--- Applies a seed-generated scheme to the callback scope.
-	seed_scope: (opts: SeedSchemeOptions, body: () -> ()) -> (),
-	--- Declares a Material 3 text label.
-	text: (content: string, role: Material3TypeRole?, opts: { [string]: any }?) -> (),
-	--- Declares a Material 3 divider.
-	divider: (vertical: boolean?) -> (),
-	--- Declares a Material 3 badge.
-	badge: (label: string, style: { [string]: any }?) -> (),
-	--- Declares a Material 3 button; returns true when clicked.
-	button: (key: Key, label: string, variant: Material3ButtonVariant?, opts: { height: number?, disabled: boolean? }?) -> boolean,
-	--- Declares a Material 3 top app bar; returns (back, action 1-based).
-	top_bar: (key: Key, title: string, opts: { subtitle: string?, show_back: boolean?, back_text: string?, actions: { TopBarAction }?, bg: PackedColor? }?) -> (boolean, number),
-	--- Declares a Material 3 bottom navigation bar; returns (active 1-based, changed).
-	bottom_bar: (key: Key, items: { BottomNavItem }, active: number) -> (number, boolean),
-	--- Declares a Material 3 navigation rail; returns (active 1-based, changed).
-	nav_rail: (key: Key, items: { BottomNavItem }, active: number) -> (number, boolean),
-	--- Declares a Material 3 floating action button; returns true when clicked.
-	fab: (key: Key, opts: { icon: string?, label: string?, bg: PackedColor?, fg: PackedColor? }?) -> boolean,
-	--- Declares a Material 3 list tile; returns true when clicked.
-	list_tile: (key: Key, opts: { title: string, subtitle: string?, leading_badge: string?, trailing_text: string?, selected: boolean?, show_divider: boolean? }) -> boolean,
-	--- Declares a Material 3 search bar; returns (text, changed, submitted).
-	search_bar: (key: Key, placeholder: string, value: string?) -> (string, boolean, boolean),
-	--- Declares a Material 3 filter chip; returns true when clicked.
-	filter_chip: (key: Key, label: string, selected: boolean) -> boolean,
-	--- Declares a Material 3 segmented button row; returns (selected 1-based, changed).
-	segmented: (key: Key, labels: { string }, selected: number) -> (number, boolean),
-	--- Declares a Material 3 wheel-style picker; returns (selected 1-based, changed).
-	picker: (key: Key, options: { string }, selected: number, visible_rows: number?) -> (number, boolean),
-	--- Declares a Material 3 dialog; returns open state.
-	dialog: (key: Key, open: boolean, title: string, body: () -> (), width_dp: number?) -> boolean,
-	--- Declares a Material 3 modal bottom sheet; returns (open, dismissed).
-	bottom_sheet: (key: Key, open: boolean, body: () -> ()) -> (boolean, boolean),
-	--- Declares a Material 3 action sheet; returns (open, chosen 1-based, picked).
-	action_sheet: (key: Key, open: boolean, title: string, items: { MobileActionItem }) -> (boolean, number, boolean),
-	--- Declares a Material 3 alert dialog; returns (open, outcome).
-	alert_dialog: (key: Key, open: boolean, title: string, message: string, confirm: string?, cancel: string?, destructive: boolean?) -> (boolean, "none" | "confirmed" | "cancelled"),
-	--- Declares a swipeable row; returns (row_clicked, action_clicked).
-	swipe_row: (key: Key, title: string, action_label: string, subtitle: string?) -> (boolean, boolean),
-	--- Wraps content in pull-to-refresh; returns true when triggered.
-	pull_to_refresh: (key: Key, refreshing: boolean, body: () -> ()) -> boolean,
-	--- Queues a snackbar message.
-	snackbar_show: (message: string, action_label: string?, ttl_ms: number?) -> (),
-	--- Draws the active snackbar; returns true when its action is clicked.
-	snackbar: (key: Key?, bottom_offset_dp: number?) -> boolean,
-	--- Returns the Material 3 window width class ("compact" | "medium" | "expanded").
-	window_size_class: () -> "compact" | "medium" | "expanded",
-	--- Applies Material 3 typography overrides to the callback scope.
-	typography_scope: (overrides: { [string]: { [string]: any } }, body: () -> ()) -> (),
-	--- Applies Material 3 corner-radius shape overrides to the callback scope.
-	shapes_scope: (shapes: { extra_small: number?, small: number?, medium: number?, large: number?, extra_large: number? }, body: () -> ()) -> (),
-	--- Selects "standard" or "expressive" Material 3 spring motion for the scope.
-	motion_scope: (scheme: "standard" | "expressive", body: () -> ()) -> (),
-	--- Composable Material 3 button scope; returns true when clicked.
-	button_scope: (key: Key, variant: Material3ButtonVariant?, opts: { [string]: any }?, body: () -> ()) -> boolean,
-	--- Composable Material 3 card container; returns true when clickable and clicked.
-	card: (key: Key, variant: ("elevated" | "filled" | "outlined")?, opts: { [string]: any }?, body: () -> ()) -> boolean,
-	--- Composable Material 3 list tile scope; returns true when clicked.
-	list_tile_scope: (key: Key, opts: { selected: boolean?, show_divider: boolean?, height_dp: number?, bg: PackedColor? }?, body: () -> ()) -> boolean,
-	--- Composable Material 3 top bar scope (body holds trailing actions); returns back clicked.
-	top_bar_scope: (key: Key, title: string, opts: { subtitle: string?, show_back: boolean?, back_text: string?, bg: PackedColor? }?, body: () -> ()) -> boolean,
-	--- Declares a Material 3 icon button; returns true when clicked.
-	icon_button: (key: Key, variant: ("standard" | "filled" | "tonal" | "outlined")?, opts: { icon: string?, label: string?, selected: boolean?, toggleable: boolean?, disabled: boolean?, size_dp: number? }?) -> boolean,
-	--- Declares a Material 3 text field (outlined or filled); returns (text, changed, submitted).
-	text_field: (key: Key, value: string, variant: ("outlined" | "filled")?, opts: { label: string?, placeholder: string?, supporting_text: string?, error_text: string?, prefix: string?, suffix: string?, obscure: boolean?, max_length: number?, on_filter: TextFilterFn?, disabled: boolean?, read_only: boolean? }?) -> (string, boolean, boolean),
-	--- Declares a Material 3 switch; returns (value, changed).
-	toggle: (key: Key, label: string, value: boolean) -> (boolean, boolean),
-	--- Declares a Material 3 checkbox; returns (value, changed).
-	checkbox: (key: Key, label: string, value: boolean, disabled: boolean?) -> (boolean, boolean),
-	--- Declares a Material 3 tri-state checkbox; returns (state, changed).
-	checkbox_tristate: (key: Key, label: string, state: "unchecked" | "checked" | "indeterminate", disabled: boolean?) -> ("unchecked" | "checked" | "indeterminate", boolean),
-	--- Declares a Material 3 radio button; returns true when picked.
-	radio: (key: Key, label: string, selected: boolean, disabled: boolean?) -> boolean,
-	--- Declares a Material 3 slider; returns (value, changed).
-	slider: (key: Key, value: number, opts: { min: number?, max: number?, steps: number?, disabled: boolean?, label: string? }?) -> (number, boolean),
-	--- Declares a Material 3 two-thumb range slider; returns (lo, hi, changed).
-	range_slider: (key: Key, lo: number, hi: number, opts: { min: number?, max: number?, steps: number?, disabled: boolean?, label: string? }?) -> (number, number, boolean),
-	--- Declares a Material 3 linear progress indicator (value < 0 or omitted = indeterminate).
-	progress_linear: (key: Key, value: number?) -> (),
-	--- Declares a Material 3 circular progress indicator (value < 0 or omitted = indeterminate).
-	progress_circular: (key: Key, value: number?, size_dp: number?, stroke_dp: number?) -> (),
-	--- Declares a Material 3 assist chip; returns true when clicked.
-	assist_chip: (key: Key, label: string, opts: { icon: string?, elevated: boolean?, disabled: boolean? }?) -> boolean,
-	--- Declares a Material 3 suggestion chip; returns true when clicked.
-	suggestion_chip: (key: Key, label: string, opts: { icon: string?, elevated: boolean?, disabled: boolean? }?) -> boolean,
-	--- Declares a Material 3 input chip; returns (clicked, dismissed).
-	input_chip: (key: Key, label: string, selected: boolean?, dismissible: boolean?, opts: { icon: string?, disabled: boolean? }?) -> (boolean, boolean),
-	--- Declares a 6 dp Material 3 notification dot badge.
-	badge_dot: (color: PackedColor?) -> (),
-	--- Declares a Material 3 numeric count badge ("3", "99+").
+	--- date_picker declares a Material 3 calendar date picker card bound to
+`value^`. Optional `view_year`/`view_month` track the displayed month
+independently of `value^`. Returns true when the user picks a day.
+	date_picker: (key: number, value: Date_Value, view_year: number?, view_month: number?) -> (Date_Value, number, number, boolean),
+	--- time_picker declares a Material 3 time picker card bound to `value^`.
+Supports 12-hour (with AM/PM toggle) and 24-hour modes. Returns true when
+`value^` changes.
+	time_picker: (key: number, value: Time_Value, use_24h: boolean?) -> (Time_Value, boolean),
+	--- list_tile_scope opens a composable Material 3 list row (with state layer,
+sparkle ripple, and optional divider) for custom leading/body/trailing
+children. Query `ui.signal(ctx, key).left_clicked` for tap detection.
+	list_tile_scope: (key: number, opts: List_Tile_Scope_Opts?, body: () -> ()) -> (),
+	--- shapes_scope pushes `shapes` for the lexical scope (`if m3.shapes_scope(...)`).
+	shapes_scope: (shapes: Shapes, body: () -> ()) -> (),
+	--- motion_scope pushes `scheme` for the lexical scope (`if m3.motion_scope(...)`).
+	motion_scope: (scheme: Motion_Scheme, body: () -> ()) -> (),
+	--- window_size_class returns the Material 3 width class for `ctx.avail.x`.
+	window_size_class: () -> Window_Size_Class,
+	--- checkbox declares a Material 3 checkbox bound to `checked^`; returns true on
+the frame its value changes.
+	checkbox: (key: number, label: string, checked: boolean, disabled: boolean?) -> (boolean, boolean),
+	--- checkbox_tristate declares a Material 3 tri-state checkbox; clicking cycles
+Unchecked/Indeterminate -> Checked -> Unchecked.
+	checkbox_tristate: (key: number, label: string, state: Checkbox_State, disabled: boolean?) -> (Checkbox_State, boolean),
+	--- radio declares a Material 3 radio button with spring-animated inner dot.
+Returns true when clicked or activated while unselected.
+	radio: (key: number, label: string, selected: boolean, disabled: boolean?) -> boolean,
+	--- slider declares a Material 3 slider bound to `value^` in `[opts.min, opts.max]`.
+Returns true on frames where `value^` changes via pointer drag or arrow keys.
+	slider: (key: number, value: number, opts: Slider_Opts?) -> (number, boolean),
+	--- range_slider declares a Material 3 two-thumb range slider bound to
+`lo_val^..hi_val^` within `[opts.min, opts.max]`. Dragging grabs the nearer
+thumb and clamps `lo_val^ <= hi_val^`. Returns true when either end changes.
+	range_slider: (key: number, lo_val: number, hi_val: number, opts: Slider_Opts?) -> (number, number, boolean),
+	--- current_scheme returns the active Material 3 color scheme. When no scope is
+active it returns the default light scheme.
+	current_scheme: () -> Color_Scheme,
+	--- tooltip declares a Material 3 tooltip anchored to `anchor_key` whenever that
+anchor is hovered or focused.
+	tooltip: (key: number, anchor_key: number, message: string, title: string?, variant: Tooltip_Variant?) -> (),
+	--- badge_dot declares a 6 dp Material 3 small notification dot badge (`error`
+color by default).
+	badge_dot: (color: number?) -> (),
+	--- badge_count declares a Material 3 numeric count badge (`"3"`, `"99+"`) in
+`error` / `on_error` roles. Does nothing when `count <= 0`.
 	badge_count: (count: number, max_count: number?) -> (),
-	--- Declares Material 3 primary or secondary tabs; returns (active 1-based, changed).
+	--- toggle declares a Material 3 switch row bound to `value`; returns true on
+the frame it is toggled by click or activation. The effective `value^`
+updates immediately while thumb slide, thumb size, and track color animate
+via M3 springs.
+	toggle: (key: number, label: string, value: boolean) -> (boolean, boolean),
+	--- Default Material 3 Color_Scheme.
+	default_scheme: (opts: SchemeOptions?) -> ColorScheme,
+	--- Push a Material 3 Color_Scheme for body.
+	theme_scope: (scheme: ColorScheme, body: () -> ()) -> (),
+	--- Override active Material 3 colors for body.
+	color_scope: (overrides: ColorOverrides, body: () -> ()) -> (),
+	--- Generate a Material 3 Color_Scheme from a seed color.
+	scheme_from_seed: (seed: PackedColor, opts: SchemeOptions?) -> ColorScheme,
+	--- Push a seed-generated Material 3 Color_Scheme for body.
+	seed_scope: (opts: SeedSchemeOptions, body: () -> ()) -> (),
+	--- Material 3 typography scope.
+	typography_scope: (overrides: { [string]: { [string]: any } }, body: () -> ()) -> (),
+	--- Material 3 typographic text.
+	text: (content: string, role: Material3TypeRole?, opts: { [string]: any }?) -> (),
+	--- Material 3 divider.
+	divider: (vertical: boolean?) -> (),
+	--- Material 3 badge.
+	badge: (label: string, style: { [string]: any }?) -> (),
+	--- Material 3 button.
+	button: (key: Key, label: string, variant: Material3ButtonVariant?, opts: { height: number?, disabled: boolean? }?) -> boolean,
+	--- Composable Material 3 button scope.
+	button_scope: (key: Key, variant: Material3ButtonVariant?, opts: { [string]: any }?, body: () -> ()) -> boolean,
+	--- Composable Material 3 card container.
+	card: (key: Key, variant: ("elevated" | "filled" | "outlined")?, opts: { [string]: any }?, body: () -> ()) -> boolean,
+	--- Material 3 top app bar.
+	top_bar: (key: Key, title: string, opts: { subtitle: string?, show_back: boolean?, back_text: string?, actions: { TopBarAction }?, bg: PackedColor? }?) -> (boolean, number),
+	--- Composable Material 3 top bar scope.
+	top_bar_scope: (key: Key, title: string, opts: { subtitle: string?, show_back: boolean?, back_text: string?, bg: PackedColor? }?, body: () -> ()) -> boolean,
+	--- Material 3 bottom navigation bar.
+	bottom_bar: (key: Key, items: { BottomNavItem }, active: number) -> (number, boolean),
+	--- Material 3 navigation rail.
+	nav_rail: (key: Key, items: { BottomNavItem }, active: number) -> (number, boolean),
+	--- Material 3 floating action button.
+	fab: (key: Key, opts: { icon: string?, label: string?, bg: PackedColor?, fg: PackedColor? }?) -> boolean,
+	--- Material 3 list tile.
+	list_tile: (key: Key, opts: { title: string, subtitle: string?, leading_badge: string?, trailing_text: string?, selected: boolean?, show_divider: boolean? }) -> boolean,
+	--- Material 3 search bar.
+	search_bar: (key: Key, placeholder: string, value: string?) -> (string, boolean, boolean),
+	--- Material 3 filter chip.
+	filter_chip: (key: Key, label: string, selected: boolean) -> boolean,
+	--- Material 3 segmented buttons.
+	segmented: (key: Key, labels: { string }, selected: number) -> (number, boolean),
+	--- Material 3 wheel picker.
+	picker: (key: Key, options: { string }, selected: number, visible_rows: number?) -> (number, boolean),
+	--- Material 3 dialog scope.
+	dialog: (key: Key, open: boolean, title: string, body: () -> (), width_dp: number?) -> boolean,
+	--- Material 3 bottom sheet scope.
+	bottom_sheet: (key: Key, open: boolean, body: () -> ()) -> (boolean, boolean),
+	--- Material 3 action sheet.
+	action_sheet: (key: Key, open: boolean, title: string, items: { MobileActionItem }) -> (boolean, number, boolean),
+	--- Material 3 alert dialog.
+	alert_dialog: (key: Key, open: boolean, title: string, message: string, confirm: string?, cancel: string?, destructive: boolean?) -> (boolean, "none" | "confirmed" | "cancelled"),
+	--- Material 3 swipe-to-reveal row.
+	swipe_row: (key: Key, title: string, action_label: string, subtitle: string?) -> (boolean, boolean),
+	--- Material 3 pull-to-refresh container.
+	pull_to_refresh: (key: Key, refreshing: boolean, body: () -> ()) -> boolean,
+	--- Queue a Material 3 snackbar message.
+	snackbar_show: (message: string, action_label: string?, ttl_ms: number?) -> (),
+	--- Render active Material 3 snackbar.
+	snackbar: (key: Key?, bottom_offset_dp: number?) -> boolean,
+	--- Material 3 icon button.
+	icon_button: (key: Key, variant: ("standard" | "filled" | "tonal" | "outlined")?, opts: { icon: string?, label: string?, selected: boolean?, toggleable: boolean?, disabled: boolean?, size_dp: number? }?) -> boolean,
+	--- Material 3 text field with on_filter.
+	text_field: (key: Key, value: string, variant: ("outlined" | "filled")?, opts: { label: string?, placeholder: string?, supporting_text: string?, error_text: string?, prefix: string?, suffix: string?, obscure: boolean?, max_length: number?, on_filter: TextFilterFn?, disabled: boolean?, read_only: boolean? }?) -> (string, boolean, boolean),
+	--- Material 3 linear progress indicator.
+	progress_linear: (key: Key, value: number?) -> (),
+	--- Material 3 circular progress indicator.
+	progress_circular: (key: Key, value: number?, size_dp: number?, stroke_dp: number?) -> (),
+	--- Material 3 assist chip.
+	assist_chip: (key: Key, label: string, opts: { icon: string?, elevated: boolean?, disabled: boolean? }?) -> boolean,
+	--- Material 3 suggestion chip.
+	suggestion_chip: (key: Key, label: string, opts: { icon: string?, elevated: boolean?, disabled: boolean? }?) -> boolean,
+	--- Material 3 input chip.
+	input_chip: (key: Key, label: string, selected: boolean?, dismissible: boolean?, opts: { icon: string?, disabled: boolean? }?) -> (boolean, boolean),
+	--- Material 3 tabs.
 	tabs: (key: Key, items: { string | { label: string, icon: string? } }, active: number, variant: ("primary" | "secondary")?) -> (number, boolean),
-	--- Declares a Material 3 standard or modal navigation drawer; returns (active 1-based, changed, open).
+	--- Material 3 navigation drawer.
 	nav_drawer: (key: Key, items: { { label: string, icon: string?, badge: string? } }, active: number, opts: { open: boolean?, variant: ("standard" | "modal")?, header: string?, width_dp: number? }?) -> (number, boolean, boolean),
-	--- Declares a Material 3 dropdown menu; returns (picked 1-based or 0, open).
+	--- Material 3 dropdown menu.
 	menu: (key: Key, anchor: Key, open: boolean, items: { string | { label: string, icon: string?, trailing: string?, disabled: boolean?, divider_after: boolean? } }, min_width_dp: number?) -> (number, boolean),
-	--- Declares a Material 3 plain or rich tooltip anchored to `anchor`.
-	tooltip: (key: Key, anchor: Key, message: string, title: string?, variant: ("plain" | "rich")?) -> (),
-	--- Declares a Material 3 date picker; returns ({ year, month, day }, changed).
-	date_picker: (key: Key, value: { year: number, month: number, day: number }) -> ({ year: number, month: number, day: number }, boolean),
-	--- Declares a Material 3 time picker; returns ({ hour, minute }, changed).
-	time_picker: (key: Key, value: { hour: number, minute: number }, use_24h: boolean?) -> ({ hour: number, minute: number }, boolean),
-	--- Built-in text filter accepting ASCII digits only.
+	--- Built-in digits text filter.
 	filter_digits: (old_text: string, proposed: string) -> boolean,
-	--- Built-in text filter accepting optional leading '-' and ASCII digits.
+	--- Built-in integer text filter.
 	filter_int: (old_text: string, proposed: string) -> boolean,
-	--- Built-in text filter accepting decimals with optional max fractional digits.
+	--- Built-in decimal text filter.
 	filter_decimal: (old_text: string, proposed: string, max_decimals: number?) -> boolean,
-	--- Built-in text filter transforming ASCII lowercase letters to uppercase.
+	--- Built-in uppercase text filter.
 	filter_uppercase: (old_text: string, proposed: string) -> string,
 }
+-- END GENERATED: material3
 
 declare platform: {
 	--- Wraps content in the current OS safe-area insets.

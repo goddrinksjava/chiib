@@ -1060,307 +1060,54 @@ h_filter_uppercase :: proc(call: ^bind.Call, _: []plug.Value, _: rawptr) -> ([]p
 	return nil, {}
 }
 
-@(private = "file")
-h_m3_current_scheme :: proc(call: ^bind.Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, bind.Error) {
-	ctx, err := bind.host_io_require_ctx(call)
-	if len(err.message) > 0 { return nil, err }
-	bind.push_result_io(call, m3.current_scheme(ctx))
-	return nil, {}
-}
-
-@(private = "file")
-h_m3_window_size_class :: proc(call: ^bind.Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, bind.Error) {
-	ctx, err := bind.host_io_require_ctx(call)
-	if len(err.message) > 0 { return nil, err }
-	bind.push_result_io(call, m3.window_size_class(ctx))
-	return nil, {}
-}
-
-@(private = "file")
-h_m3_shapes_scope :: proc(call: ^bind.Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, bind.Error) {
-	ctx, err := bind.host_io_require_ctx(call)
-	if len(err.message) > 0 { return nil, err }
-	io := call.io
-	shapes, ok := bind.decode_arg_io(m3.Shapes, call, 0)
-	if !ok { return nil, bind.Error{message = "material3.shapes_scope expects (shapes, body)"} }
-	body_idx := io.argc >= 2 && io.arg_is_fn(io.user, 1) ? 1 : -1
-	m3.shapes_push(ctx, shapes)
-	berr := ""
-	if body_idx >= 0 {
-		if bok, msg := io.call_body(io.user, body_idx); !bok { berr = msg }
-	}
-	m3.shapes_pop(ctx)
-	if len(berr) > 0 { return nil, bind.Error{message = berr} }
-	return nil, {}
-}
-
-@(private = "file")
-h_m3_motion_scope :: proc(call: ^bind.Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, bind.Error) {
-	ctx, err := bind.host_io_require_ctx(call)
-	if len(err.message) > 0 { return nil, err }
-	io := call.io
-	scheme, ok := bind.decode_arg_io(m3.Motion_Scheme, call, 0)
-	if !ok { return nil, bind.Error{message = "material3.motion_scope expects (scheme, body)"} }
-	body_idx := io.argc >= 2 && io.arg_is_fn(io.user, 1) ? 1 : -1
-	m3.motion_push(ctx, scheme)
-	berr := ""
-	if body_idx >= 0 {
-		if bok, msg := io.call_body(io.user, body_idx); !bok { berr = msg }
-	}
-	m3.motion_pop(ctx)
-	if len(berr) > 0 { return nil, bind.Error{message = berr} }
-	return nil, {}
-}
-
-@(private = "file")
-h_m3_list_tile_scope :: proc(call: ^bind.Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, bind.Error) {
-	ctx, err := bind.host_io_require_ctx(call)
-	if len(err.message) > 0 { return nil, err }
-	io := call.io
-	k, kerr := bind.host_io_require_key(io, 0)
-	if len(kerr.message) > 0 { return nil, kerr }
-	opts: m3.List_Tile_Scope_Opts
-	body_idx := 1
-	if io.argc >= 2 && io.arg_kind(io.user, 1) == .Table {
-		_ = bind.host_io_fill_struct(call, 1, &opts)
-		body_idx = 2
-	}
-	berr := ""
-	if m3.list_tile_scope(ctx, k, opts) {
-		if body_idx < io.argc && io.arg_is_fn(io.user, body_idx) {
-			if bok, msg := io.call_body(io.user, body_idx); !bok { berr = msg }
-		}
-	}
-	if len(berr) > 0 { return nil, bind.Error{message = berr} }
-	return nil, {}
-}
-
-@(private = "file")
-h_m3_toggle :: proc(call: ^bind.Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, bind.Error) {
-	ctx, err := bind.host_io_require_ctx(call)
-	if len(err.message) > 0 { return nil, err }
-	k, kerr := bind.host_io_require_key(call.io, 0)
-	if len(kerr.message) > 0 { return nil, kerr }
-	lbl, _ := call.io.arg_string(call.io.user, 1)
-	val, ok1 := bind.decode_arg_io(^bool, call, 2)
-	if !ok1 { return nil, bind.Error{message = "invalid toggle value"} }
-	changed := m3.toggle(ctx, k, lbl, val, call.loc)
-	bind.inout_push_io(call, val)
-	bind.push_result_io(call, changed)
-	return nil, {}
-}
-
-@(private = "file")
-h_m3_checkbox :: proc(call: ^bind.Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, bind.Error) {
-	ctx, err := bind.host_io_require_ctx(call)
-	if len(err.message) > 0 { return nil, err }
-	k, kerr := bind.host_io_require_key(call.io, 0)
-	if len(kerr.message) > 0 { return nil, kerr }
-	lbl, _ := call.io.arg_string(call.io.user, 1)
-	val, ok1 := bind.decode_arg_io(^bool, call, 2)
-	if !ok1 { return nil, bind.Error{message = "invalid checkbox value"} }
-	dis, _ := call.io.arg_bool(call.io.user, 3)
-	changed := m3.checkbox(ctx, k, lbl, val, dis, loc = call.loc)
-	bind.inout_push_io(call, val)
-	bind.push_result_io(call, changed)
-	return nil, {}
-}
-
-@(private = "file")
-h_m3_checkbox_tristate :: proc(call: ^bind.Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, bind.Error) {
-	ctx, err := bind.host_io_require_ctx(call)
-	if len(err.message) > 0 { return nil, err }
-	k, kerr := bind.host_io_require_key(call.io, 0)
-	if len(kerr.message) > 0 { return nil, kerr }
-	lbl, _ := call.io.arg_string(call.io.user, 1)
-	st, ok1 := bind.decode_arg_io(^m3.Checkbox_State, call, 2)
-	if !ok1 { return nil, bind.Error{message = "invalid checkbox state"} }
-	dis, _ := call.io.arg_bool(call.io.user, 3)
-	changed := m3.checkbox_tristate(ctx, k, lbl, st, dis, loc = call.loc)
-	bind.inout_push_io(call, st)
-	bind.push_result_io(call, changed)
-	return nil, {}
-}
-
-@(private = "file")
-h_m3_radio :: proc(call: ^bind.Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, bind.Error) {
-	ctx, err := bind.host_io_require_ctx(call)
-	if len(err.message) > 0 { return nil, err }
-	k, kerr := bind.host_io_require_key(call.io, 0)
-	if len(kerr.message) > 0 { return nil, kerr }
-	lbl, _ := call.io.arg_string(call.io.user, 1)
-	sel, _ := call.io.arg_bool(call.io.user, 2)
-	dis, _ := call.io.arg_bool(call.io.user, 3)
-	bind.push_result_io(call, m3.radio(ctx, k, lbl, sel, dis, loc = call.loc))
-	return nil, {}
-}
-
-@(private = "file")
-h_m3_slider :: proc(call: ^bind.Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, bind.Error) {
-	ctx, err := bind.host_io_require_ctx(call)
-	if len(err.message) > 0 { return nil, err }
-	k, kerr := bind.host_io_require_key(call.io, 0)
-	if len(kerr.message) > 0 { return nil, kerr }
-	val, ok1 := bind.decode_arg_io(^f32, call, 1)
-	if !ok1 { return nil, bind.Error{message = "invalid slider value"} }
-	opts := m3.Slider_Opts{max = 1}
-	_ = bind.host_io_fill_struct(call, 2, &opts)
-	changed := m3.slider(ctx, k, val, opts, call.loc)
-	bind.inout_push_io(call, val)
-	bind.push_result_io(call, changed)
-	return nil, {}
-}
-
-@(private = "file")
-h_m3_range_slider :: proc(call: ^bind.Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, bind.Error) {
-	ctx, err := bind.host_io_require_ctx(call)
-	if len(err.message) > 0 { return nil, err }
-	k, kerr := bind.host_io_require_key(call.io, 0)
-	if len(kerr.message) > 0 { return nil, kerr }
-	lo, ok1 := bind.decode_arg_io(^f32, call, 1)
-	hi, ok2 := bind.decode_arg_io(^f32, call, 2)
-	if !ok1 || !ok2 { return nil, bind.Error{message = "invalid range_slider bounds"} }
-	opts := m3.Slider_Opts{max = 1}
-	_ = bind.host_io_fill_struct(call, 3, &opts)
-	changed := m3.range_slider(ctx, k, lo, hi, opts, call.loc)
-	bind.inout_push_io(call, lo)
-	bind.inout_push_io(call, hi)
-	bind.push_result_io(call, changed)
-	return nil, {}
-}
-
-@(private = "file")
-h_m3_badge_dot :: proc(call: ^bind.Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, bind.Error) {
-	ctx, err := bind.host_io_require_ctx(call)
-	if len(err.message) > 0 { return nil, err }
-	col: ui.Packed_Color = 0
-	if fv, ok := call.io.arg_f64(call.io.user, 0); ok { col = ui.Packed_Color(u32(fv)) }
-	m3.badge_dot(ctx, col, call.loc)
-	return nil, {}
-}
-
-@(private = "file")
-h_m3_badge_count :: proc(call: ^bind.Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, bind.Error) {
-	ctx, err := bind.host_io_require_ctx(call)
-	if len(err.message) > 0 { return nil, err }
-	count_i, _ := call.io.arg_i64(call.io.user, 0)
-	max_d := 99
-	if mv, ok := call.io.arg_i64(call.io.user, 1); ok { max_d = int(mv) }
-	m3.badge_count(ctx, int(count_i), max_d, call.loc)
-	return nil, {}
-}
-
-@(private = "file")
-h_m3_tooltip :: proc(call: ^bind.Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, bind.Error) {
-	ctx, err := bind.host_io_require_ctx(call)
-	if len(err.message) > 0 { return nil, err }
-	k, kerr := bind.host_io_require_key(call.io, 0)
-	if len(kerr.message) > 0 { return nil, kerr }
-	anchor, aerr := bind.host_io_require_key(call.io, 1)
-	if len(aerr.message) > 0 { return nil, aerr }
-	msg, _ := call.io.arg_string(call.io.user, 2)
-	title, _ := call.io.arg_string(call.io.user, 3)
-	variant, _ := bind.decode_arg_io(m3.Tooltip_Variant, call, 4)
-	m3.tooltip(ctx, k, anchor, msg, title, variant, loc = call.loc)
-	return nil, {}
-}
-
-@(private = "file")
-h_m3_date_picker :: proc(call: ^bind.Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, bind.Error) {
-	ctx, err := bind.host_io_require_ctx(call)
-	if len(err.message) > 0 { return nil, err }
-	k, kerr := bind.host_io_require_key(call.io, 0)
-	if len(kerr.message) > 0 { return nil, kerr }
-	val, ok1 := bind.decode_arg_io(^m3.Date_Value, call, 1)
-	if !ok1 { return nil, bind.Error{message = "invalid date value"} }
-	vy, _ := bind.decode_arg_io(^i32, call, 2)
-	vm, _ := bind.decode_arg_io(^i32, call, 3)
-	changed := m3.date_picker(ctx, k, val, vy, vm, call.loc)
-	bind.inout_push_io(call, val)
-	bind.inout_push_io(call, vy)
-	bind.inout_push_io(call, vm)
-	bind.push_result_io(call, changed)
-	return nil, {}
-}
-
-@(private = "file")
-h_m3_time_picker :: proc(call: ^bind.Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, bind.Error) {
-	ctx, err := bind.host_io_require_ctx(call)
-	if len(err.message) > 0 { return nil, err }
-	k, kerr := bind.host_io_require_key(call.io, 0)
-	if len(kerr.message) > 0 { return nil, kerr }
-	val, ok1 := bind.decode_arg_io(^m3.Time_Value, call, 1)
-	if !ok1 { return nil, bind.Error{message = "invalid time value"} }
-	use_24h, _ := call.io.arg_bool(call.io.user, 2)
-	changed := m3.time_picker(ctx, k, val, use_24h, call.loc)
-	bind.inout_push_io(call, val)
-	bind.push_result_io(call, changed)
-	return nil, {}
-}
-
 // register registers the complete Material 3 widget, theme, scope, and filter
 // API into `mod` using language-agnostic `Host_IO` handlers.
 register :: proc(mod: ^bind.Module) {
-	bind.add_fast_proc(mod, bind.Proc_Spec{name = "current_scheme", doc = "Active Material 3 Color_Scheme.", returns = {{name = "scheme", type_str = "Color_Scheme"}}}, h_m3_current_scheme)
-	bind.add_fast_proc(mod, bind.Proc_Spec{name = "window_size_class", doc = "Material 3 window width class.", returns = {{name = "class", type_str = "Window_Size_Class"}}}, h_m3_window_size_class)
-	bind.add_fast_proc(mod, bind.Proc_Spec{name = "shapes_scope", doc = "Material 3 shapes scope.", params = {{name = "shapes", type_str = "Shapes"}, {name = "body", type_str = "() -> ()", role = .Scope_Body}}}, h_m3_shapes_scope)
-	bind.add_fast_proc(mod, bind.Proc_Spec{name = "motion_scope", doc = "Material 3 motion scope.", params = {{name = "scheme", type_str = "Motion_Scheme"}, {name = "body", type_str = "() -> ()", role = .Scope_Body}}}, h_m3_motion_scope)
-	bind.add_fast_proc(mod, bind.Proc_Spec{name = "list_tile_scope", doc = "Composable Material 3 list tile scope.", params = {{name = "key", type_str = "number"}, {name = "opts", type_str = "List_Tile_Opts?"}, {name = "body", type_str = "() -> ()", role = .Scope_Body}}, returns = {{name = "clicked", type_str = "boolean"}}}, h_m3_list_tile_scope)
-	bind.add_fast_proc(mod, bind.Proc_Spec{name = "toggle", doc = "Material 3 switch.", params = {{name = "key", type_str = "number"}, {name = "val", type_str = "boolean", role = .In_Out}, {name = "disabled", type_str = "boolean?"}}, returns = {{name = "val", type_str = "boolean", role = .In_Out}, {name = "changed", type_str = "boolean"}}}, h_m3_toggle)
-	bind.add_fast_proc(mod, bind.Proc_Spec{name = "checkbox", doc = "Material 3 checkbox.", params = {{name = "key", type_str = "number"}, {name = "val", type_str = "boolean", role = .In_Out}, {name = "label", type_str = "string?"}, {name = "opts", type_str = "Checkbox_Opts?"}}, returns = {{name = "val", type_str = "boolean", role = .In_Out}, {name = "changed", type_str = "boolean"}}}, h_m3_checkbox)
-	bind.add_fast_proc(mod, bind.Proc_Spec{name = "checkbox_tristate", doc = "Material 3 tri-state checkbox.", params = {{name = "key", type_str = "number"}, {name = "state", type_str = "Checkbox_State", role = .In_Out}, {name = "label", type_str = "string?"}, {name = "opts", type_str = "Checkbox_Opts?"}}, returns = {{name = "state", type_str = "Checkbox_State", role = .In_Out}, {name = "changed", type_str = "boolean"}}}, h_m3_checkbox_tristate)
-	bind.add_fast_proc(mod, bind.Proc_Spec{name = "radio", doc = "Material 3 radio button.", params = {{name = "key", type_str = "number"}, {name = "selected", type_str = "boolean"}, {name = "label", type_str = "string?"}, {name = "disabled", type_str = "boolean?"}}, returns = {{name = "clicked", type_str = "boolean"}}}, h_m3_radio)
-	bind.add_fast_proc(mod, bind.Proc_Spec{name = "slider", doc = "Material 3 slider.", params = {{name = "key", type_str = "number"}, {name = "val", type_str = "number", role = .In_Out}, {name = "opts", type_str = "Slider_Opts?"}}, returns = {{name = "val", type_str = "number", role = .In_Out}, {name = "changed", type_str = "boolean"}}}, h_m3_slider)
-	bind.add_fast_proc(mod, bind.Proc_Spec{name = "range_slider", doc = "Material 3 two-thumb range slider.", params = {{name = "key", type_str = "number"}, {name = "lo", type_str = "number", role = .In_Out}, {name = "hi", type_str = "number", role = .In_Out}, {name = "opts", type_str = "Slider_Opts?"}}, returns = {{name = "lo", type_str = "number", role = .In_Out}, {name = "hi", type_str = "number", role = .In_Out}, {name = "changed", type_str = "boolean"}}}, h_m3_range_slider)
-	bind.add_fast_proc(mod, bind.Proc_Spec{name = "badge_dot", doc = "Material 3 6dp notification dot badge.", params = {{name = "color", type_str = "number?"}}}, h_m3_badge_dot)
-	bind.add_fast_proc(mod, bind.Proc_Spec{name = "badge_count", doc = "Material 3 numeric count badge.", params = {{name = "count", type_str = "number"}, {name = "max_display", type_str = "number?"}}}, h_m3_badge_count)
-	bind.add_fast_proc(mod, bind.Proc_Spec{name = "tooltip", doc = "Material 3 plain or rich tooltip.", params = {{name = "key", type_str = "number"}, {name = "anchor", type_str = "number"}, {name = "opts", type_str = "Tooltip_Opts"}}, returns = {{name = "action_clicked", type_str = "boolean"}}}, h_m3_tooltip)
-	bind.add_fast_proc(mod, bind.Proc_Spec{name = "date_picker", doc = "Material 3 calendar date picker.", params = {{name = "key", type_str = "number"}, {name = "val", type_str = "Date_Value", role = .In_Out}, {name = "title", type_str = "string?"}}, returns = {{name = "val", type_str = "Date_Value", role = .In_Out}, {name = "changed", type_str = "boolean"}}}, h_m3_date_picker)
-	bind.add_fast_proc(mod, bind.Proc_Spec{name = "time_picker", doc = "Material 3 time picker.", params = {{name = "key", type_str = "number"}, {name = "val", type_str = "Time_Value", role = .In_Out}, {name = "title", type_str = "string?"}}, returns = {{name = "val", type_str = "Time_Value", role = .In_Out}, {name = "changed", type_str = "boolean"}}}, h_m3_time_picker)
+	register_generated(mod)
 
 	// Language-agnostic bind.Host_IO handlers (shared across Luau, JS/TS, C#).
-	bind.add_fast_proc(mod, bind.Proc_Spec{name = "default_scheme", doc = "Default Material 3 Color_Scheme."}, h_m3_default_scheme)
-	bind.add_fast_proc(mod, bind.Proc_Spec{name = "theme_scope", doc = "Push a Material 3 Color_Scheme for body."}, h_m3_theme_scope)
-	bind.add_fast_proc(mod, bind.Proc_Spec{name = "color_scope", doc = "Override active Material 3 colors for body."}, h_m3_color_scope)
-	bind.add_fast_proc(mod, bind.Proc_Spec{name = "scheme_from_seed", doc = "Generate a Material 3 Color_Scheme from a seed color."}, h_m3_scheme_from_seed)
-	bind.add_fast_proc(mod, bind.Proc_Spec{name = "seed_scope", doc = "Push a seed-generated Material 3 Color_Scheme for body."}, h_m3_seed_scope)
-	bind.add_fast_proc(mod, bind.Proc_Spec{name = "typography_scope", doc = "Material 3 typography scope."}, h_m3_typography_scope)
-	bind.add_fast_proc(mod, bind.Proc_Spec{name = "text", doc = "Material 3 typographic text."}, h_m3_text)
-	bind.add_fast_proc(mod, bind.Proc_Spec{name = "divider", doc = "Material 3 divider."}, h_m3_divider)
-	bind.add_fast_proc(mod, bind.Proc_Spec{name = "badge", doc = "Material 3 badge."}, h_m3_badge)
-	bind.add_fast_proc(mod, bind.Proc_Spec{name = "button", doc = "Material 3 button."}, h_m3_button)
-	bind.add_fast_proc(mod, bind.Proc_Spec{name = "button_scope", doc = "Composable Material 3 button scope."}, h_m3_button_scope)
-	bind.add_fast_proc(mod, bind.Proc_Spec{name = "card", doc = "Composable Material 3 card container."}, h_m3_card)
-	bind.add_fast_proc(mod, bind.Proc_Spec{name = "top_bar", doc = "Material 3 top app bar.", returns = {{name = "back", type_str = "boolean"}, {name = "action", type_str = "number", role = .Index}}}, h_m3_top_bar)
-	bind.add_fast_proc(mod, bind.Proc_Spec{name = "top_bar_scope", doc = "Composable Material 3 top bar scope."}, h_m3_top_bar_scope)
-	bind.add_fast_proc(mod, bind.Proc_Spec{name = "bottom_bar", doc = "Material 3 bottom navigation bar.", params = {{name = "key", type_str = "number"}, {name = "items", type_str = "any"}, {name = "active", type_str = "number", role = .Index}}}, h_m3_bottom_bar)
-	bind.add_fast_proc(mod, bind.Proc_Spec{name = "nav_rail", doc = "Material 3 navigation rail.", params = {{name = "key", type_str = "number"}, {name = "items", type_str = "any"}, {name = "active", type_str = "number", role = .Index}}}, h_m3_nav_rail)
-	bind.add_fast_proc(mod, bind.Proc_Spec{name = "fab", doc = "Material 3 floating action button."}, h_m3_fab)
-	bind.add_fast_proc(mod, bind.Proc_Spec{name = "list_tile", doc = "Material 3 list tile."}, h_m3_list_tile)
-	bind.add_fast_proc(mod, bind.Proc_Spec{name = "search_bar", doc = "Material 3 search bar."}, h_m3_search_bar)
-	bind.add_fast_proc(mod, bind.Proc_Spec{name = "filter_chip", doc = "Material 3 filter chip."}, h_m3_filter_chip)
-	bind.add_fast_proc(mod, bind.Proc_Spec{name = "segmented", doc = "Material 3 segmented buttons.", params = {{name = "key", type_str = "number"}, {name = "labels", type_str = "any"}, {name = "selected", type_str = "number", role = .Index}}}, h_m3_segmented)
-	bind.add_fast_proc(mod, bind.Proc_Spec{name = "picker", doc = "Material 3 wheel picker.", params = {{name = "key", type_str = "number"}, {name = "options", type_str = "any"}, {name = "selected", type_str = "number", role = .Index}}}, h_m3_picker)
-	bind.add_fast_proc(mod, bind.Proc_Spec{name = "dialog", doc = "Material 3 dialog scope."}, h_m3_dialog)
-	bind.add_fast_proc(mod, bind.Proc_Spec{name = "bottom_sheet", doc = "Material 3 bottom sheet scope."}, h_m3_bottom_sheet)
-	bind.add_fast_proc(mod, bind.Proc_Spec{name = "action_sheet", doc = "Material 3 action sheet.", returns = {{name = "open", type_str = "boolean", role = .In_Out}, {name = "chosen", type_str = "number", role = .Index}, {name = "picked", type_str = "boolean"}}}, h_m3_action_sheet)
-	bind.add_fast_proc(mod, bind.Proc_Spec{name = "alert_dialog", doc = "Material 3 alert dialog."}, h_m3_alert_dialog)
-	bind.add_fast_proc(mod, bind.Proc_Spec{name = "swipe_row", doc = "Material 3 swipe-to-reveal row."}, h_m3_swipe_row)
-	bind.add_fast_proc(mod, bind.Proc_Spec{name = "pull_to_refresh", doc = "Material 3 pull-to-refresh container."}, h_m3_pull_to_refresh)
-	bind.add_fast_proc(mod, bind.Proc_Spec{name = "snackbar_show", doc = "Queue a Material 3 snackbar message."}, h_m3_snackbar_show)
-	bind.add_fast_proc(mod, bind.Proc_Spec{name = "snackbar", doc = "Render active Material 3 snackbar."}, h_m3_snackbar)
-	bind.add_fast_proc(mod, bind.Proc_Spec{name = "icon_button", doc = "Material 3 icon button."}, h_m3_icon_button)
-	bind.add_fast_proc(mod, bind.Proc_Spec{name = "text_field", doc = "Material 3 text field with on_filter."}, h_m3_text_field)
-	bind.add_fast_proc(mod, bind.Proc_Spec{name = "progress_linear", doc = "Material 3 linear progress indicator."}, h_m3_progress_linear)
-	bind.add_fast_proc(mod, bind.Proc_Spec{name = "progress_circular", doc = "Material 3 circular progress indicator."}, h_m3_progress_circular)
-	bind.add_fast_proc(mod, bind.Proc_Spec{name = "assist_chip", doc = "Material 3 assist chip."}, h_m3_assist_chip)
-	bind.add_fast_proc(mod, bind.Proc_Spec{name = "suggestion_chip", doc = "Material 3 suggestion chip."}, h_m3_suggestion_chip)
-	bind.add_fast_proc(mod, bind.Proc_Spec{name = "input_chip", doc = "Material 3 input chip."}, h_m3_input_chip)
-	bind.add_fast_proc(mod, bind.Proc_Spec{name = "tabs", doc = "Material 3 tabs.", params = {{name = "key", type_str = "number"}, {name = "items", type_str = "any"}, {name = "active", type_str = "number", role = .Index}}}, h_m3_tabs)
-	bind.add_fast_proc(mod, bind.Proc_Spec{name = "nav_drawer", doc = "Material 3 navigation drawer.", params = {{name = "key", type_str = "number"}, {name = "items", type_str = "any"}, {name = "active", type_str = "number", role = .Index}}}, h_m3_nav_drawer)
-	bind.add_fast_proc(mod, bind.Proc_Spec{name = "menu", doc = "Material 3 dropdown menu.", returns = {{name = "picked", type_str = "number", role = .Index}, {name = "open", type_str = "boolean", role = .In_Out}}}, h_m3_menu)
-	bind.add_fast_proc(mod, bind.Proc_Spec{name = "filter_digits", doc = "Built-in digits text filter."}, h_filter_digits)
-	bind.add_fast_proc(mod, bind.Proc_Spec{name = "filter_int", doc = "Built-in integer text filter."}, h_filter_int)
-	bind.add_fast_proc(mod, bind.Proc_Spec{name = "filter_decimal", doc = "Built-in decimal text filter."}, h_filter_decimal)
-	bind.add_fast_proc(mod, bind.Proc_Spec{name = "filter_uppercase", doc = "Built-in uppercase text filter."}, h_filter_uppercase)
+	bind.add_fast_proc(mod, bind.Proc_Spec{name = "default_scheme", doc = "Default Material 3 Color_Scheme.", params = {{name = "opts", type_str = "SchemeOptions?"}}, returns = {{name = "r0", type_str = "ColorScheme"}}}, h_m3_default_scheme)
+	bind.add_fast_proc(mod, bind.Proc_Spec{name = "theme_scope", doc = "Push a Material 3 Color_Scheme for body.", params = {{name = "scheme", type_str = "ColorScheme"}, {name = "body", type_str = "() -> ()", role = .Scope_Body}}}, h_m3_theme_scope)
+	bind.add_fast_proc(mod, bind.Proc_Spec{name = "color_scope", doc = "Override active Material 3 colors for body.", params = {{name = "overrides", type_str = "ColorOverrides"}, {name = "body", type_str = "() -> ()", role = .Scope_Body}}}, h_m3_color_scope)
+	bind.add_fast_proc(mod, bind.Proc_Spec{name = "scheme_from_seed", doc = "Generate a Material 3 Color_Scheme from a seed color.", params = {{name = "seed", type_str = "PackedColor"}, {name = "opts", type_str = "SchemeOptions?"}}, returns = {{name = "r0", type_str = "ColorScheme"}}}, h_m3_scheme_from_seed)
+	bind.add_fast_proc(mod, bind.Proc_Spec{name = "seed_scope", doc = "Push a seed-generated Material 3 Color_Scheme for body.", params = {{name = "opts", type_str = "SeedSchemeOptions"}, {name = "body", type_str = "() -> ()", role = .Scope_Body}}}, h_m3_seed_scope)
+	bind.add_fast_proc(mod, bind.Proc_Spec{name = "typography_scope", doc = "Material 3 typography scope.", params = {{name = "overrides", type_str = "{ [string]: { [string]: any } }"}, {name = "body", type_str = "() -> ()", role = .Scope_Body}}}, h_m3_typography_scope)
+	bind.add_fast_proc(mod, bind.Proc_Spec{name = "text", doc = "Material 3 typographic text.", params = {{name = "content", type_str = "string"}, {name = "role", type_str = "Material3TypeRole?"}, {name = "opts", type_str = "{ [string]: any }?"}}}, h_m3_text)
+	bind.add_fast_proc(mod, bind.Proc_Spec{name = "divider", doc = "Material 3 divider.", params = {{name = "vertical", type_str = "boolean?"}}}, h_m3_divider)
+	bind.add_fast_proc(mod, bind.Proc_Spec{name = "badge", doc = "Material 3 badge.", params = {{name = "label", type_str = "string"}, {name = "style", type_str = "{ [string]: any }?"}}}, h_m3_badge)
+	bind.add_fast_proc(mod, bind.Proc_Spec{name = "button", doc = "Material 3 button.", params = {{name = "key", type_str = "Key"}, {name = "label", type_str = "string"}, {name = "variant", type_str = "Material3ButtonVariant?"}, {name = "opts", type_str = "{ height: number?, disabled: boolean? }?"}}, returns = {{name = "r0", type_str = "boolean"}}}, h_m3_button)
+	bind.add_fast_proc(mod, bind.Proc_Spec{name = "button_scope", doc = "Composable Material 3 button scope.", params = {{name = "key", type_str = "Key"}, {name = "variant", type_str = "Material3ButtonVariant?"}, {name = "opts", type_str = "{ [string]: any }?"}, {name = "body", type_str = "() -> ()", role = .Scope_Body}}, returns = {{name = "r0", type_str = "boolean"}}}, h_m3_button_scope)
+	bind.add_fast_proc(mod, bind.Proc_Spec{name = "card", doc = "Composable Material 3 card container.", params = {{name = "key", type_str = "Key"}, {name = "variant", type_str = "(\"elevated\" | \"filled\" | \"outlined\")?"}, {name = "opts", type_str = "{ [string]: any }?"}, {name = "body", type_str = "() -> ()", role = .Scope_Body}}, returns = {{name = "r0", type_str = "boolean"}}}, h_m3_card)
+	bind.add_fast_proc(mod, bind.Proc_Spec{name = "top_bar", doc = "Material 3 top app bar.", params = {{name = "key", type_str = "Key"}, {name = "title", type_str = "string"}, {name = "opts", type_str = "{ subtitle: string?, show_back: boolean?, back_text: string?, actions: { TopBarAction }?, bg: PackedColor? }?"}}, returns = {{name = "r0", type_str = "boolean"}, {name = "r1", type_str = "number"}}}, h_m3_top_bar)
+	bind.add_fast_proc(mod, bind.Proc_Spec{name = "top_bar_scope", doc = "Composable Material 3 top bar scope.", params = {{name = "key", type_str = "Key"}, {name = "title", type_str = "string"}, {name = "opts", type_str = "{ subtitle: string?, show_back: boolean?, back_text: string?, bg: PackedColor? }?"}, {name = "body", type_str = "() -> ()", role = .Scope_Body}}, returns = {{name = "r0", type_str = "boolean"}}}, h_m3_top_bar_scope)
+	bind.add_fast_proc(mod, bind.Proc_Spec{name = "bottom_bar", doc = "Material 3 bottom navigation bar.", params = {{name = "key", type_str = "Key"}, {name = "items", type_str = "{ BottomNavItem }"}, {name = "active", type_str = "number", role = .Index}}, returns = {{name = "r0", type_str = "number"}, {name = "r1", type_str = "boolean"}}}, h_m3_bottom_bar)
+	bind.add_fast_proc(mod, bind.Proc_Spec{name = "nav_rail", doc = "Material 3 navigation rail.", params = {{name = "key", type_str = "Key"}, {name = "items", type_str = "{ BottomNavItem }"}, {name = "active", type_str = "number", role = .Index}}, returns = {{name = "r0", type_str = "number"}, {name = "r1", type_str = "boolean"}}}, h_m3_nav_rail)
+	bind.add_fast_proc(mod, bind.Proc_Spec{name = "fab", doc = "Material 3 floating action button.", params = {{name = "key", type_str = "Key"}, {name = "opts", type_str = "{ icon: string?, label: string?, bg: PackedColor?, fg: PackedColor? }?"}}, returns = {{name = "r0", type_str = "boolean"}}}, h_m3_fab)
+	bind.add_fast_proc(mod, bind.Proc_Spec{name = "list_tile", doc = "Material 3 list tile.", params = {{name = "key", type_str = "Key"}, {name = "opts", type_str = "{ title: string, subtitle: string?, leading_badge: string?, trailing_text: string?, selected: boolean?, show_divider: boolean? }"}}, returns = {{name = "r0", type_str = "boolean"}}}, h_m3_list_tile)
+	bind.add_fast_proc(mod, bind.Proc_Spec{name = "search_bar", doc = "Material 3 search bar.", params = {{name = "key", type_str = "Key"}, {name = "placeholder", type_str = "string"}, {name = "value", type_str = "string?"}}, returns = {{name = "r0", type_str = "string"}, {name = "r1", type_str = "boolean"}, {name = "r2", type_str = "boolean"}}}, h_m3_search_bar)
+	bind.add_fast_proc(mod, bind.Proc_Spec{name = "filter_chip", doc = "Material 3 filter chip.", params = {{name = "key", type_str = "Key"}, {name = "label", type_str = "string"}, {name = "selected", type_str = "boolean"}}, returns = {{name = "r0", type_str = "boolean"}}}, h_m3_filter_chip)
+	bind.add_fast_proc(mod, bind.Proc_Spec{name = "segmented", doc = "Material 3 segmented buttons.", params = {{name = "key", type_str = "Key"}, {name = "labels", type_str = "{ string }"}, {name = "selected", type_str = "number", role = .Index}}, returns = {{name = "r0", type_str = "number"}, {name = "r1", type_str = "boolean"}}}, h_m3_segmented)
+	bind.add_fast_proc(mod, bind.Proc_Spec{name = "picker", doc = "Material 3 wheel picker.", params = {{name = "key", type_str = "Key"}, {name = "options", type_str = "{ string }"}, {name = "selected", type_str = "number", role = .Index}, {name = "visible_rows", type_str = "number?"}}, returns = {{name = "r0", type_str = "number"}, {name = "r1", type_str = "boolean"}}}, h_m3_picker)
+	bind.add_fast_proc(mod, bind.Proc_Spec{name = "dialog", doc = "Material 3 dialog scope.", params = {{name = "key", type_str = "Key"}, {name = "open", type_str = "boolean"}, {name = "title", type_str = "string"}, {name = "body", type_str = "() -> (), width_dp: number?"}}, returns = {{name = "r0", type_str = "boolean"}}}, h_m3_dialog)
+	bind.add_fast_proc(mod, bind.Proc_Spec{name = "bottom_sheet", doc = "Material 3 bottom sheet scope.", params = {{name = "key", type_str = "Key"}, {name = "open", type_str = "boolean"}, {name = "body", type_str = "() -> ()", role = .Scope_Body}}, returns = {{name = "r0", type_str = "boolean"}, {name = "r1", type_str = "boolean"}}}, h_m3_bottom_sheet)
+	bind.add_fast_proc(mod, bind.Proc_Spec{name = "action_sheet", doc = "Material 3 action sheet.", params = {{name = "key", type_str = "Key"}, {name = "open", type_str = "boolean"}, {name = "title", type_str = "string"}, {name = "items", type_str = "{ MobileActionItem }"}}, returns = {{name = "r0", type_str = "boolean"}, {name = "r1", type_str = "number"}, {name = "r2", type_str = "boolean"}}}, h_m3_action_sheet)
+	bind.add_fast_proc(mod, bind.Proc_Spec{name = "alert_dialog", doc = "Material 3 alert dialog.", params = {{name = "key", type_str = "Key"}, {name = "open", type_str = "boolean"}, {name = "title", type_str = "string"}, {name = "message", type_str = "string"}, {name = "confirm", type_str = "string?"}, {name = "cancel", type_str = "string?"}, {name = "destructive", type_str = "boolean?"}}, returns = {{name = "r0", type_str = "boolean"}, {name = "r1", type_str = "\"none\" | \"confirmed\" | \"cancelled\""}}}, h_m3_alert_dialog)
+	bind.add_fast_proc(mod, bind.Proc_Spec{name = "swipe_row", doc = "Material 3 swipe-to-reveal row.", params = {{name = "key", type_str = "Key"}, {name = "title", type_str = "string"}, {name = "action_label", type_str = "string"}, {name = "subtitle", type_str = "string?"}}, returns = {{name = "r0", type_str = "boolean"}, {name = "r1", type_str = "boolean"}}}, h_m3_swipe_row)
+	bind.add_fast_proc(mod, bind.Proc_Spec{name = "pull_to_refresh", doc = "Material 3 pull-to-refresh container.", params = {{name = "key", type_str = "Key"}, {name = "refreshing", type_str = "boolean"}, {name = "body", type_str = "() -> ()", role = .Scope_Body}}, returns = {{name = "r0", type_str = "boolean"}}}, h_m3_pull_to_refresh)
+	bind.add_fast_proc(mod, bind.Proc_Spec{name = "snackbar_show", doc = "Queue a Material 3 snackbar message.", params = {{name = "message", type_str = "string"}, {name = "action_label", type_str = "string?"}, {name = "ttl_ms", type_str = "number?"}}}, h_m3_snackbar_show)
+	bind.add_fast_proc(mod, bind.Proc_Spec{name = "snackbar", doc = "Render active Material 3 snackbar.", params = {{name = "key", type_str = "Key?"}, {name = "bottom_offset_dp", type_str = "number?"}}, returns = {{name = "r0", type_str = "boolean"}}}, h_m3_snackbar)
+	bind.add_fast_proc(mod, bind.Proc_Spec{name = "icon_button", doc = "Material 3 icon button.", params = {{name = "key", type_str = "Key"}, {name = "variant", type_str = "(\"standard\" | \"filled\" | \"tonal\" | \"outlined\")?"}, {name = "opts", type_str = "{ icon: string?, label: string?, selected: boolean?, toggleable: boolean?, disabled: boolean?, size_dp: number? }?"}}, returns = {{name = "r0", type_str = "boolean"}}}, h_m3_icon_button)
+	bind.add_fast_proc(mod, bind.Proc_Spec{name = "text_field", doc = "Material 3 text field with on_filter.", params = {{name = "key", type_str = "Key"}, {name = "value", type_str = "string"}, {name = "variant", type_str = "(\"outlined\" | \"filled\")?"}, {name = "opts", type_str = "{ label: string?, placeholder: string?, supporting_text: string?, error_text: string?, prefix: string?, suffix: string?, obscure: boolean?, max_length: number?, on_filter: TextFilterFn?, disabled: boolean?, read_only: boolean? }?"}}, returns = {{name = "r0", type_str = "string"}, {name = "r1", type_str = "boolean"}, {name = "r2", type_str = "boolean"}}}, h_m3_text_field)
+	bind.add_fast_proc(mod, bind.Proc_Spec{name = "progress_linear", doc = "Material 3 linear progress indicator.", params = {{name = "key", type_str = "Key"}, {name = "value", type_str = "number?"}}}, h_m3_progress_linear)
+	bind.add_fast_proc(mod, bind.Proc_Spec{name = "progress_circular", doc = "Material 3 circular progress indicator.", params = {{name = "key", type_str = "Key"}, {name = "value", type_str = "number?"}, {name = "size_dp", type_str = "number?"}, {name = "stroke_dp", type_str = "number?"}}}, h_m3_progress_circular)
+	bind.add_fast_proc(mod, bind.Proc_Spec{name = "assist_chip", doc = "Material 3 assist chip.", params = {{name = "key", type_str = "Key"}, {name = "label", type_str = "string"}, {name = "opts", type_str = "{ icon: string?, elevated: boolean?, disabled: boolean? }?"}}, returns = {{name = "r0", type_str = "boolean"}}}, h_m3_assist_chip)
+	bind.add_fast_proc(mod, bind.Proc_Spec{name = "suggestion_chip", doc = "Material 3 suggestion chip.", params = {{name = "key", type_str = "Key"}, {name = "label", type_str = "string"}, {name = "opts", type_str = "{ icon: string?, elevated: boolean?, disabled: boolean? }?"}}, returns = {{name = "r0", type_str = "boolean"}}}, h_m3_suggestion_chip)
+	bind.add_fast_proc(mod, bind.Proc_Spec{name = "input_chip", doc = "Material 3 input chip.", params = {{name = "key", type_str = "Key"}, {name = "label", type_str = "string"}, {name = "selected", type_str = "boolean?"}, {name = "dismissible", type_str = "boolean?"}, {name = "opts", type_str = "{ icon: string?, disabled: boolean? }?"}}, returns = {{name = "r0", type_str = "boolean"}, {name = "r1", type_str = "boolean"}}}, h_m3_input_chip)
+	bind.add_fast_proc(mod, bind.Proc_Spec{name = "tabs", doc = "Material 3 tabs.", params = {{name = "key", type_str = "Key"}, {name = "items", type_str = "{ string | { label: string, icon: string? } }"}, {name = "active", type_str = "number", role = .Index}, {name = "variant", type_str = "(\"primary\" | \"secondary\")?"}}, returns = {{name = "r0", type_str = "number"}, {name = "r1", type_str = "boolean"}}}, h_m3_tabs)
+	bind.add_fast_proc(mod, bind.Proc_Spec{name = "nav_drawer", doc = "Material 3 navigation drawer.", params = {{name = "key", type_str = "Key"}, {name = "items", type_str = "{ { label: string, icon: string?, badge: string? } }"}, {name = "active", type_str = "number", role = .Index}, {name = "opts", type_str = "{ open: boolean?, variant: (\"standard\" | \"modal\")?, header: string?, width_dp: number? }?"}}, returns = {{name = "r0", type_str = "number"}, {name = "r1", type_str = "boolean"}, {name = "r2", type_str = "boolean"}}}, h_m3_nav_drawer)
+	bind.add_fast_proc(mod, bind.Proc_Spec{name = "menu", doc = "Material 3 dropdown menu.", params = {{name = "key", type_str = "Key"}, {name = "anchor", type_str = "Key"}, {name = "open", type_str = "boolean", role = .In_Out}, {name = "items", type_str = "{ string | { label: string, icon: string?, trailing: string?, disabled: boolean?, divider_after: boolean? } }"}, {name = "min_width_dp", type_str = "number?"}}, returns = {{name = "r0", type_str = "number"}, {name = "r1", type_str = "boolean"}}}, h_m3_menu)
+	bind.add_fast_proc(mod, bind.Proc_Spec{name = "filter_digits", doc = "Built-in digits text filter.", params = {{name = "old_text", type_str = "string"}, {name = "proposed", type_str = "string"}}, returns = {{name = "r0", type_str = "boolean"}}}, h_filter_digits)
+	bind.add_fast_proc(mod, bind.Proc_Spec{name = "filter_int", doc = "Built-in integer text filter.", params = {{name = "old_text", type_str = "string"}, {name = "proposed", type_str = "string"}}, returns = {{name = "r0", type_str = "boolean"}}}, h_filter_int)
+	bind.add_fast_proc(mod, bind.Proc_Spec{name = "filter_decimal", doc = "Built-in decimal text filter.", params = {{name = "old_text", type_str = "string"}, {name = "proposed", type_str = "string"}, {name = "max_decimals", type_str = "number?"}}, returns = {{name = "r0", type_str = "boolean"}}}, h_filter_decimal)
+	bind.add_fast_proc(mod, bind.Proc_Spec{name = "filter_uppercase", doc = "Built-in uppercase text filter.", params = {{name = "old_text", type_str = "string"}, {name = "proposed", type_str = "string"}}, returns = {{name = "r0", type_str = "string"}}}, h_filter_uppercase)
 }

@@ -5,6 +5,7 @@ import "core:os"
 import "core:path/filepath"
 import "core:strings"
 import bind "chiib:bindings"
+import bind_gen "chiib:bindings/gen"
 import bind_m3 "chiib:bindings/material3"
 import bind_wdg "chiib:bindings/widgets"
 
@@ -208,49 +209,66 @@ run_doc_links_task :: proc(_: rawptr) -> (bool, string) {
 	return false, strings.to_string(b)
 }
 
-// verify_luau_defs_sync checks that every proc and scope registered in
-// `bind.register_widgets` and `bind.register_material3` has a declaration in
-// `luau/chiib.d.luau`.
-verify_luau_defs_sync :: proc(defs_path: string) -> (bool, string) {
-	data, err := os.read_entire_file_from_path(defs_path, context.temp_allocator)
-	if err != nil {
-		return false, fmt.aprintf("could not read %s", defs_path)
-	}
-	src := string(data)
+@(private = "file")
+splice_generated_block :: proc(src, mod_name, replacement: string, allocator := context.allocator) -> (string, bool) {
+	begin_tag := fmt.tprintf("-- BEGIN GENERATED: %s\n", mod_name)
+	end_tag := fmt.tprintf("\n-- END GENERATED: %s", mod_name)
+	bi := strings.index(src, begin_tag)
+	if bi < 0 { return "", false }
+	after_begin := bi + len(begin_tag)
+	ei := strings.index(src[after_begin:], end_tag)
+	if ei < 0 { return "", false }
+	sb := strings.builder_make(allocator)
+	strings.write_string(&sb, src[:after_begin])
+	strings.write_string(&sb, replacement)
+	strings.write_string(&sb, src[after_begin + ei:])
+	return strings.to_string(sb), true
+}
+
+@(private = "file")
+build_synced_luau_defs :: proc(defs_path: string, allocator := context.allocator) -> (string, bool, string) {
+	data, rerr := os.read_entire_file_from_path(defs_path, context.temp_allocator)
+	if rerr != nil { return "", false, fmt.aprintf("could not read %s", defs_path) }
 
 	reg: bind.Registry
 	bind.registry_init(&reg, context.allocator)
 	defer bind.registry_destroy(&reg)
-
-	wmod := bind.register_module(&reg, "wdg")
+	wmod := bind.register_module(&reg, "wdg", "Standard desktop & cross-platform widgets.")
 	bind_wdg.register(wmod)
-	mmod := bind.register_module(&reg, "material3")
+	mmod := bind.register_module(&reg, "material3", "Material 3 design system widgets and scopes.")
 	bind_m3.register(mmod)
 
-	missing := strings.builder_make(context.allocator)
-	count := 0
-	check_mod := proc(mod: ^bind.Module, src: string, missing: ^strings.Builder, count: ^int) {
-		for p in mod.procs {
-			needle := fmt.tprintf("\t%s:", p.name)
-			if !strings.contains(src, needle) {
-				fmt.sbprintf(missing, "luau/chiib.d.luau missing %s.%s\n", mod.name, p.name)
-				count^ += 1
-			}
+	ir := bind.registry_to_api_ir(&reg, context.temp_allocator)
+	cur := string(data)
+	for &mod in ir.modules {
+		block_sb := strings.builder_make(context.temp_allocator)
+		bind.emit_module_luau_block(&block_sb, &mod)
+		next, ok := splice_generated_block(cur, mod.name, strings.to_string(block_sb), context.temp_allocator)
+		if !ok {
+			return "", false, fmt.aprintf("%s missing -- BEGIN/END GENERATED: %s markers", defs_path, mod.name)
 		}
-		for sc in mod.scopes {
-			needle := fmt.tprintf("\t%s:", sc.name)
-			if !strings.contains(src, needle) {
-				fmt.sbprintf(missing, "luau/chiib.d.luau missing %s.%s\n", mod.name, sc.name)
-				count^ += 1
-			}
+		cur = next
+	}
+	return strings.clone(cur, allocator), true, ""
+}
+
+// verify_luau_defs_sync checks that the generated `wdg` and `material3` blocks
+// in `luau/chiib.d.luau` (and `editors/vscode/chiib.d.luau` when present)
+// match the canonical API IR emitted from the live registry.
+verify_luau_defs_sync :: proc(defs_path: string) -> (bool, string) {
+	expected, ok, err := build_synced_luau_defs(defs_path, context.temp_allocator)
+	if !ok { return false, err }
+	cur, rerr := os.read_entire_file_from_path(defs_path, context.temp_allocator)
+	if rerr != nil { return false, fmt.aprintf("could not read %s", defs_path) }
+	if string(cur) != expected {
+		return false, fmt.aprintf("%s drift detected (run: odin run tools/maint -collection:chiib=. -- sync-bindings)", defs_path)
+	}
+	if os.exists("editors/vscode/chiib.d.luau") {
+		vsc, verr := os.read_entire_file_from_path("editors/vscode/chiib.d.luau", context.temp_allocator)
+		if verr != nil || string(vsc) != expected {
+			return false, strings.clone("editors/vscode/chiib.d.luau drift detected (run: odin run tools/maint -collection:chiib=. -- sync-bindings)")
 		}
 	}
-	check_mod(wmod, src, &missing, &count)
-	check_mod(mmod, src, &missing, &count)
-	if count > 0 {
-		return false, strings.to_string(missing)
-	}
-	strings.builder_destroy(&missing)
 	return true, ""
 }
 
@@ -281,6 +299,55 @@ verify_api_json_sync :: proc(json_path: string) -> (bool, string) {
 	return true, ""
 }
 
+@(private = "file")
+M3_GENERATED_NAMES := [?]string{
+	"current_scheme",
+	"window_size_class",
+	"shapes_scope",
+	"motion_scope",
+	"list_tile_scope",
+	"toggle",
+	"checkbox",
+	"checkbox_tristate",
+	"radio",
+	"slider",
+	"range_slider",
+	"badge_dot",
+	"badge_count",
+	"tooltip",
+	"date_picker",
+	"time_picker",
+}
+
+@(private = "file")
+generate_m3_bindings_source :: proc() -> (string, bool, string) {
+	return bind_gen.generate_source("widgets/material3", {
+		module_name           = "material3",
+		func_name             = "register_generated",
+		no_standalone         = true,
+		target_pkg            = "bindings_material3",
+		source_import         = "chiib:widgets/material3",
+		source_alias          = "m3",
+		extra_imports         = {`ui "chiib:ui"`},
+		include_names         = M3_GENERATED_NAMES[:],
+		preserve_scope_suffix = true,
+	})
+}
+
+verify_m3_gen_sync :: proc(gen_path: string) -> (bool, string) {
+	gen, ok, err := generate_m3_bindings_source()
+	if !ok { return false, fmt.aprintf("failed to generate %s: %s", gen_path, err) }
+	defer delete(gen)
+	cur, rerr := os.read_entire_file_from_path(gen_path, context.temp_allocator)
+	if rerr != nil {
+		return false, fmt.aprintf("missing %s (run: odin run tools/maint -collection:chiib=. -- sync-bindings)", gen_path)
+	}
+	if string(cur) != gen {
+		return false, fmt.aprintf("%s drift detected (run: odin run tools/maint -collection:chiib=. -- sync-bindings)", gen_path)
+	}
+	return true, ""
+}
+
 cmd_sync_bindings :: proc(root: string, args: []string) -> int {
 	_ = root
 	check_only := false
@@ -288,15 +355,31 @@ cmd_sync_bindings :: proc(root: string, args: []string) -> int {
 		if a == "--check" { check_only = true }
 	}
 	if check_only {
-		ok, msg := verify_api_json_sync("bindings/api.json")
-		if !ok {
+		if ok, msg := verify_m3_gen_sync("bindings/material3/gen.odin"); !ok {
 			fmt.eprintln(msg)
 			delete(msg)
 			return 1
 		}
-		fmt.println("bindings/api.json: up to date")
+		if ok, msg := verify_api_json_sync("bindings/api.json"); !ok {
+			fmt.eprintln(msg)
+			delete(msg)
+			return 1
+		}
+		fmt.println("bindings/material3/gen.odin & bindings/api.json: up to date")
 		return 0
 	}
+	m3_src, m3_ok, m3_err := generate_m3_bindings_source()
+	if !m3_ok {
+		fmt.eprintf("maint sync-bindings: failed to generate bindings/material3/gen.odin: %s\n", m3_err)
+		return 1
+	}
+	defer delete(m3_src)
+	if werr := os.write_entire_file("bindings/material3/gen.odin", transmute([]u8)m3_src); werr != nil {
+		fmt.eprintln("maint sync-bindings: failed to write bindings/material3/gen.odin")
+		return 1
+	}
+	fmt.printf("wrote bindings/material3/gen.odin (%d bytes)\n", len(m3_src))
+
 	gen, ok := build_canonical_api_json(context.temp_allocator)
 	if !ok {
 		fmt.eprintln("maint sync-bindings: failed to generate api.json")
@@ -307,11 +390,29 @@ cmd_sync_bindings :: proc(root: string, args: []string) -> int {
 		return 1
 	}
 	fmt.printf("wrote bindings/api.json (%d bytes)\n", len(gen))
+
+	defs, dok, derr := build_synced_luau_defs("luau/chiib.d.luau", context.temp_allocator)
+	if !dok {
+		fmt.eprintln(derr)
+		return 1
+	}
+	if werr := os.write_entire_file("luau/chiib.d.luau", transmute([]u8)defs); werr != nil {
+		fmt.eprintln("maint sync-bindings: failed to write luau/chiib.d.luau")
+		return 1
+	}
+	fmt.printf("wrote luau/chiib.d.luau (%d bytes)\n", len(defs))
+	if os.exists("editors/vscode") {
+		_ = os.write_entire_file("editors/vscode/chiib.d.luau", transmute([]u8)defs)
+		fmt.printf("wrote editors/vscode/chiib.d.luau (%d bytes)\n", len(defs))
+	}
 	return 0
 }
 
 @(private = "file")
 run_luau_defs_task :: proc(_: rawptr) -> (bool, string) {
+	if ok, msg := verify_m3_gen_sync("bindings/material3/gen.odin"); !ok {
+		return false, msg
+	}
 	if ok, msg := verify_luau_defs_sync("luau/chiib.d.luau"); !ok {
 		return false, msg
 	}
@@ -363,12 +464,23 @@ cmd_check :: proc(root: string, args: []string) -> int {
 
 	check_pkgs := []string{"platform", "icons", "platform/mobile", "bindings/widgets", "bindings/material3"}
 	for pkg in check_pkgs {
-		argv := make([]string, 4, context.temp_allocator)
-		argv[0] = "odin"; argv[1] = "check"; argv[2] = pkg; argv[3] = "-collection:chiib=."
-		// Append -no-entry-point
 		full_argv := make([]string, 5, context.temp_allocator)
-		copy(full_argv, argv)
-		full_argv[4] = "-no-entry-point"
+		full_argv[0] = "odin"; full_argv[1] = "check"; full_argv[2] = pkg
+		full_argv[3] = "-collection:chiib=."; full_argv[4] = "-no-entry-point"
+		append(&cmd_tasks, Cmd_Task{argv = full_argv})
+	}
+	android_check_pkgs := []string{
+		"platform/android", "widgets/material3", "http", "images", "text",
+		"audio/aaudio", "video/android", "backends/vulkan", "shell",
+	}
+	if ndk, ok := os.lookup_env("ODIN_ANDROID_NDK", context.temp_allocator); !ok || len(ndk) == 0 {
+		_ = os.set_env("ODIN_ANDROID_NDK", "/tmp")
+	}
+	for pkg in android_check_pkgs {
+		full_argv := make([]string, 7, context.temp_allocator)
+		full_argv[0] = "odin"; full_argv[1] = "check"; full_argv[2] = pkg
+		full_argv[3] = "-collection:chiib=."; full_argv[4] = "-target:linux_arm64"
+		full_argv[5] = "-subtarget:android"; full_argv[6] = "-no-entry-point"
 		append(&cmd_tasks, Cmd_Task{argv = full_argv})
 	}
 	for _, i in check_pkgs {
@@ -376,6 +488,13 @@ cmd_check :: proc(root: string, args: []string) -> int {
 			name = fmt.tprintf("check:%s", check_pkgs[i]),
 			fn   = run_cmd_task,
 			user = &cmd_tasks[i],
+		})
+	}
+	for _, i in android_check_pkgs {
+		append(&phase1, Job{
+			name = fmt.tprintf("check-android:%s", android_check_pkgs[i]),
+			fn   = run_cmd_task,
+			user = &cmd_tasks[len(check_pkgs) + i],
 		})
 	}
 

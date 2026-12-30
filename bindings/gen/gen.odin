@@ -23,11 +23,18 @@ import "core:odin/ast"
 import "core:odin/parser"
 
 Generate_Options :: struct {
-	module_name: string, // script/global module name; defaults to package name
-	doc:         string, // module doc comment
-	out_path:    string, // defaults to <package_dir>/bindings_gen.odin
-	func_name:   string, // generated function name; default "register_bindings_generated"
-	standalone:  bool,   // emit register_bindings wrapper if absent
+	module_name:           string,   // script/global module name; defaults to package name
+	doc:                   string,   // module doc comment
+	out_path:              string,   // defaults to <package_dir>/bindings_gen.odin
+	func_name:             string,   // generated function name; default "register_bindings_generated"
+	standalone:            bool,     // emit register_bindings wrapper if absent
+	no_standalone:         bool,     // suppress register_bindings wrapper even if absent
+	target_pkg:            string,   // emitted package name; defaults to scanned package name
+	source_import:         string,   // optional import path for scanned package when generating cross-package
+	source_alias:          string,   // alias for source_import (e.g. "m3")
+	extra_imports:         []string, // extra import lines (e.g. `ui "chiib:ui"`)
+	include_names:         []string, // if non-empty, only emit declarations with these Odin names
+	preserve_scope_suffix: bool,     // keep trailing "_scope" on @(deferred_in) script names
 }
 
 @(private = "file")
@@ -357,10 +364,44 @@ extract_results :: proc(file: ^ast.File, pt: ^ast.Proc_Type) -> []Ret_Info {
 }
 
 @(private = "file")
+qualify_pkg_type :: proc(type_src, alias: string) -> string {
+	if len(alias) == 0 || len(type_src) == 0 { return type_src }
+	prefix := ""
+	rest := type_src
+	for len(rest) > 0 {
+		if rest[0] == '^' {
+			prefix = strings.concatenate({prefix, "^"}, context.temp_allocator)
+			rest = rest[1:]
+		} else if strings.has_prefix(rest, "[]") {
+			prefix = strings.concatenate({prefix, "[]"}, context.temp_allocator)
+			rest = rest[2:]
+		} else {
+			break
+		}
+	}
+	if len(rest) == 0 || strings.contains_rune(rest, '.') { return type_src }
+	if rest[0] >= 'A' && rest[0] <= 'Z' {
+		return fmt.tprintf("%s%s.%s", prefix, alias, rest)
+	}
+	return type_src
+}
+
+@(private = "file")
+qualify_pkg_default :: proc(def_src, alias: string) -> string {
+	if len(alias) == 0 || len(def_src) == 0 { return def_src }
+	if def_src[0] >= 'A' && def_src[0] <= 'Z' && !strings.contains_rune(def_src, '.') {
+		return fmt.tprintf("%s.%s", alias, def_src)
+	}
+	return def_src
+}
+
+@(private = "file")
 emit_proc_wrapper :: proc(
 	wrappers: ^strings.Builder,
 	reg_sb: ^strings.Builder,
 	proc_name: string,
+	call_target: string,
+	source_alias: string,
 	script_name: string,
 	doc: string,
 	params: []Param_Info,
@@ -393,14 +434,18 @@ emit_proc_wrapper :: proc(
 			append(&call_args, "call.user")
 		case .None:
 			vname := fmt.tprintf("_a%d", i)
+			qtype := qualify_pkg_type(p.type_src, source_alias)
 			if p.has_default && !p.is_inout && p.default_src != "#caller_location" {
-				fmt.sbprintf(wrappers, "\t%s: %s = %s\n", vname, p.type_src, p.default_src)
+				qdef := qualify_pkg_default(p.default_src, source_alias)
+				fmt.sbprintf(wrappers, "\t%s: %s = %s\n", vname, qtype, qdef)
 				fmt.sbprintf(wrappers, "\tif %d < io.argc && io.arg_kind(io.user, %d) != .Nil {{\n", script_idx, script_idx)
-				fmt.sbprintf(wrappers, "\t\tv, ok := bind.decode_arg_io(%s, call, %d)\n", p.type_src, script_idx)
+				fmt.sbprintf(wrappers, "\t\tv, ok := bind.decode_arg_io(%s, call, %d)\n", qtype, script_idx)
 				strings.write_string(wrappers, "\t\tif !ok { return nil, bind.Error{message = \"invalid argument\"} }\n")
 				fmt.sbprintf(wrappers, "\t\t%s = v\n\t}}\n", vname)
+			} else if p.has_default && p.is_inout && p.default_src == "nil" {
+				fmt.sbprintf(wrappers, "\t%s, _ := bind.decode_arg_io(%s, call, %d)\n", vname, qtype, script_idx)
 			} else {
-				fmt.sbprintf(wrappers, "\t%s, _ok%d := bind.decode_arg_io(%s, call, %d)\n", vname, i, p.type_src, script_idx)
+				fmt.sbprintf(wrappers, "\t%s, _ok%d := bind.decode_arg_io(%s, call, %d)\n", vname, i, qtype, script_idx)
 				fmt.sbprintf(wrappers, "\tif !_ok%d {{ return nil, bind.Error{{message = \"invalid argument\"}} }}\n", i)
 			}
 			append(&call_args, vname)
@@ -417,7 +462,7 @@ emit_proc_wrapper :: proc(
 		}
 		strings.write_string(wrappers, " := ")
 	}
-	fmt.sbprintf(wrappers, "%s(%s)\n", proc_name, strings.join(call_args[:], ", ", context.temp_allocator))
+	fmt.sbprintf(wrappers, "%s(%s)\n", call_target, strings.join(call_args[:], ", ", context.temp_allocator))
 
 	// Check trailing Error result.
 	for r, i in results {
@@ -503,6 +548,8 @@ emit_scope_wrapper :: proc(
 	wrappers: ^strings.Builder,
 	reg_sb: ^strings.Builder,
 	open_name: string,
+	call_target: string,
+	source_alias: string,
 	close_name: string,
 	mode: string,
 	script_name: string,
@@ -540,14 +587,16 @@ emit_scope_wrapper :: proc(
 			append(&call_args, "call.user")
 		case .None:
 			vname := fmt.tprintf("_a%d", i)
+			qtype := qualify_pkg_type(p.type_src, source_alias)
 			if p.has_default && !p.is_inout && p.default_src != "#caller_location" {
-				fmt.sbprintf(wrappers, "\t%s: %s = %s\n", vname, p.type_src, p.default_src)
+				qdef := qualify_pkg_default(p.default_src, source_alias)
+				fmt.sbprintf(wrappers, "\t%s: %s = %s\n", vname, qtype, qdef)
 				fmt.sbprintf(wrappers, "\tif %d < io.argc && %d != body_idx && io.arg_kind(io.user, %d) != .Nil {{\n", script_idx, script_idx, script_idx)
-				fmt.sbprintf(wrappers, "\t\tv, ok := bind.decode_arg_io(%s, call, %d)\n", p.type_src, script_idx)
+				fmt.sbprintf(wrappers, "\t\tv, ok := bind.decode_arg_io(%s, call, %d)\n", qtype, script_idx)
 				strings.write_string(wrappers, "\t\tif !ok { return nil, bind.Error{message = \"invalid argument\"} }\n")
 				fmt.sbprintf(wrappers, "\t\t%s = v\n\t}}\n", vname)
 			} else {
-				fmt.sbprintf(wrappers, "\t%s, _ok%d := bind.decode_arg_io(%s, call, %d)\n", vname, i, p.type_src, script_idx)
+				fmt.sbprintf(wrappers, "\t%s, _ok%d := bind.decode_arg_io(%s, call, %d)\n", vname, i, qtype, script_idx)
 				fmt.sbprintf(wrappers, "\tif !_ok%d {{ return nil, bind.Error{{message = \"invalid argument\"}} }}\n", i)
 			}
 			append(&call_args, vname)
@@ -560,12 +609,12 @@ emit_scope_wrapper :: proc(
 	_ = mode
 	strings.write_string(wrappers, "\t_body_err := \"\"\n")
 	if len(results) > 0 {
-		fmt.sbprintf(wrappers, "\tif %s(%s) {{\n", open_name, args_joined)
+		fmt.sbprintf(wrappers, "\tif %s(%s) {{\n", call_target, args_joined)
 		strings.write_string(wrappers, "\t\tif body_idx >= 0 {\n")
 		strings.write_string(wrappers, "\t\t\tif bok, berr := io.call_body(io.user, body_idx); !bok { _body_err = berr }\n")
 		strings.write_string(wrappers, "\t\t}\n\t}\n")
 	} else {
-		fmt.sbprintf(wrappers, "\t%s(%s)\n", open_name, args_joined)
+		fmt.sbprintf(wrappers, "\t%s(%s)\n", call_target, args_joined)
 		strings.write_string(wrappers, "\tif body_idx >= 0 {\n")
 		strings.write_string(wrappers, "\t\tif bok, berr := io.call_body(io.user, body_idx); !bok { _body_err = berr }\n")
 		strings.write_string(wrappers, "\t}\n")
@@ -597,17 +646,13 @@ emit_scope_wrapper :: proc(
 // generate_source builds the generated Odin registration source for the
 // package in `package_dir` without writing any file.
 generate_source :: proc(package_dir: string, opts: Generate_Options) -> (source: string, ok: bool, err: string) {
-	arena: mem.Arena
-	arena_buf := make([]byte, 8 * 1024 * 1024, context.allocator)
 	caller_alloc := context.allocator
-	mem.arena_init(&arena, arena_buf)
-	context.allocator = mem.arena_allocator(&arena)
+	arena: mem.Dynamic_Arena
+	mem.dynamic_arena_init(&arena, caller_alloc, caller_alloc)
+	defer mem.dynamic_arena_destroy(&arena)
+	context.allocator = mem.dynamic_arena_allocator(&arena)
 	pkg, pok := parser.parse_package_from_path(package_dir)
 	context.allocator = caller_alloc
-	defer {
-		mem.arena_free_all(&arena)
-		delete(arena_buf, caller_alloc)
-	}
 	if !pok || pkg == nil { return "", false, "failed to parse Odin package" }
 	module_name := len(opts.module_name) > 0 ? opts.module_name : pkg.name
 	func_name := len(opts.func_name) > 0 ? opts.func_name : "register_bindings_generated"
@@ -638,6 +683,10 @@ generate_source :: proc(package_dir: string, opts: Generate_Options) -> (source:
 		}
 	}
 
+	include_set: map[string]bool
+	defer delete(include_set)
+	for n in opts.include_names { include_set[n] = true }
+
 	has_wrappers := false
 	for path in paths {
 		file := pkg.files[path]
@@ -648,12 +697,14 @@ generate_source :: proc(package_dir: string, opts: Generate_Options) -> (source:
 			name, name_ok := decl_single_name(vd)
 			if !name_ok { continue }
 			if name == "register_bindings" { has_hand_register = true }
+			if len(include_set) > 0 && !include_set[name] { continue }
 			if decl_skipped_by_attr(vd) { continue }
 			info := parse_docs(vd.docs)
 			if info.skip { continue }
 			if len(vd.values) != 1 { continue }
 			val := vd.values[0].derived_expr
 			script_name := len(info.name) > 0 ? info.name : name
+			call_target := len(opts.source_alias) > 0 ? fmt.tprintf("%s.%s", opts.source_alias, name) : name
 			#partial switch v in val {
 			case ^ast.Proc_Lit:
 				if v == nil || v.type == nil || v.type.generic || v.body == nil { continue }
@@ -661,12 +712,12 @@ generate_source :: proc(package_dir: string, opts: Generate_Options) -> (source:
 				params := extract_params(file, v.type)
 				results := extract_results(file, v.type)
 				if close_name, mode, is_scope := find_deferred_attribute(vd); is_scope {
-					if len(info.name) == 0 && strings.has_suffix(script_name, "_scope") {
+					if !opts.preserve_scope_suffix && len(info.name) == 0 && strings.has_suffix(script_name, "_scope") {
 						script_name = script_name[:len(script_name) - len("_scope")]
 					}
 					reg_sb: strings.Builder
 					strings.builder_init(&reg_sb, context.temp_allocator)
-					emit_scope_wrapper(&wrappers_sb, &reg_sb, name, close_name, mode, script_name, info.doc, params, results)
+					emit_scope_wrapper(&wrappers_sb, &reg_sb, name, call_target, opts.source_alias, close_name, mode, script_name, info.doc, params, results)
 					append(&entries, strings.clone(strings.to_string(reg_sb), context.temp_allocator))
 					has_wrappers = true
 					continue
@@ -674,7 +725,7 @@ generate_source :: proc(package_dir: string, opts: Generate_Options) -> (source:
 				if close_names[name] { continue }
 				reg_sb: strings.Builder
 				strings.builder_init(&reg_sb, context.temp_allocator)
-				emit_proc_wrapper(&wrappers_sb, &reg_sb, name, script_name, info.doc, params, results)
+				emit_proc_wrapper(&wrappers_sb, &reg_sb, name, call_target, opts.source_alias, script_name, info.doc, params, results)
 				append(&entries, strings.clone(strings.to_string(reg_sb), context.temp_allocator))
 				has_wrappers = true
 			case ^ast.Struct_Type:
@@ -689,7 +740,7 @@ generate_source :: proc(package_dir: string, opts: Generate_Options) -> (source:
 				}
 				write_quoted(&sb, script_name)
 				strings.write_string(&sb, ", type_info_of(")
-				strings.write_string(&sb, name)
+				strings.write_string(&sb, call_target)
 				strings.write_string(&sb, "), ")
 				write_quoted(&sb, info.doc)
 				if len(fdocs) > 0 {
@@ -709,7 +760,7 @@ generate_source :: proc(package_dir: string, opts: Generate_Options) -> (source:
 				strings.write_string(&sb, "\tbind.add_enum(m, ")
 				write_quoted(&sb, script_name)
 				strings.write_string(&sb, ", type_info_of(")
-				strings.write_string(&sb, name)
+				strings.write_string(&sb, call_target)
 				strings.write_string(&sb, "), ")
 				write_quoted(&sb, info.doc)
 				strings.write_string(&sb, ")")
@@ -718,14 +769,25 @@ generate_source :: proc(package_dir: string, opts: Generate_Options) -> (source:
 		}
 	}
 
+	out_pkg := len(opts.target_pkg) > 0 ? opts.target_pkg : pkg.name
 	sb: strings.Builder
 	strings.builder_init(&sb)
 	strings.write_string(&sb, "// Code generated by `chiib bindings generate`; DO NOT EDIT.\n")
 	strings.write_string(&sb, "package ")
-	strings.write_string(&sb, pkg.name)
+	strings.write_string(&sb, out_pkg)
 	strings.write_string(&sb, "\n\nimport bind \"chiib:bindings\"\n")
 	if has_wrappers {
 		strings.write_string(&sb, "import plug \"chiib:plugin\"\n")
+	}
+	if len(opts.source_import) > 0 {
+		if len(opts.source_alias) > 0 {
+			fmt.sbprintf(&sb, "import %s \"%s\"\n", opts.source_alias, opts.source_import)
+		} else {
+			fmt.sbprintf(&sb, "import \"%s\"\n", opts.source_import)
+		}
+	}
+	for imp in opts.extra_imports {
+		fmt.sbprintf(&sb, "import %s\n", imp)
 	}
 	strings.write_byte(&sb, '\n')
 	if has_wrappers {
@@ -743,7 +805,7 @@ generate_source :: proc(package_dir: string, opts: Generate_Options) -> (source:
 		strings.write_byte(&sb, '\n')
 	}
 	strings.write_string(&sb, "}\n")
-	if opts.standalone || !has_hand_register {
+	if !opts.no_standalone && (opts.standalone || !has_hand_register) {
 		strings.write_string(&sb, "\n// register_bindings creates the module and registers generated bindings.\n")
 		strings.write_string(&sb, "register_bindings :: proc(reg: ^bind.Registry) {\n")
 		strings.write_string(&sb, "\tm := bind.register_module(reg, ")
