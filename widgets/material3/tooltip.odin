@@ -24,7 +24,7 @@ tooltip :: proc(
 	loc := #caller_location,
 ) {
 	if anchor_key == 0 || (len(message) == 0 && len(title) == 0) { return }
-	visible := ui.hovered(ctx, anchor_key) || ctx.focus_id_prev == anchor_key
+	visible := ui.hovered(ctx, anchor_key) || ui.focus_visible(ctx, anchor_key)
 	if !visible { return }
 
 	scheme := current_scheme(ctx)

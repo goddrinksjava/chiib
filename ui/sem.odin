@@ -205,6 +205,7 @@ apply_sem_actions :: proc(ctx: ^Context) {
 		case .Focus:
 			if a.key != 0 {
 				ctx.focus_id = a.key
+				ctx.focus_visible = true
 				ctx.focus_written = true
 				ctx.focus_write_decl = ctx.decl_counter
 			}

@@ -1828,6 +1828,254 @@
               "type": "{ [string]: any }?"
             }
           ]
+        },
+        {
+          "name": "graph",
+          "doc": "Interactive node-graph canvas scope; returns frame events.",
+          "params": [
+            {
+              "name": "key",
+              "type": "Key"
+            },
+            {
+              "name": "opts",
+              "type": "{ [string]: any }?"
+            },
+            {
+              "name": "body",
+              "type": "() -> ()"
+            }
+          ],
+          "returns": [
+            {
+              "name": "r0",
+              "type": "{ any }"
+            }
+          ]
+        },
+        {
+          "name": "graph_node",
+          "doc": "Node card scope inside wdg.graph; returns updated (x, y, visible).",
+          "params": [
+            {
+              "name": "node_id",
+              "type": "number"
+            },
+            {
+              "name": "x",
+              "type": "number"
+            },
+            {
+              "name": "y",
+              "type": "number"
+            },
+            {
+              "name": "opts",
+              "type": "{ [string]: any }?"
+            },
+            {
+              "name": "body",
+              "type": "(() -> ())?"
+            }
+          ],
+          "returns": [
+            {
+              "name": "r0",
+              "type": "number"
+            },
+            {
+              "name": "r1",
+              "type": "number"
+            },
+            {
+              "name": "r2",
+              "type": "boolean"
+            }
+          ]
+        },
+        {
+          "name": "graph_edge",
+          "doc": "Directed wire between two node ports inside wdg.graph.",
+          "params": [
+            {
+              "name": "edge_id",
+              "type": "number"
+            },
+            {
+              "name": "from_node",
+              "type": "number"
+            },
+            {
+              "name": "from_port",
+              "type": "number"
+            },
+            {
+              "name": "to_node",
+              "type": "number"
+            },
+            {
+              "name": "to_port",
+              "type": "number"
+            },
+            {
+              "name": "opts",
+              "type": "{ [string]: any }?"
+            }
+          ]
+        },
+        {
+          "name": "graph_group",
+          "doc": "Auto-fitting backdrop group wrapping member node IDs.",
+          "params": [
+            {
+              "name": "group_id",
+              "type": "number"
+            },
+            {
+              "name": "member_ids",
+              "type": "{ number }"
+            },
+            {
+              "name": "opts",
+              "type": "{ [string]: any }?"
+            }
+          ]
+        },
+        {
+          "name": "graph_minimap",
+          "doc": "Standalone opt-in minimap overlay for a graph.",
+          "params": [
+            {
+              "name": "key",
+              "type": "Key"
+            },
+            {
+              "name": "graph_key",
+              "type": "Key"
+            },
+            {
+              "name": "opts",
+              "type": "{ [string]: any }?"
+            }
+          ]
+        },
+        {
+          "name": "graph_controls",
+          "doc": "Standalone opt-in camera controls pill for a graph.",
+          "params": [
+            {
+              "name": "key",
+              "type": "Key"
+            },
+            {
+              "name": "graph_key",
+              "type": "Key"
+            },
+            {
+              "name": "opts",
+              "type": "{ [string]: any }?"
+            }
+          ]
+        },
+        {
+          "name": "graph_overlay",
+          "doc": "Floating frosted-glass overlay container above a graph canvas.",
+          "params": [
+            {
+              "name": "key",
+              "type": "Key"
+            },
+            {
+              "name": "x",
+              "type": "number"
+            },
+            {
+              "name": "y",
+              "type": "number"
+            },
+            {
+              "name": "opts",
+              "type": "{ [string]: any }?"
+            },
+            {
+              "name": "body",
+              "type": "() -> ()"
+            }
+          ]
+        },
+        {
+          "name": "graph_fit",
+          "doc": "Schedule fitting the graph camera to all nodes.",
+          "params": [
+            {
+              "name": "graph_key",
+              "type": "Key"
+            }
+          ]
+        },
+        {
+          "name": "graph_focus_node",
+          "doc": "Center the graph camera on node_id.",
+          "params": [
+            {
+              "name": "graph_key",
+              "type": "Key"
+            },
+            {
+              "name": "node_id",
+              "type": "number"
+            }
+          ]
+        },
+        {
+          "name": "graph_clear_selection",
+          "doc": "Clear all selected nodes and edges in a graph.",
+          "params": [
+            {
+              "name": "graph_key",
+              "type": "Key"
+            }
+          ]
+        },
+        {
+          "name": "graph_selected_nodes",
+          "doc": "Return array of currently selected node IDs.",
+          "params": [
+            {
+              "name": "graph_key",
+              "type": "Key"
+            }
+          ],
+          "returns": [
+            {
+              "name": "r0",
+              "type": "{ number }"
+            }
+          ]
+        },
+        {
+          "name": "graph_auto_layout",
+          "doc": "Compute cycle-safe layered DAG positions for nodes and edges.",
+          "params": [
+            {
+              "name": "nodes",
+              "type": "{ any }"
+            },
+            {
+              "name": "edges",
+              "type": "{ any }"
+            },
+            {
+              "name": "opts",
+              "type": "{ [string]: any }?"
+            }
+          ],
+          "returns": [
+            {
+              "name": "r0",
+              "type": "{ { x: number, y: number } }"
+            }
+          ]
         }
       ]
     },

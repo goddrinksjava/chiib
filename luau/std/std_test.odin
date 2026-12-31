@@ -788,3 +788,77 @@ return {{
 	testing.expect_value(t, logged, "echo:ping")
 	testing.expect(t, sync.atomic_load(&wake_count) >= 2, "on_wake fired on open + message")
 }
+
+@(test)
+test_luau_graph_and_tab_scopes :: proc(t: ^testing.T) {
+	rt: luau.Runtime
+	testing.expect(t, luau.init(&rt, {modules = {widgets()}}))
+	defer luau.destroy(&rt)
+
+	src := `
+return {
+	init = function()
+		return {
+			x1 = 20, y1 = 40,
+			x2 = 320, y2 = 60,
+			laid_out = false,
+		}
+	end,
+	frame = function(st)
+		if not st.laid_out then
+			local pos = wdg.graph_auto_layout(
+				{ { width = 200, height = 90 }, { width = 200, height = 90 } },
+				{ { from = 1, to = 2 } }
+			)
+			assert(#pos == 2 and pos[2].x > pos[1].x)
+			st.x1, st.y1 = pos[1].x, pos[1].y
+			st.x2, st.y2 = pos[2].x, pos[2].y
+			st.laid_out = true
+		end
+		ui.tab_order_scope(5, function()
+			ui.tab_skip_scope(true, function()
+				local k = ui.key("skip_btn")
+				wdg.button(k, "Skipped", "ghost")
+				assert(ui.focus_visible(k) == false)
+			end)
+		end)
+		local gk = ui.key("g1")
+		local evs = wdg.graph(gk, { smooth_camera = false }, function()
+			wdg.graph_group(1, { 1, 2 }, { title = "Stage 1" })
+			wdg.graph_edge(10, 1, 2, 2, 1, { arrow = true, label = "ok" })
+			st.x1, st.y1 = wdg.graph_node(1, st.x1, st.y1, {
+				title = "Source",
+				category = "src",
+				ports = { { id = 2, side = "right" } },
+			}, function()
+				wdg.text("Hello")
+			end)
+			st.x2, st.y2 = wdg.graph_node(2, st.x2, st.y2, {
+				title = "Sink",
+				category = "dst",
+				ports = { { id = 1, side = "left" } },
+			})
+			wdg.graph_minimap(ui.key("mm"), gk, { corner = "bottom_right" })
+			wdg.graph_controls(ui.key("ctl"), gk, { corner = "bottom_left", show_auto_layout = true })
+		end)
+		assert(type(evs) == "table")
+		assert(#wdg.graph_selected_nodes(gk) == 0)
+	end,
+}
+`
+	mod_id, err := luau.load_module(&rt, "graph_test.luau", src)
+	testing.expectf(t, err.kind == .None, "load error: %s", err.message)
+
+	ctx: ui.Context
+	ui.init(&ctx, context.allocator)
+	defer ui.destroy_context(&ctx)
+
+	for frame in 0 ..< 2 {
+		ui.begin_frame(&ctx, {900, 600}, 1, i64(frame) * 16)
+		ui.column(&ctx, ui.Options{key = ui.key_from(0, "host"), width = ui.fill(), height = ui.fill()})
+		rerr := luau.render(&rt, &ctx, mod_id)
+		testing.expectf(t, rerr.kind == .None, "render error: %s", rerr.message)
+		ui.end(&ctx)
+		testing.expect(t, ui.end_frame(&ctx) == .None)
+	}
+}

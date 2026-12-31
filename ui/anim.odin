@@ -470,9 +470,8 @@ pointer_relative_delta :: proc(ctx: ^Context) -> Vec2 {
 	return ctx.pointer_rel_delta
 }
 
-// pointer_mods returns the latest modifier mask (Mods_*) observed on pointer
-// or relative-pointer events.
+// pointer_mods returns the latest live modifier mask (`ctx.mods`, Mods_*).
 pointer_mods :: proc(ctx: ^Context) -> u32 {
 	if ctx == nil { return 0 }
-	return ctx.pointer_mods
+	return ctx.mods
 }

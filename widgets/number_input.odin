@@ -528,7 +528,7 @@ number_input_fixed :: proc(
 	if st.dragging {
 		bg = sty.bg_active
 		bdr = st.latched ? sty.border_latch : sty.border_focus
-	} else if ctx.focus_id == key {
+	} else if ui.focus_visible(ctx, key) {
 		bdr = sty.border_focus
 	} else if sig.hovering {
 		bg = sty.bg_hover

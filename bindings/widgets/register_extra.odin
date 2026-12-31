@@ -723,4 +723,5 @@ register_widgets_extra :: proc(mod: ^bind.Module) {
 	bind.add_fast_proc(mod, bind.Proc_Spec{name = "radar_chart", doc = "Radar / spider chart.", params = {{name = "key", type_str = "Key"}, {name = "axes", type_str = "{ string }"}, {name = "series", type_str = "{ any }"}, {name = "opts", type_str = "{ [string]: any }?"}}}, h_wdg_radar_chart)
 	bind.add_fast_proc(mod, bind.Proc_Spec{name = "donut_chart", doc = "Donut / pie chart.", params = {{name = "key", type_str = "Key"}, {name = "slices", type_str = "{ any }"}, {name = "opts", type_str = "{ [string]: any }?"}}}, h_wdg_donut_chart)
 	bind.add_fast_proc(mod, bind.Proc_Spec{name = "ring_gauge", doc = "Concentric ring gauge.", params = {{name = "key", type_str = "Key"}, {name = "arcs", type_str = "{ any }"}, {name = "center_title", type_str = "string?"}, {name = "center_sub", type_str = "string?"}, {name = "style", type_str = "{ [string]: any }?"}}}, h_wdg_ring_gauge)
+	register_widgets_graph(mod)
 }

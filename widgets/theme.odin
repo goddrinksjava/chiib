@@ -142,7 +142,7 @@ theme_base_metrics :: proc(fonts: Fonts) -> Theme {
 		overlay = Overlay_Backdrop{
 			blur_radius = 7,
 			surface_alpha = 204,
-			noise = 0.02,
+			noise = 0.004,
 		},
 	}
 }

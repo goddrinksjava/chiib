@@ -32,6 +32,8 @@ MOD_MULTI_SELECT :: u64(0x574447_0A)
 MOD_TABLE        :: u64(0x574447_0B)
 @(private = "file")
 MOD_SASH         :: u64(0x574447_0C)
+@(private = "file")
+MOD_GRAPH        :: u64(0x574447_0D)
 
 text_input_state :: proc(s: ^bind.State_Store, key: u64) -> ^wdg.Text_Input_State {
 	return bind.user_state(s, MOD_TEXT_INPUT, key, wdg.Text_Input_State, proc(ptr: rawptr, al: mem.Allocator) {
@@ -107,4 +109,15 @@ table_state :: proc(s: ^bind.State_Store, key: u64) -> ^wdg.Table_State {
 
 sash_state :: proc(s: ^bind.State_Store, key: u64) -> ^wdg.Sash_State {
 	return bind.user_state(s, MOD_SASH, key, wdg.Sash_State)
+}
+
+graph_state :: proc(s: ^bind.State_Store, key: u64) -> ^wdg.Graph_State {
+	ref := bind.State_Ref{module = MOD_GRAPH, key = key}
+	existed := ref in s.user_states
+	st := bind.user_state(s, MOD_GRAPH, key, wdg.Graph_State, proc(ptr: rawptr, al: mem.Allocator) {
+		wdg.graph_state_destroy(cast(^wdg.Graph_State)ptr)
+		free(ptr, al)
+	})
+	if !existed { wdg.graph_state_init(st) }
+	return st
 }

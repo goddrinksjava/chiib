@@ -11,12 +11,21 @@ package ui
 // Stamped: any write during build suppresses press-to-focus at end_frame.
 set_focus :: proc(ctx: ^Context, k: u64) {
 	if layout_mutation_blocked(ctx) { return }
-	if ctx.focus_id != k {
+	vis := k != 0 && !ctx.press_this_frame
+	if ctx.focus_id != k || ctx.focus_visible != vis {
 		ctx.focus_id = k
+		ctx.focus_visible = vis
 		wake_next_frame(ctx)
 	}
 	ctx.focus_written = true
 	ctx.focus_write_decl = ctx.decl_counter
+}
+
+// focus_visible reports whether `key` holds the arbitrated focus AND should
+// render a visible focus indicator (true after keyboard/semantic navigation,
+// false after a pointer click — CSS `:focus-visible` semantics).
+focus_visible :: proc(ctx: ^Context, key: u64) -> bool {
+	return key != 0 && ctx.focus_id_prev == key && ctx.focus_visible_prev
 }
 
 // clear_focus_if drops the pending focus when `self` holds it and no widget
@@ -26,6 +35,7 @@ clear_focus_if :: proc(ctx: ^Context, self: u64) {
 	if layout_mutation_blocked(ctx) { return }
 	if !ctx.focus_written && ctx.focus_id == self {
 		ctx.focus_id = 0
+		ctx.focus_visible = false
 		wake_next_frame(ctx)
 	}
 }
@@ -92,24 +102,51 @@ focus_next :: proc(ctx: ^Context, delta: i32) {
 
 tab_target :: proc(ctx: ^Context, delta: i32) -> u64 {
 	pt := prev_tree(ctx)
-	keys := make([dynamic]u64, 0, 16, frame_allocator(ctx))
-	for i in 0..<len(pt.nodes) {
-		n := &pt.nodes[i]
-		if n.key == 0 || !node_flag(n, .Focusable) || node_flag(n, .Disabled) || node_flag(n, .Inert_Keyboard) || node_flag(n, .Hidden) { continue }
-		append(&keys, n.key)
+	Tab_Cand :: struct {
+		key:       u64,
+		tab_index: i32,
 	}
-	if len(keys) == 0 { return 0 }
+	cands := make([dynamic]Tab_Cand, 0, 16, frame_allocator(ctx))
+	ti_cursor := 0
+	ti_len := len(pt.tab_indices)
+	any_custom := false
+	for i in 0..<len(pt.nodes) {
+		for ti_cursor < ti_len && pt.tab_indices[ti_cursor].node < i32(i) {
+			ti_cursor += 1
+		}
+		ti: i32 = 0
+		if ti_cursor < ti_len && pt.tab_indices[ti_cursor].node == i32(i) {
+			ti = pt.tab_indices[ti_cursor].tab_index
+		}
+		n := &pt.nodes[i]
+		if n.key == 0 || !node_flag(n, .Focusable) || node_flag(n, .No_Tab) || node_flag(n, .Disabled) || node_flag(n, .Inert_Keyboard) || node_flag(n, .Hidden) { continue }
+		if ti != 0 { any_custom = true }
+		append(&cands, Tab_Cand{key = n.key, tab_index = ti})
+	}
+	if len(cands) == 0 { return 0 }
+	if any_custom {
+		// Stable insertion sort by tab_index (preserves declaration order on ties).
+		for i in 1..<len(cands) {
+			v := cands[i]
+			j := i - 1
+			for j >= 0 && cands[j].tab_index > v.tab_index {
+				cands[j + 1] = cands[j]
+				j -= 1
+			}
+			cands[j + 1] = v
+		}
+	}
 	cur := -1
-	for i in 0..<len(keys) {
-		if keys[i] == ctx.focus_id { cur = i }
+	for i in 0..<len(cands) {
+		if cands[i].key == ctx.focus_id { cur = i }
 	}
 	if cur < 0 {
-		if delta < 0 { return keys[len(keys)-1] }
-		return keys[0]
+		if delta < 0 { return cands[len(cands)-1].key }
+		return cands[0].key
 	}
 	nxt := cur + int(delta)
-	nxt = ((nxt % len(keys)) + len(keys)) % len(keys)
-	return keys[nxt]
+	nxt = ((nxt % len(cands)) + len(cands)) % len(cands)
+	return cands[nxt].key
 }
 
 // focus_is_text: typing predicate for document-level chord handlers.
@@ -483,6 +520,7 @@ consume_tab_navigation :: proc(ctx: ^Context) {
 		nxt := tab_target(ctx, delta)
 		if nxt != 0 {
 			ctx.focus_id = nxt
+			ctx.focus_visible = true
 			ctx.focus_written = true
 		}
 	}
@@ -508,19 +546,36 @@ arbitrate_focus :: proc(ctx: ^Context) {
 	if ctx.focus_id != 0 {
 		if ok, _, _ := declared(ctx, t, ctx.focus_id); !ok {
 			ctx.focus_id = 0
+			ctx.focus_visible = false
 		}
+	} else {
+		ctx.focus_visible = false
 	}
 	// 2. press-to-focus (unless a widget wrote focus during build or the
-	// claimant is pointer-inert)
-	if !ctx.focus_written && ctx.press_this_frame && ctx.claimant_key != 0 {
-		if ok, inert_ptr, _ := declared(ctx, t, ctx.claimant_key); ok && !inert_ptr {
-			ctx.focus_id = ctx.claimant_key
+	// claimant is pointer-inert). Pointer presses suppress :focus-visible.
+	if !ctx.focus_written && ctx.press_this_frame {
+		ctx.focus_visible = false
+		if ctx.claimant_key != 0 {
+			if ok, inert_ptr, _ := declared(ctx, t, ctx.claimant_key); ok && !inert_ptr {
+				ctx.focus_id = ctx.claimant_key
+			}
 		}
 	}
-	if ctx.focus_id != ctx.focus_id_prev {
+	// 3. unconsumed Escape clears non-text keyboard focus (:focus-visible dismissal).
+	if !ctx.focus_written && ctx.focus_id != 0 && ctx.focus_visible && !focus_is_text(ctx, ctx.focus_id) {
+		for ev in ctx.events {
+			if ev.kind == .Key && ev.code == .Escape && !ev.consumed && ev.frame_seen == u32(ctx.frame_no) {
+				ctx.focus_id = 0
+				ctx.focus_visible = false
+				break
+			}
+		}
+	}
+	if ctx.focus_id != ctx.focus_id_prev || ctx.focus_visible != ctx.focus_visible_prev {
 		wake_next_frame(ctx)
 	}
 	ctx.focus_id_prev = ctx.focus_id
+	ctx.focus_visible_prev = ctx.focus_visible
 	focus_active := false
 	if ctx.focus_id != 0 {
 		if ok, _, inert_kbd := declared(ctx, t, ctx.focus_id); ok && !inert_kbd {

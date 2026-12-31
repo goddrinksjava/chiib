@@ -58,13 +58,19 @@ toggle :: proc(ctx: ^ui.Context, key: u64, label: string, value: ^bool, style: T
 		},
 	})
 	ui.debug_name_static(ctx, "toggle", loc = loc)
+	focused := widget_focused(ctx, key, disabled)
+	track_border := sty.track_border
 	track_border_w: ui.Px = 0
-	if sty.track_border != 0 { track_border_w = ui.dp(ctx, 1) }
+	if track_border != 0 { track_border_w = ui.dp(ctx, 1) }
+	if focused {
+		track_border = current_theme_ptr(ctx).colors.accent
+		track_border_w = max(track_border_w, ui.dp(ctx, 1.5))
+	}
 	ui.absolute(ctx, ui.Options{
 		width = ui.sizing_fixed(sty.track_w),
 		height = ui.sizing_fixed(sty.track_h),
 		bg = track_col,
-		border = sty.track_border, border_w = track_border_w,
+		border = track_border, border_w = track_border_w,
 		radius = sty.track_h * 0.5,
 		hit = .Ignore,
 	})

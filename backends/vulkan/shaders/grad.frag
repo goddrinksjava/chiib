@@ -121,15 +121,20 @@ void main() {
     }
     if (head.params1.x > 0.0) {
         float ns = max(head.params1.y, 1.0);
-        vec2 cell = floor(gl_FragCoord.xy / ns);
-        vec2 q = fract(cell * vec2(0.1031, 0.1030));
-        float d = dot(q, q.yx + 33.33);
-        float h1 = fract((q.x + q.y) * d);
-        float h2 = fract((q.x * 1.37 + q.y * 0.73 + 0.41) * (d + 19.19));
-        float nv = head.params1.z != 0.0
-            ? 0.5 + 0.5 * sin(h1 * 6.2831853 + head.params1.z * (3.0 + h2 * 4.0))
-            : h1;
-        float grain = (nv * 2.0 - 1.0) * head.params1.x;
+        ivec2 icell = ivec2(floor(gl_FragCoord.xy / ns));
+        // Isotropic PCG2D integer hash (no diagonal banding / FP artifacts).
+        uvec2 u = uvec2(icell) * uvec2(1664525u, 1013904223u) + uvec2(1013904223u, 1664525u);
+        u.x += u.y * 1664525u;
+        u.y += u.x * 1013904223u;
+        u ^= u >> 16u;
+        u.x += u.y * 1664525u;
+        u.y += u.x * 1013904223u;
+        u ^= u >> 16u;
+        float h1 = float(u.x & 0x00FFFFFFu) * (1.0 / 16777216.0);
+        float h2 = float(u.y & 0x00FFFFFFu) * (1.0 / 16777216.0);
+        float grain = head.params1.z != 0.0
+            ? (sin(h1 * 6.2831853 + head.params1.z * (3.0 + h2 * 4.0))) * head.params1.x
+            : (h1 + h2 - 1.0) * head.params1.x; // triangular PDF (TPDF) grain
         if (head.params1.z != 0.0) {
             col.a = clamp(col.a * (1.0 + grain), 0.0, 1.0);
         } else {

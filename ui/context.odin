@@ -171,9 +171,11 @@ Context :: struct {
 	primary_pointer_active: bool,
 	grab_suppressed_click:  bool,
 
-	focus_id:          u64, // pending (build-time; arbitrated at end_frame)
-	focus_id_prev:     u64, // last arbitrated
-	focus_active_last: bool,
+	focus_id:           u64,  // pending (build-time; arbitrated at end_frame)
+	focus_id_prev:      u64,  // last arbitrated
+	focus_visible:      bool, // pending :focus-visible (true for keyboard/a11y focus, false for pointer click)
+	focus_visible_prev: bool, // last arbitrated :focus-visible
+	focus_active_last:  bool,
 	focus_written:     bool,
 	focus_write_decl:  u64,
 
@@ -190,6 +192,16 @@ Context :: struct {
 	sem_hidden_depth:    i32,
 	sem_hidden_overflow: i32,
 	sem_hidden_stack:    [8]bool,
+	// build-time tab-order suppression stack (push_tab_skip / pop_tab_skip)
+	tab_skip:            bool,
+	tab_skip_depth:      i32,
+	tab_skip_overflow:   i32,
+	tab_skip_stack:      [8]bool,
+	// build-time tab-order priority stack (push_tab_order / pop_tab_order)
+	tab_order:           i32,
+	tab_order_depth:     i32,
+	tab_order_overflow:  i32,
+	tab_order_stack:     [8]i32,
 	top_alpha:           f32,
 	top_alpha_depth:   i32,
 	top_alpha_overflow: i32,
@@ -243,7 +255,6 @@ Context :: struct {
 	pointer_lock_requested: bool,
 	pointer_locked:         bool,
 	pointer_rel_delta:      Vec2,
-	pointer_mods:           u32,
 	tex_stale_count:  u64, // watermark: stale texture generations skipped
 	// selection groups + areas
 	select_group:     u32, // running group scalar; labels snapshot it
@@ -363,6 +374,12 @@ begin_frame :: proc(ctx: ^Context, avail_size: Vec2, scale: f32, now_ms: i64) {
 	ctx.sem_hidden = false
 	ctx.sem_hidden_depth = 0
 	ctx.sem_hidden_overflow = 0
+	ctx.tab_skip = false
+	ctx.tab_skip_depth = 0
+	ctx.tab_skip_overflow = 0
+	ctx.tab_order = 0
+	ctx.tab_order_depth = 0
+	ctx.tab_order_overflow = 0
 	ctx.top_alpha = 1.0
 	ctx.top_alpha_depth = 0
 	ctx.top_alpha_overflow = 0
@@ -424,6 +441,7 @@ begin_frame :: proc(ctx: ^Context, avail_size: Vec2, scale: f32, now_ms: i64) {
 	// central claimant resolution + framework tab navigation run
 	// against the previous buffer, before any widget code
 	ctx.focus_id = ctx.focus_id_prev
+	ctx.focus_visible = ctx.focus_visible_prev
 	// programmatic semantic actions consume the previous walk's entries
 	// (Press synthesizes events) before claimant resolution runs
 	apply_sem_actions(ctx)
@@ -669,7 +687,7 @@ destroy_context :: proc(ctx: ^Context) {
 	for &tr in ctx.trees {
 		delete(tr.nodes); delete(tr.bgs); delete(tr.decl); delete(tr.rects)
 		delete(tr.sizes); delete(tr.content); delete(tr.ends); delete(tr.zs)
-		delete(tr.extras); delete(tr.layouts); delete(tr.alpha_changes)
+		delete(tr.extras); delete(tr.layouts); delete(tr.alpha_changes); delete(tr.tab_indices)
 		delete(tr.walk_decor); delete(tr.pos_decor); delete(tr.containers); delete(tr.kid_scratch)
 		delete(tr.path_pts); delete(tr.path_starts)
 		delete(tr.text_spans); delete(tr.text_styles); delete(tr.text_marks); delete(tr.text_bytes)

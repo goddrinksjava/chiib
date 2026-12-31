@@ -199,7 +199,7 @@ tabs :: proc(
 		is_disabled := disabled_scope || item.disabled
 		sig := ui.signal(ctx, tk)
 		hovered := !is_disabled && sig.hovering
-		focused := !is_disabled && !ui.inert_has(ctx, .Keyboard) && ctx.focus_id_prev == tk
+		focused := !is_disabled && !ui.inert_has(ctx, .Keyboard) && ui.focus_visible(ctx, tk)
 
 		if hovered { ui.cursor_request(ctx, .Hand) }
 		if !is_disabled && (sig.left_clicked || sig.activated) && i32(i) != active_i {

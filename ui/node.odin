@@ -35,6 +35,7 @@ Node_Flag :: enum u32 {
 	Drop_Target, // accepts incoming drags: drop_target_at / Signal.drop_hover
 	Sem_Hidden, // suppressed from semantic output (sem_hidden scope snapshot)
 	Isolate_Z, // stacking-context boundary: subtree paints/hits atomically at its own (z, level)
+	No_Tab, // excluded from Tab / Shift+Tab focus traversal (tab_skip scope or Options.tab_skip)
 }
 
 node_flag :: proc(n: ^Node, f: Node_Flag) -> bool {

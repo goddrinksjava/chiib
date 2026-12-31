@@ -538,6 +538,57 @@ l_disabled_scope :: proc "c" (L: ^Lua_State) -> c.int {
 }
 
 @(private = "file")
+l_tab_skip_scope :: proc "c" (L: ^Lua_State) -> c.int {
+	context = odin_ctx_for_c(L)
+	_, ctx := require_active_ctx(L)
+	on := toboolean(L, 1) != 0
+	ui.push_tab_skip(ctx, on)
+	if type(L, 2) == LUA_TFUNCTION {
+		pushvalue(L, 2)
+		st := pcall(L, 0, 0)
+		ui.pop_tab_skip(ctx)
+		if st != LUA_OK {
+			msg := strings.clone(lua_to_str(L, -1), context.temp_allocator)
+			lua_pop(L, 1)
+			lua_raise(L, msg)
+		}
+	} else {
+		ui.pop_tab_skip(ctx)
+	}
+	return 0
+}
+
+@(private = "file")
+l_tab_order_scope :: proc "c" (L: ^Lua_State) -> c.int {
+	context = odin_ctx_for_c(L)
+	_, ctx := require_active_ctx(L)
+	order := i32(tonumber(L, 1))
+	ui.push_tab_order(ctx, order)
+	if type(L, 2) == LUA_TFUNCTION {
+		pushvalue(L, 2)
+		st := pcall(L, 0, 0)
+		ui.pop_tab_order(ctx)
+		if st != LUA_OK {
+			msg := strings.clone(lua_to_str(L, -1), context.temp_allocator)
+			lua_pop(L, 1)
+			lua_raise(L, msg)
+		}
+	} else {
+		ui.pop_tab_order(ctx)
+	}
+	return 0
+}
+
+@(private = "file")
+l_focus_visible :: proc "c" (L: ^Lua_State) -> c.int {
+	context = odin_ctx_for_c(L)
+	_, ctx := require_active_ctx(L)
+	k := lua_key(L, 1, ctx)
+	pushboolean(L, ui.focus_visible(ctx, k) ? 1 : 0)
+	return 1
+}
+
+@(private = "file")
 l_now_ms :: proc "c" (L: ^Lua_State) -> c.int {
 	context = odin_ctx_for_c(L)
 	_, ctx := require_active_ctx(L)
@@ -1103,6 +1154,9 @@ register_ui_bindings :: proc(rt: ^Runtime) {
 	register_fn(L, "key_scope", l_key_scope)
 	register_fn(L, "alpha_scope", l_alpha_scope)
 	register_fn(L, "disabled_scope", l_disabled_scope)
+	register_fn(L, "tab_skip_scope", l_tab_skip_scope)
+	register_fn(L, "tab_order_scope", l_tab_order_scope)
+	register_fn(L, "focus_visible", l_focus_visible)
 	register_fn(L, "inert_scope", l_inert_scope)
 	register_fn(L, "selection_group_scope", l_selection_group_scope)
 	register_fn(L, "selection_area_scope", l_selection_area_scope)

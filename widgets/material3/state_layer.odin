@@ -33,7 +33,7 @@ state_layer_alpha :: proc(
 			target = STATE_LAYER_DRAGGED
 		} else if sig.pressed {
 			target = STATE_LAYER_PRESSED
-		} else if key != 0 && ctx.focus_id_prev == key {
+		} else if key != 0 && ui.focus_visible(ctx, key) {
 			target = STATE_LAYER_FOCUS
 		} else if sig.hovering {
 			target = STATE_LAYER_HOVER

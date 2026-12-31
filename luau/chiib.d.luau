@@ -402,6 +402,12 @@ declare ui: {
 	alpha_scope: (alpha: number, body: () -> ()) -> (),
 	--- Disables input and dims widgets inside the callback scope.
 	disabled_scope: (disabled: boolean, body: () -> ()) -> (),
+	--- Exclude (true) or re-include (false) focusable descendants from Tab traversal.
+	tab_skip_scope: (skip: boolean, body: () -> ()) -> (),
+	--- Override Tab traversal priority for focusable descendants (0 = default declaration order).
+	tab_order_scope: (order: number, body: () -> ()) -> (),
+	--- True when key holds focus and should show a visible focus ring (:focus-visible).
+	focus_visible: (key: Key) -> boolean,
 	--- Suppresses input channels (default all) for the callback scope.
 	inert_scope: ((on: boolean, body: () -> ()) -> ()) & ((on: boolean, channels: { InputChannel }, body: () -> ()) -> ()),
 	--- Groups labels into a selection group for callback scope.
@@ -642,6 +648,30 @@ declare wdg: {
 	donut_chart: (key: Key, slices: { any }, opts: { [string]: any }?) -> (),
 	--- Concentric ring gauge.
 	ring_gauge: (key: Key, arcs: { any }, center_title: string?, center_sub: string?, style: { [string]: any }?) -> (),
+	--- Interactive node-graph canvas scope; returns frame events.
+	graph: (key: Key, opts: { [string]: any }?, body: () -> ()) -> { any },
+	--- Node card scope inside wdg.graph; returns updated (x, y, visible).
+	graph_node: (node_id: number, x: number, y: number, opts: { [string]: any }?, body: (() -> ())?) -> (number, number, boolean),
+	--- Directed wire between two node ports inside wdg.graph.
+	graph_edge: (edge_id: number, from_node: number, from_port: number, to_node: number, to_port: number, opts: { [string]: any }?) -> (),
+	--- Auto-fitting backdrop group wrapping member node IDs.
+	graph_group: (group_id: number, member_ids: { number }, opts: { [string]: any }?) -> (),
+	--- Standalone opt-in minimap overlay for a graph.
+	graph_minimap: (key: Key, graph_key: Key, opts: { [string]: any }?) -> (),
+	--- Standalone opt-in camera controls pill for a graph.
+	graph_controls: (key: Key, graph_key: Key, opts: { [string]: any }?) -> (),
+	--- Floating frosted-glass overlay container above a graph canvas.
+	graph_overlay: (key: Key, x: number, y: number, opts: { [string]: any }?, body: () -> ()) -> (),
+	--- Schedule fitting the graph camera to all nodes.
+	graph_fit: (graph_key: Key) -> (),
+	--- Center the graph camera on node_id.
+	graph_focus_node: (graph_key: Key, node_id: number) -> (),
+	--- Clear all selected nodes and edges in a graph.
+	graph_clear_selection: (graph_key: Key) -> (),
+	--- Return array of currently selected node IDs.
+	graph_selected_nodes: (graph_key: Key) -> { number },
+	--- Compute cycle-safe layered DAG positions for nodes and edges.
+	graph_auto_layout: (nodes: { any }, edges: { any }, opts: { [string]: any }?) -> { { x: number, y: number } },
 }
 -- END GENERATED: wdg
 

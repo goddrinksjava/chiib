@@ -226,6 +226,7 @@ retained_bytes :: proc(ctx: ^Context) -> int {
 		total += cap(tr.extras) * size_of(Extra_Entry)
 		total += cap(tr.layouts) * size_of(Layout_Entry)
 		total += cap(tr.alpha_changes) * size_of(Alpha_Change)
+		total += cap(tr.tab_indices) * size_of(Tab_Index_Entry)
 		total += cap(tr.walk_decor) * size_of(Walk_Decor_Entry)
 		total += cap(tr.pos_decor) * size_of(Pos_Decor_Entry)
 		total += cap(tr.containers) * size_of(Container_Entry)

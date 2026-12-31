@@ -238,7 +238,7 @@ merge_style :: proc(explicit, def: $T) -> T {
 
 @(private)
 widget_focused :: #force_inline proc(ctx: ^ui.Context, key: u64, disabled: bool) -> bool {
-	return !disabled && !ui.inert_has(ctx, .Keyboard) && ctx.focus_id_prev == key
+	return !disabled && !ui.inert_has(ctx, .Keyboard) && ui.focus_visible(ctx, key)
 }
 
 @(private)

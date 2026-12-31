@@ -152,6 +152,7 @@ test_relative_pointer_coalesce_and_lock_reset :: proc(t: ^testing.T) {
 	rel := pointer_relative_delta(&ctx)
 	testing.expect(t, rel.x == 10 && rel.y == 3, "coalesced relative delta sums both events")
 	testing.expect(t, pointer_mods(&ctx) == Mods_Alt, "pointer_mods tracks relative event mods")
+	testing.expect(t, ctx.mods == Mods_Alt, "ctx.mods tracks live modifier mask")
 	pointer_lock_request(&ctx)
 	testing.expect(t, ctx.pointer_lock_requested, "pointer_lock_request sets flag")
 	testing.expect(t, end_frame(&ctx) == .None, "frame ends cleanly")
@@ -161,4 +162,202 @@ test_relative_pointer_coalesce_and_lock_reset :: proc(t: ^testing.T) {
 	rel2 := pointer_relative_delta(&ctx)
 	testing.expect(t, rel2.x == 0 && rel2.y == 0, "begin_frame resets relative delta")
 	testing.expect(t, end_frame(&ctx) == .None, "second frame ends cleanly")
+}
+
+@(test)
+test_enter_activation_fires_once_not_twice :: proc(t: ^testing.T) {
+	ctx := new_test_context()
+	defer destroy_context(&ctx)
+
+	btn_key := key(&ctx, "btn")
+
+	// Frame 1: declare focusable button and focus it.
+	begin_frame(&ctx, {200, 100}, 1, 0)
+	box(&ctx, Options{key = btn_key, width = fixed(80), height = fixed(30), clickable = true, focusable = true})
+	set_focus(&ctx, btn_key)
+	testing.expect(t, end_frame(&ctx) == .None)
+
+	// Frame 2: single Enter key press activates button.
+	push_event(&ctx, Event{kind = .Key, code = .Enter})
+	begin_frame(&ctx, {200, 100}, 1, 16)
+	s1 := signal(&ctx, btn_key)
+	box(&ctx, Options{key = btn_key, width = fixed(80), height = fixed(30), clickable = true, focusable = true})
+	testing.expect(t, s1.activated, "Enter activates focused widget on press frame")
+	testing.expect(t, end_frame(&ctx) == .None)
+
+	// Frame 3: no new input; Enter must NOT re-activate on the settle frame.
+	begin_frame(&ctx, {200, 100}, 1, 32)
+	s2 := signal(&ctx, btn_key)
+	box(&ctx, Options{key = btn_key, width = fixed(80), height = fixed(30), clickable = true, focusable = true})
+	testing.expect(t, !s2.activated, "Enter must not double-activate on the next frame")
+	testing.expect(t, end_frame(&ctx) == .None)
+}
+
+@(test)
+test_tab_skip_scope_and_option :: proc(t: ^testing.T) {
+	ctx := new_test_context()
+	defer destroy_context(&ctx)
+
+	k_a := key(&ctx, "a")
+	k_skip_opt := key(&ctx, "skip_opt")
+	k_skip_scope := key(&ctx, "skip_scope")
+	k_reinclude := key(&ctx, "reinclude")
+	k_b := key(&ctx, "b")
+
+	declare := proc(ctx: ^Context, ka, kso, kss, kr, kb: u64) {
+		box(ctx, Options{key = ka, width = fixed(40), height = fixed(20), focusable = true})
+		box(ctx, Options{key = kso, width = fixed(40), height = fixed(20), focusable = true, tab_skip = true})
+		if tab_skip_scope(ctx, true) {
+			box(ctx, Options{key = kss, width = fixed(40), height = fixed(20), focusable = true})
+			if tab_skip_scope(ctx, false) {
+				box(ctx, Options{key = kr, width = fixed(40), height = fixed(20), focusable = true})
+			}
+		}
+		box(ctx, Options{key = kb, width = fixed(40), height = fixed(20), focusable = true})
+	}
+
+	// Frame 1: establish tree and focus k_a.
+	begin_frame(&ctx, {200, 100}, 1, 0)
+	declare(&ctx, k_a, k_skip_opt, k_skip_scope, k_reinclude, k_b)
+	set_focus(&ctx, k_a)
+	testing.expect(t, end_frame(&ctx) == .None)
+
+	// Frame 2: Tab (and focus_next) from k_a skips k_skip_opt and k_skip_scope, landing on k_reinclude.
+	begin_frame(&ctx, {200, 100}, 1, 16)
+	focus_next(&ctx, 1)
+	testing.expect(t, ctx.focus_id == k_reinclude, "Tab skips both Options.tab_skip and tab_skip_scope nodes")
+	focus_next(&ctx, 1)
+	testing.expect(t, ctx.focus_id == k_b, "Tab advances to k_b")
+	focus_next(&ctx, 1)
+	testing.expect(t, ctx.focus_id == k_a, "Tab wraps to k_a")
+	declare(&ctx, k_a, k_skip_opt, k_skip_scope, k_reinclude, k_b)
+	testing.expect(t, end_frame(&ctx) == .None)
+
+	// Frame 3: skipped nodes remain programmatically focusable, and scope_unwind restores tab_skip.
+	begin_frame(&ctx, {200, 100}, 1, 32)
+	mark := scope_mark(&ctx)
+	push_tab_skip(&ctx, true)
+	testing.expect(t, scope_tab_skip(&ctx), "push_tab_skip sets scope_tab_skip")
+	_ = scope_unwind(&ctx, mark)
+	testing.expect(t, !scope_tab_skip(&ctx), "scope_unwind restores tab_skip")
+	declare(&ctx, k_a, k_skip_opt, k_skip_scope, k_reinclude, k_b)
+	set_focus(&ctx, k_skip_scope)
+	testing.expect(t, end_frame(&ctx) == .None)
+	testing.expect(t, ctx.focus_id == k_skip_scope, "tab-skipped node remains focusable via set_focus")
+}
+
+@(test)
+test_tab_order_scope_and_index :: proc(t: ^testing.T) {
+	ctx := new_test_context()
+	defer destroy_context(&ctx)
+
+	k_late1 := key(&ctx, "late1")
+	k_late2 := key(&ctx, "late2")
+	k_def   := key(&ctx, "def")
+	k_first := key(&ctx, "first")
+	k_mid   := key(&ctx, "mid")
+
+	declare := proc(ctx: ^Context, kl1, kl2, kd, kf, km: u64) {
+		if tab_order_scope(ctx, 10) {
+			box(ctx, Options{key = kl1, width = fixed(40), height = fixed(20), focusable = true})
+			box(ctx, Options{key = kl2, width = fixed(40), height = fixed(20), focusable = true})
+			if tab_order_scope(ctx, 0) {
+				box(ctx, Options{key = kd, width = fixed(40), height = fixed(20), focusable = true})
+			}
+		}
+		box(ctx, Options{key = kf, width = fixed(40), height = fixed(20), focusable = true, tab_index = -5})
+		box(ctx, Options{key = km, width = fixed(40), height = fixed(20), focusable = true, tab_index = 5})
+	}
+
+	// Frame 1: declare out of order; expected Tab order: kf(-5) -> kd(0) -> km(5) -> kl1(10) -> kl2(10).
+	begin_frame(&ctx, {200, 100}, 1, 0)
+	declare(&ctx, k_late1, k_late2, k_def, k_first, k_mid)
+	testing.expect(t, end_frame(&ctx) == .None)
+
+	// Frame 2: verify forward and backward traversal + scope_unwind.
+	begin_frame(&ctx, {200, 100}, 1, 16)
+	focus_next(&ctx, 1)
+	testing.expect(t, ctx.focus_id == k_first, "first Tab lands on lowest tab_index (-5)")
+	focus_next(&ctx, 1)
+	testing.expect(t, ctx.focus_id == k_def, "next Tab lands on default (0)")
+	focus_next(&ctx, 1)
+	testing.expect(t, ctx.focus_id == k_mid, "next Tab lands on +5")
+	focus_next(&ctx, 1)
+	testing.expect(t, ctx.focus_id == k_late1, "next Tab lands on first +10 in declaration order")
+	focus_next(&ctx, 1)
+	testing.expect(t, ctx.focus_id == k_late2, "next Tab lands on second +10 in declaration order")
+	focus_next(&ctx, -1)
+	testing.expect(t, ctx.focus_id == k_late1, "Shift+Tab steps backward in custom order")
+
+	mark := scope_mark(&ctx)
+	push_tab_order(&ctx, 42)
+	testing.expect(t, scope_tab_order(&ctx) == 42, "push_tab_order sets scope_tab_order")
+	_ = scope_unwind(&ctx, mark)
+	testing.expect(t, scope_tab_order(&ctx) == 0, "scope_unwind restores tab_order")
+
+	declare(&ctx, k_late1, k_late2, k_def, k_first, k_mid)
+	testing.expect(t, end_frame(&ctx) == .None)
+}
+
+@(test)
+test_focus_visible_keyboard_vs_pointer :: proc(t: ^testing.T) {
+	ctx := new_test_context()
+	defer destroy_context(&ctx)
+
+	ka := key(&ctx, "btn_a")
+	kb := key(&ctx, "btn_b")
+
+	draw := proc(ctx: ^Context, a, b: u64) {
+		if row_scope(ctx, Options{width = fill(), height = fill(), gap = 8}) {
+			box(ctx, Options{key = a, width = fixed(60), height = fixed(30), clickable = true, focusable = true})
+			box(ctx, Options{key = b, width = fixed(60), height = fixed(30), clickable = true, focusable = true})
+		}
+	}
+
+	// Frame 1: lay out both buttons.
+	begin_frame(&ctx, {200, 100}, 1, 0)
+	draw(&ctx, ka, kb)
+	testing.expect(t, end_frame(&ctx) == .None)
+
+	// Frame 2: pointer click on btn_a focuses it without focus_visible.
+	push_event(&ctx, Event{kind = .Move, pos = {20, 15}})
+	push_event(&ctx, Event{kind = .Press, pos = {20, 15}, button = .Left})
+	push_event(&ctx, Event{kind = .Release, pos = {20, 15}, button = .Left})
+	begin_frame(&ctx, {200, 100}, 1, 16)
+	draw(&ctx, ka, kb)
+	testing.expect(t, end_frame(&ctx) == .None)
+	testing.expect(t, ctx.focus_id_prev == ka, "pointer click focuses btn_a")
+	testing.expect(t, !focus_visible(&ctx, ka), "pointer click does not set focus_visible")
+
+	// Frame 3: Tab moves focus to btn_b with focus_visible == true.
+	push_event(&ctx, Event{kind = .Key, code = .Tab})
+	begin_frame(&ctx, {200, 100}, 1, 32)
+	draw(&ctx, ka, kb)
+	testing.expect(t, end_frame(&ctx) == .None)
+	testing.expect(t, ctx.focus_id_prev == kb, "Tab advances focus from clicked btn_a to btn_b")
+	testing.expect(t, focus_visible(&ctx, kb), "Tab sets focus_visible on btn_b")
+
+	// Frame 4: pointer click on btn_b clears focus_visible while keeping focus.
+	push_event(&ctx, Event{kind = .Move, pos = {85, 15}})
+	push_event(&ctx, Event{kind = .Press, pos = {85, 15}, button = .Left})
+	push_event(&ctx, Event{kind = .Release, pos = {85, 15}, button = .Left})
+	begin_frame(&ctx, {200, 100}, 1, 48)
+	draw(&ctx, ka, kb)
+	testing.expect(t, end_frame(&ctx) == .None)
+	testing.expect(t, ctx.focus_id_prev == kb, "btn_b remains focused")
+	testing.expect(t, !focus_visible(&ctx, kb), "pointer click suppresses focus_visible")
+
+	// Frame 5: Tab re-enables focus_visible on btn_a, then Escape dismisses it.
+	push_event(&ctx, Event{kind = .Key, code = .Tab})
+	begin_frame(&ctx, {200, 100}, 1, 64)
+	draw(&ctx, ka, kb)
+	testing.expect(t, end_frame(&ctx) == .None)
+	testing.expect(t, focus_visible(&ctx, ka), "Tab shows focus_visible on btn_a")
+
+	push_event(&ctx, Event{kind = .Key, code = .Escape})
+	begin_frame(&ctx, {200, 100}, 1, 80)
+	draw(&ctx, ka, kb)
+	testing.expect(t, end_frame(&ctx) == .None)
+	testing.expect(t, ctx.focus_id_prev == 0, "unconsumed Escape clears non-text keyboard focus")
+	testing.expect(t, !focus_visible(&ctx, ka), "Escape dismisses focus_visible")
 }

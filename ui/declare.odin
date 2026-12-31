@@ -158,6 +158,8 @@ Options :: struct {
 	wheel:       bit_set[Wheel_Dir], // wheel receive directions (decl bits 8-11)
 	clickable:   bool,
 	focusable:   bool,
+	tab_skip:    bool, // excluded from Tab / Shift+Tab traversal (still clickable/focusable)
+	tab_index:   i32,  // Tab traversal priority: 0 = default declaration order; lower values visit first
 	drop_target: bool, // accepts incoming drags: drop_target_at / Signal.drop_hover
 	hit:         Hit_Mode,
 	fixed_pos: Vec2, // .absolute container kids: offset from container pad origin (px)
@@ -328,6 +330,11 @@ make_box :: proc(ctx: ^Context, o: Options, loc := #caller_location) -> i32 {
 	if .Keyboard in resolved_inert { flags |= 1 << u32(Node_Flag.Inert_Keyboard) }
 	if .Wheel in resolved_inert { flags |= 1 << u32(Node_Flag.Inert_Wheel) }
 	if scope_sem_hidden(ctx) { flags |= 1 << u32(Node_Flag.Sem_Hidden) }
+	if o.tab_skip || scope_tab_skip(ctx) { flags |= 1 << u32(Node_Flag.No_Tab) }
+	resolved_tab_index := o.tab_index != 0 ? o.tab_index : scope_tab_order(ctx)
+	if o.focusable && resolved_tab_index != 0 {
+		append(&t.tab_indices, Tab_Index_Entry{node = idx, tab_index = resolved_tab_index})
+	}
 	// sparse change-list: emit when resolved differs from the PREVIOUS
 	// node's resolved (declaration order == preorder, so the walk
 	// merge-scan applies absolutes in order — sibling restore after a
@@ -1089,6 +1096,106 @@ pop_sem_hidden :: proc(ctx: ^Context) {
 	ctx.sem_hidden = ctx.sem_hidden_stack[ctx.sem_hidden_depth]
 }
 
+// scope_tab_skip reports whether subsequently declared focusable nodes are
+// skipped during Tab / Shift+Tab focus traversal.
+scope_tab_skip :: proc(ctx: ^Context) -> bool {
+	return ctx.tab_skip
+}
+
+// push_tab_skip excludes (`on = true`) or includes (`on = false`) subsequently
+// declared focusable nodes in Tab / Shift+Tab traversal until the matching
+// pop_tab_skip(). Nodes remain clickable and programmatically focusable.
+// Depth is capped at 8 (overflow is error-bound).
+push_tab_skip :: proc(ctx: ^Context, on: bool) {
+	if layout_mutation_blocked(ctx) { return }
+	if ctx.tab_skip_depth >= len(ctx.tab_skip_stack) {
+		ctx.tab_skip_overflow += 1
+		record_error(ctx, .Layout_Contract)
+		return
+	}
+	ctx.tab_skip_stack[ctx.tab_skip_depth] = ctx.tab_skip
+	ctx.tab_skip_depth += 1
+	ctx.tab_skip = on
+}
+
+// tab_skip_scope excludes (`on = true`) or re-includes (`on = false`) focusable
+// nodes declared inside the lexical block from Tab / Shift+Tab focus traversal.
+@(deferred_in=pop_tab_skip_scope)
+tab_skip_scope :: proc(ctx: ^Context, on: bool) -> bool {
+	push_tab_skip(ctx, on)
+	return true
+}
+
+pop_tab_skip_scope :: proc(ctx: ^Context, _: bool) {
+	pop_tab_skip(ctx)
+}
+
+// pop_tab_skip restores tab-traversal skipping to the state before the
+// matching push_tab_skip(). Pop past base is error-bound and a no-op.
+pop_tab_skip :: proc(ctx: ^Context) {
+	if layout_mutation_blocked(ctx) { return }
+	if ctx.tab_skip_overflow > 0 {
+		ctx.tab_skip_overflow -= 1
+		return
+	}
+	if ctx.tab_skip_depth <= 0 {
+		record_error(ctx, .Unbalanced)
+		return
+	}
+	ctx.tab_skip_depth -= 1
+	ctx.tab_skip = ctx.tab_skip_stack[ctx.tab_skip_depth]
+}
+
+// scope_tab_order returns the active ambient tab-order priority (0 = default
+// declaration order; negative values visit before 0, positive values after 0).
+scope_tab_order :: proc(ctx: ^Context) -> i32 {
+	return ctx.tab_order
+}
+
+// push_tab_order sets the ambient tab-order priority for subsequently declared
+// focusable nodes until the matching pop_tab_order(). Lower values visit first;
+// ties break by declaration order. Depth is capped at 8 (overflow is error-bound).
+push_tab_order :: proc(ctx: ^Context, order: i32) {
+	if layout_mutation_blocked(ctx) { return }
+	if ctx.tab_order_depth >= len(ctx.tab_order_stack) {
+		ctx.tab_order_overflow += 1
+		record_error(ctx, .Layout_Contract)
+		return
+	}
+	ctx.tab_order_stack[ctx.tab_order_depth] = ctx.tab_order
+	ctx.tab_order_depth += 1
+	ctx.tab_order = order
+}
+
+// tab_order_scope sets the ambient tab-order priority for focusable nodes
+// declared inside the lexical block. Lower values visit first; 0 restores
+// default declaration order.
+@(deferred_in=pop_tab_order_scope)
+tab_order_scope :: proc(ctx: ^Context, order: i32) -> bool {
+	push_tab_order(ctx, order)
+	return true
+}
+
+pop_tab_order_scope :: proc(ctx: ^Context, _: i32) {
+	pop_tab_order(ctx)
+}
+
+// pop_tab_order restores the tab-order priority to the state before the
+// matching push_tab_order(). Pop past base is error-bound and a no-op.
+pop_tab_order :: proc(ctx: ^Context) {
+	if layout_mutation_blocked(ctx) { return }
+	if ctx.tab_order_overflow > 0 {
+		ctx.tab_order_overflow -= 1
+		return
+	}
+	if ctx.tab_order_depth <= 0 {
+		record_error(ctx, .Unbalanced)
+		return
+	}
+	ctx.tab_order_depth -= 1
+	ctx.tab_order = ctx.tab_order_stack[ctx.tab_order_depth]
+}
+
 // Scope_Mark snapshots the declaration-time scope stack depths of a Context
 // so an error boundary (e.g. a JS subtree or fallible sub-render) can cleanly
 // unwind leaked containers, key scopes, alpha/disabled/inert pushes, and
@@ -1112,6 +1219,12 @@ Scope_Mark :: struct {
 	sem_hidden:           bool,
 	sem_hidden_depth:     i32,
 	sem_hidden_overflow:  i32,
+	tab_skip:             bool,
+	tab_skip_depth:       i32,
+	tab_skip_overflow:    i32,
+	tab_order:            i32,
+	tab_order_depth:      i32,
+	tab_order_overflow:   i32,
 	select_group:         u32,
 }
 
@@ -1130,6 +1243,12 @@ scope_mark :: proc(ctx: ^Context) -> Scope_Mark {
 		sem_hidden          = ctx.sem_hidden,
 		sem_hidden_depth    = ctx.sem_hidden_depth,
 		sem_hidden_overflow = ctx.sem_hidden_overflow,
+		tab_skip            = ctx.tab_skip,
+		tab_skip_depth      = ctx.tab_skip_depth,
+		tab_skip_overflow   = ctx.tab_skip_overflow,
+		tab_order           = ctx.tab_order,
+		tab_order_depth     = ctx.tab_order_depth,
+		tab_order_overflow  = ctx.tab_order_overflow,
 		select_group        = ctx.select_group,
 	}
 	if len(ctx.frame_stack) > 0 {
@@ -1180,6 +1299,12 @@ scope_unwind :: proc(ctx: ^Context, mark: Scope_Mark) -> int {
 	ctx.sem_hidden = mark.sem_hidden
 	ctx.sem_hidden_depth = mark.sem_hidden_depth
 	ctx.sem_hidden_overflow = mark.sem_hidden_overflow
+	ctx.tab_skip = mark.tab_skip
+	ctx.tab_skip_depth = mark.tab_skip_depth
+	ctx.tab_skip_overflow = mark.tab_skip_overflow
+	ctx.tab_order = mark.tab_order
+	ctx.tab_order_depth = mark.tab_order_depth
+	ctx.tab_order_overflow = mark.tab_order_overflow
 	ctx.select_group = mark.select_group
 	return closed
 }

@@ -325,10 +325,13 @@ resolve_claimants :: proc(ctx: ^Context) {
 		ev := &ctx.events[i]
 		if ev.consumed { continue }
 		if ev.resolved { continue }
+		#partial switch ev.kind {
+		case .Move, .Relative_Move, .Wheel, .Press, .Release, .Key, .Key_Up:
+			ctx.mods = ev.mods
+		}
 		if ev.kind == .Relative_Move {
 			ctx.pointer_rel_delta.x += ev.delta.x
 			ctx.pointer_rel_delta.y += ev.delta.y
-			ctx.pointer_mods = ev.mods
 			if ev.frame_seen == 0 {
 				ev.frame_seen = u32(ctx.frame_no)
 			}
@@ -337,7 +340,6 @@ resolve_claimants :: proc(ctx: ^Context) {
 		}
 		if ev.kind == .Move || ev.kind == .Wheel {
 			if ev.kind == .Move {
-				ctx.pointer_mods = ev.mods
 				is_primary_move := (ctx.primary_pointer_active && ev.pointer_id == ctx.primary_pointer_id) ||
 					(!ctx.primary_pointer_active && ev.pointer_id == 0)
 				if !is_primary_move {
@@ -414,6 +416,7 @@ resolve_claimants :: proc(ctx: ^Context) {
 			}
 			pointer_clear_all(ctx)
 			if ev.kind == .Focus_Lost {
+				ctx.mods = 0
 				clear(&ctx.ime_preedit_text)
 				ctx.ime_preedit_begin = 0
 				ctx.ime_preedit_end = 0
@@ -617,10 +620,13 @@ signal_impl :: proc(ctx: ^Context, k: u64, region: Rect, use_region: bool) -> Si
 		// release frame after grab ended: claimant still set until next
 		// press resolves; surface released/offset on the claimant key only
 	}
-	// activated: arbitrated focus (last frame) + unmodified Enter/Space press present
+	// activated: arbitrated focus (last frame) + unmodified Enter/Space press
+	// arriving on THIS frame (`frame_seen == frame_no` prevents re-firing on
+	// the settle frame while leaving the event unconsumed for text_input/wrappers).
 	if !inert_kbd && ctx.focus_id_prev == k && k != 0 {
 		for ev in ctx.events {
 			if ev.kind == .Key && !ev.consumed && !ev.repeat && ev.mods == 0 &&
+			   ev.frame_seen == u32(ctx.frame_no) &&
 			   (ev.code == .Enter || ev.code == .Space) {
 				s.activated = true
 				break

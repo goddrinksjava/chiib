@@ -289,7 +289,7 @@ slider :: proc(
 	}
 
 	// Keyboard Left/Right stepping when focused.
-	if !dis && ctx.focus_id_prev == key {
+	if !dis && ui.focus_visible(ctx, key) {
 		step := opts.steps > 0 ? (hi - lo) / f32(opts.steps) : (hi - lo) * 0.05
 		if ui.key_take(ctx, .Left, 0, 0) || ui.key_take(ctx, .Down, 0, 0) {
 			nv := clamp(value^ - step, lo, hi)

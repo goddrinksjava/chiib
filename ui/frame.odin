@@ -7,6 +7,12 @@ import t "chiib:text"
 // Context (double-buffered): the previous frame stays read-only during
 // declaration, which is what makes last_rect/last_size/last_content and
 // signal resolution exact with zero copies.
+// Sparse per-node tab-order override (emitted only when non-zero on a focusable node).
+Tab_Index_Entry :: struct {
+	node:      i32,
+	tab_index: i32,
+}
+
 Frame_Tree :: struct {
 	nodes:    [dynamic]Node,
 	bgs:      [dynamic]Packed_Color,
@@ -19,6 +25,7 @@ Frame_Tree :: struct {
 	extras:   [dynamic]Extra_Entry,   // sparse component extras
 	layouts:  [dynamic]Layout_Entry,  // sparse custom-layout entries
 	alpha_changes: [dynamic]Alpha_Change,
+	tab_indices:   [dynamic]Tab_Index_Entry, // sparse non-zero tab_index overrides (sorted by node)
 	walk_decor: [dynamic]Walk_Decor_Entry,
 	pos_decor:  [dynamic]Pos_Decor_Entry,
 	containers: [dynamic]Container_Entry,
@@ -346,6 +353,7 @@ reset_tree :: proc(t: ^Frame_Tree) {
 	clear(&t.extras)
 	clear(&t.layouts)
 	clear(&t.alpha_changes)
+	clear(&t.tab_indices)
 	clear(&t.walk_decor)
 	clear(&t.pos_decor)
 	clear(&t.containers)
