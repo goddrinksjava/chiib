@@ -83,6 +83,7 @@ chiib android emulator <avd> [--json]
 chiib android forward [--target <adb_serial>] [--port <host_port>] [--device-port <device_port>] [--json]
 chiib android qr-start [--json]
 chiib android mdns-find --service <name> [--json]
+chiib android bench [<app_dir>] [--target <adb_serial>] [--runs N] [--apk-only] [--apk <path>] [--perfetto <out.perfetto-trace>] [--perfetto-ms N] [--json]
 ```
 
 - `devices` lists the local desktop target plus ADB devices/emulators from `adb devices -l`.
@@ -91,6 +92,7 @@ chiib android mdns-find --service <name> [--json]
 - `android emulators` lists AVDs; `android emulator <avd>` launches one in the background.
 - `android forward` discovers the device port and dev token from the newest `CHIIB_INSPECT` logcat record (or uses `--device-port P` explicitly) and writes a host-side forward record for session discovery. Without `--port` it reuses host `9229` when free or picks a free loopback port so multiple devices/apps can be forwarded; an explicit `--port P` binds that host port strictly. Without `--target` it uses the single connected Android device. JSON output reports both `port` (host) and `device_port`.
 - `android qr-start` generates a service name, password, and `WIFI:T:ADB;...` pairing payload for the VS Code QR pairing panel. `android mdns-find --service <name>` looks up the corresponding `_adb-tls-pairing._tcp` endpoint (exit `1` when not yet advertised).
+- `android bench` builds a release APK (or inspects `--apk <path>`), reports APK size breakdown by zip category (`--apk-only` stops here with no device required), installs on the target Android device, and measures multi-run cold-start TTID (`am start-activity -W`) and TTFD (`[chiib/bench] ttfd_ms=...`) distributions, `dumpsys gfxinfo framestats` frame-time/jank distributions during automated scroll swipes, `dumpsys meminfo` PSS/native/graphics memory, and an optional Perfetto trace (`--perfetto <out.perfetto-trace>`) capturing native `ATrace` sections from `ui.Context` (`Build`/`Measure`/`Solve`/`Emit`/`Render`/`Present`) alongside `gfx`/`view`/`sched`/`power/cpu_frequency`/`android.surfaceflinger.frametimeline`. Also available in VS Code as `chiib: Benchmark Android App`.
 
 ### Global flags
 

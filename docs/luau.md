@@ -441,3 +441,24 @@ Point luau-lsp at that file (the scaffold writes `.vscode/settings.json` and
 definitions by default. Module environments inherit the shared globals, and
 plugin/native channel access remains gated by the module's `chiib:plugin`
 policy.
+
+## Standard `luau_std` modules quick reference
+
+Mount these in the thin Odin host via `luau.Config.modules` (or `luau.install`)
+and gate them per-namespace in `Sandbox.modules`:
+
+| Global | Odin installer (`chiib:luau/std`) | What it provides |
+|---|---|---|
+| `wdg` | `luau_std.widgets()` | Desktop/core widgets, themes, style scopes |
+| `material3` | `luau_std.material3()` | M3 schemes/Monet seed, adaptive scaffold, list-detail, top/bottom bars, nav rail/drawer, cards, chips, sheets, dialogs, transitions |
+| `platform` | `luau_std.mobile()` | `platform.safe_area(...)` insets scope |
+| `http` | `luau_std.http(client)` | Async HTTP (`http.get`/`post`/`request`), yields inside `task.spawn()`, policy-gated by `allowed_http_hosts` |
+| `ws` | `luau_std.ws(client)` | Async WebSockets |
+| `db` | `luau_std.db(worker)` | Non-blocking SQLite3 + FTS5 (`db.query`, `db.exec`, `db.fts_escape`, `db.write_gen`), yields inside `task.spawn()` |
+| `files` | `luau_std.files(host, opts)` | Async file/folder picker + cross-platform URI / Android SAF (`content://`) ops with optional `picker_only` grant isolation |
+| `i18n` | `luau_std.i18n(bundle)` | Fluent `.ftl` catalogs (`i18n.t`, `i18n.t_spans`), BCP-47 fallback, RTL, ICU4X full-locale numbers & Gregorian dates with live OS timezone |
+| `net` | `luau_std.net(host)` | Live connectivity (`net.status`, lazy `net.subscribe` / `unsubscribe`; Android `NetworkCallback`, Linux NetworkManager D-Bus) |
+| `jobs` | `luau_std.jobs(host)` | Mobile-only persistent background jobs (`jobs.schedule`, `cancel`, `cancel_all`, `is_scheduled`; `.Unsupported_Platform` on desktop) + headless `luau_std.run_bg_job` / `register_bg_job_runner` for Android `ChiibJobService` |
+| `namespaces` | `luau_std.namespaces()` | Opt-in child namespace management (`mount`, `reload`, `unmount`, `render`, `call`, `call_ui`) for trusted root shells |
+
+Built-in to `chiib:luau` without an extra installer: `ui` (layout, `vlist`/`hlist`/`vgrid`, `transition_scope`/`transition_layer`, `back_progress`/`back_take`/`back_cancelled`, `anim`/`spring`), `json`, `task` (`task.spawn`, `task.delay`), `plugin` (`plugin.call` for `capabilities` notifications/share/clipboard/intents/permissions/haptics/secure storage and `storage` sandboxed FS), `chiib` (`chiib.log`, `chiib.schema`, `chiib.call`), and `require`.
