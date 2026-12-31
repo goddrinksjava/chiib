@@ -262,12 +262,16 @@ the UI/runtime side. The real gaps are below.
    screen bounds, and `ACTION_CLICK` / `ACTION_FOCUS` / `ACTION_SCROLL_*` /
    `ACTION_SET_TEXT`.
 
-9. **APK resources, icon, splash, localization**
-   `dev/android_apk.odin` links the manifest with `aapt2` but compiles/packages
-   no `res/`. Missing: adaptive launcher icon, theme/splash XML, notification
-   small-icon resources, string resources/localization/formatting (dates,
-   pluralization, per-app language). `assets/` works, so bundled JSON/fonts are
-   fine. Icon fidelity also differs: Lucide vs Material Symbols.
+9. **APK resources, icon, splash, localization** *(covered)*
+   `dev/android_apk.odin` compiles and links project `res/` directories via
+   `aapt2 compile` (auto-discovered at `<app_dir>/res` or `<proj_dir>/android/res`,
+   or set via `chiib.json` `android.res`), supporting adaptive launcher icons,
+   splash/theme XML, `values-*/strings.xml`, and `R.drawable.ic_notification`
+   in `ChiibBridge.showNotification`. `chiib:i18n` provides Fluent (`.ftl`)
+   catalogs with BCP-47 fallback, semantic `<tag>...</tag>` rich-text spans,
+   RTL detection, `luau_std.i18n`, and ICU4X 2.x full-locale Gregorian
+   date/time, decimal, and CLDR plural formatting paired with OS-resolved live
+   timezone/DST (`platform.local_time`).
 
 10. **Mobile test/benchmark infrastructure**
     Headless unit/semantic tests and inspector exist, but there is no Android

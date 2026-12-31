@@ -461,6 +461,10 @@ cmd_check :: proc(root: string, args: []string) -> int {
 			fmt.eprintln("missing db/sqlite/lib/linux_amd64/libchiib_sqlite.a; run: sh scripts/build-sqlite.sh --linux")
 			return 1
 		}
+		if !os.exists("i18n/icu4x_shim/lib/linux_amd64/libchiib_icu4x.a") {
+			fmt.eprintln("missing i18n/icu4x_shim/lib/linux_amd64/libchiib_icu4x.a; run: sh scripts/build-icu4x.sh --linux")
+			return 1
+		}
 	}
 
 	tmpdir := fmt.tprintf("/tmp/chiib-maint-check-%d", os.get_pid())
@@ -515,7 +519,7 @@ cmd_check :: proc(root: string, args: []string) -> int {
 		"app", "logging", "ui", "widgets", "widgets/material3", "hot", "render",
 		"text", "buffer", "images", "images/loader", "images/loader/std", "video", "audio", "audio/aaudio", "video/android",
 		"platform", "platform/android", "backends/software", "http", "http/inspect",
-		"icons/compiler", "plugin", "capabilities", "bindings", "storage", "db", "luau", "luau/std",
+		"icons/compiler", "plugin", "capabilities", "bindings", "storage", "db", "i18n", "luau", "luau/std",
 	}
 	for pkg in base_tests {
 		append(&test_tasks, Test_Pkg_Task{pkg = pkg, tmpdir = tmpdir})

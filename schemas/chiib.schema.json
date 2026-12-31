@@ -58,6 +58,11 @@
           "default": "android/AndroidManifest.xml",
           "description": "Path to the project's AndroidManifest.xml (relative to chiib.json)."
         },
+        "res": {
+          "type": "string",
+          "default": "android/res",
+          "description": "Path to the project's Android res/ directory (adaptive icons, splash/theme XML, notification icons, values-*/strings.xml) compiled with aapt2."
+        },
         "version_code": {
           "type": "integer",
           "minimum": 1,

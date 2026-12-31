@@ -31,6 +31,10 @@ db/sqlite/src/
 db/sqlite/build/
 db/sqlite/lib/
 
+# ICU4X static shim build output (built by scripts/build-icu4x.sh)
+i18n/icu4x_shim/target/
+i18n/icu4x_shim/lib/
+
 # Pinned build-time toolchains (fetched by scripts/fetch-glslc.sh)
 .tools/
 

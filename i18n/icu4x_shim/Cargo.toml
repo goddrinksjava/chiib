@@ -1,0 +1,23 @@
+[package]
+name = "chiib_icu4x"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+crate-type = ["staticlib"]
+
+[dependencies]
+icu_locale = { version = "2.0", default-features = false, features = ["compiled_data"] }
+icu_plurals = { version = "2.0", default-features = false, features = ["compiled_data"] }
+icu_decimal = { version = "2.0", default-features = false, features = ["compiled_data"] }
+icu_datetime = { version = "2.0", default-features = false, features = ["compiled_data"] }
+icu_calendar = { version = "2.0", default-features = false, features = ["compiled_data"] }
+fixed_decimal = { version = "0.7", default-features = false, features = ["ryu"] }
+writeable = "0.6"
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = "symbols"

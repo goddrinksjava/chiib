@@ -91,6 +91,17 @@ jobs:
         if: steps.sqlite-cache.outputs.cache-hit != 'true'
         run: sh scripts/build-sqlite.sh --linux
 
+      - name: Cache ICU4X desktop archive
+        id: icu4x-cache
+        uses: actions/cache@v4
+        with:
+          path: i18n/icu4x_shim/lib/linux_amd64
+          key: icu4x-linux-${{ hashFiles('scripts/build-icu4x.sh', 'i18n/icu4x_shim/Cargo.toml', 'i18n/icu4x_shim/src/lib.rs') }}
+
+      - name: Build ICU4X desktop archive
+        if: steps.icu4x-cache.outputs.cache-hit != 'true'
+        run: sh scripts/build-icu4x.sh --linux
+
       - name: Install Odin
         run: |
           mkdir -p "$HOME/.local/opt/odin"

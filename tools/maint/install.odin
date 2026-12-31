@@ -101,15 +101,18 @@ cmd_build_shims :: proc(root: string, args: []string) -> int {
 		return run_sh("scripts/build-luau-analysis-shim.sh") ? 0 : 1
 	case "sqlite":
 		return run_sh("scripts/build-sqlite.sh", "--linux") ? 0 : 1
+	case "icu4x":
+		return run_sh("scripts/build-icu4x.sh", "--linux") ? 0 : 1
 	case "android-deps":
 		return run_sh("scripts/build-android-deps.sh") ? 0 : 1
 	case "all":
 		if !run_sh("scripts/build-vector-shim.sh") { return 1 }
 		if !run_sh("scripts/build-luau-shim.sh") { return 1 }
 		if !run_sh("scripts/build-sqlite.sh", "--linux") { return 1 }
+		if !run_sh("scripts/build-icu4x.sh", "--linux") { return 1 }
 		return 0
 	case:
-		fmt.eprintf("maint build-shims: unknown target '%s' (expected vector|luau|luau-analysis|sqlite|android-deps|all)\n", target)
+		fmt.eprintf("maint build-shims: unknown target '%s' (expected vector|luau|luau-analysis|sqlite|icu4x|android-deps|all)\n", target)
 		return 2
 	}
 }

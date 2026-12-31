@@ -270,6 +270,40 @@ jni_init_app_dirs :: proc(env: ^sysa.JNIEnv, activity: sysa.jobject) {
 }
 
 @(private = "file")
+jni_sync_system_locale :: proc(env: ^sysa.JNIEnv) {
+	if env == nil { return }
+	loc_cls := env->FindClass("java/util/Locale")
+	if loc_cls == nil || env->ExceptionCheck() != sysa.JNI_FALSE {
+		jni_clear_exception(env, "FindClass(Locale)")
+		return
+	}
+	defer env->DeleteLocalRef(loc_cls)
+	get_def := env->GetStaticMethodID(loc_cls, "getDefault", "()Ljava/util/Locale;")
+	to_tag := env->GetMethodID(loc_cls, "toLanguageTag", "()Ljava/lang/String;")
+	if get_def == nil || to_tag == nil || env->ExceptionCheck() != sysa.JNI_FALSE {
+		jni_clear_exception(env, "GetMethodID(Locale)")
+		return
+	}
+	loc_obj := env->CallStaticObjectMethodA(loc_cls, get_def, nil)
+	if loc_obj == nil || env->ExceptionCheck() != sysa.JNI_FALSE {
+		jni_clear_exception(env, "Locale.getDefault")
+		if loc_obj != nil { env->DeleteLocalRef(loc_obj) }
+		return
+	}
+	defer env->DeleteLocalRef(loc_obj)
+	jtag := cast(sysa.jstring)env->CallObjectMethodA(loc_obj, to_tag, nil)
+	if jtag == nil || env->ExceptionCheck() != sysa.JNI_FALSE {
+		jni_clear_exception(env, "Locale.toLanguageTag")
+		if jtag != nil { env->DeleteLocalRef(jtag) }
+		return
+	}
+	defer env->DeleteLocalRef(jtag)
+	if tag, ok := jni_get_string_alloc(env, jtag, context.temp_allocator); ok && len(tag) > 0 {
+		plat.set_system_locale_override(tag)
+	}
+}
+
+@(private = "file")
 jni_emit_event :: proc(ev: ui.Event, history: []ui.Pointer_Sample = nil) {
 	hooks := android_hooks()
 	if hooks.event != nil {
@@ -456,6 +490,7 @@ jni_on_create :: proc "c" (env: ^sysa.JNIEnv, activity: sysa.jobject, assets: sy
 	}
 	ok := jni_init_methods(env, activity)
 	jni_init_app_dirs(env, activity)
+	jni_sync_system_locale(env)
 	hooks := android_hooks()
 	if hooks.create != nil {
 		if !hooks.create(hooks.user) {
@@ -607,6 +642,7 @@ Java_org_chiib_ChiibActivity_nativeOnResume :: proc "c" (env: ^sysa.JNIEnv, claz
 	_ = clazz
 	// Wallpaper/theme changes can arrive while paused; drop cached Monet colors.
 	monet_invalidate()
+	jni_sync_system_locale(env)
 	hooks := android_hooks()
 	if hooks.resume != nil { hooks.resume(hooks.user) }
 }
@@ -617,6 +653,7 @@ Java_org_chiib_ChiibActivity_nativeOnConfigurationChanged :: proc "c" (env: ^sys
 	_ = env
 	_ = clazz
 	monet_invalidate()
+	jni_sync_system_locale(env)
 	hooks := android_hooks()
 	if hooks.configuration_changed != nil { hooks.configuration_changed(hooks.user) }
 }

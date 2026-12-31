@@ -195,8 +195,13 @@ public final class ChiibBridge {
             PendingIntent pi = PendingIntent.getActivity(
                     appCtx, id, tap, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
 
+            int smallIcon = appCtx.getResources().getIdentifier(
+                    "ic_notification", "drawable", appCtx.getPackageName());
+            if (smallIcon == 0) {
+                smallIcon = android.R.drawable.ic_dialog_info;
+            }
             Notification.Builder b = new Notification.Builder(appCtx, chId)
-                    .setSmallIcon(android.R.drawable.ic_dialog_info)
+                    .setSmallIcon(smallIcon)
                     .setContentTitle(title != null ? title : "")
                     .setContentText(body != null ? body : "")
                     .setContentIntent(pi)

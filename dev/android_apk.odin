@@ -21,6 +21,7 @@ Apk_Build_Opts :: struct {
 	out_apk:       string,   // empty -> <chiib_root>/build/<app_base>.apk
 	abis:          []string, // empty -> manifest android.abis or {"arm64", "x86_64"}
 	manifest_path: string,   // explicit AndroidManifest.xml override
+	res_dir:       string,   // explicit Android res/ directory override
 	validation:    bool,     // enable VK_LAYER_KHRONOS_validation + bundle layer
 	inspect:       bool,     // pass -define:CHIIB_INSPECT=true
 }
@@ -398,15 +399,46 @@ build_android_apk_native :: proc(
 		_ = os.write_entire_file(manifest, transmute([]u8)string(DEFAULT_ANDROID_MANIFEST))
 	}
 
+	// Resolve optional res/ directory and compile with aapt2 compile when present.
+	res_dir := ""
+	if len(opts.res_dir) > 0 && os.is_dir(opts.res_dir) {
+		res_dir = opts.res_dir
+	} else if has_m && len(m.android.res) > 0 {
+		cand := filepath.is_abs(m.android.res) ? m.android.res : fmt.tprintf("%s/%s", proj_dir, m.android.res)
+		if os.is_dir(cand) { res_dir = cand }
+	}
+	if len(res_dir) == 0 && os.is_dir(fmt.tprintf("%s/res", app_dir)) {
+		res_dir = fmt.tprintf("%s/res", app_dir)
+	}
+	if len(res_dir) == 0 && os.is_dir(fmt.tprintf("%s/android/res", filepath.dir(app_dir))) {
+		res_dir = fmt.tprintf("%s/android/res", filepath.dir(app_dir))
+	}
+
+	compiled_res := ""
+	if len(res_dir) > 0 {
+		compiled_res = fmt.tprintf("%s/compiled_res.zip", tmp)
+		if _, cok, cerr := exec_step({
+			fmt.tprintf("%s/aapt2", build_tools), "compile",
+			"--dir", res_dir, "-o", compiled_res,
+		}, env[:], "aapt2 compile", allocator); !cok {
+			return "", false, cerr
+		}
+	}
+
 	base_apk := fmt.tprintf("%s/base.apk", tmp)
-	if _, a2ok, a2err := exec_step({
+	link_argv := make([dynamic]string, 0, 16, context.temp_allocator)
+	append(&link_argv,
 		fmt.tprintf("%s/aapt2", build_tools), "link",
 		"-o", base_apk, "-I", android_jar, "--manifest", manifest,
 		"--min-sdk-version", fmt.tprintf("%d", min_sdk),
 		"--target-sdk-version", fmt.tprintf("%d", target_sdk),
 		"--version-code", fmt.tprintf("%d", ver_code),
 		"--version-name", ver_name,
-	}, env[:], "aapt2 link", allocator); !a2ok {
+	)
+	if len(compiled_res) > 0 {
+		append(&link_argv, compiled_res)
+	}
+	if _, a2ok, a2err := exec_step(link_argv[:], env[:], "aapt2 link", allocator); !a2ok {
 		return "", false, a2err
 	}
 

@@ -21,6 +21,7 @@ DEFAULT_SCHEMA_URL :: "https://raw.githubusercontent.com/goddrinksjava/chiib/mas
 Android_Config :: struct {
 	pkg:          string   `json:"package,omitempty"`,
 	manifest:     string   `json:"manifest,omitempty"`,
+	res:          string   `json:"res,omitempty"`,
 	version_code: int      `json:"version_code,omitempty"`,
 	version_name: string   `json:"version_name,omitempty"`,
 	min_sdk:      int      `json:"min_sdk,omitempty"`,
@@ -60,6 +61,7 @@ manifest_destroy :: proc(m: ^Manifest, allocator := context.allocator) {
 	delete(m.luau_entry, allocator)
 	delete(m.android.pkg, allocator)
 	delete(m.android.manifest, allocator)
+	delete(m.android.res, allocator)
 	delete(m.android.version_name, allocator)
 	for s in m.android.abis { delete(s, allocator) }
 	delete(m.android.abis, allocator)
