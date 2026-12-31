@@ -6,6 +6,7 @@
 #   - Linux desktop ThorVG vector shim
 #   - Linux desktop Luau shim
 #   - Android arm64/x86_64 Luau shims
+#   - Linux desktop + Android arm64/x86_64 SQLite3 static archives
 #   - Android arm64/x86_64 FreeType + HarfBuzz static archives
 #
 # Usage: sh scripts/package-shims.sh [out.tar.gz]
@@ -24,6 +25,9 @@ images/vector_shim/lib/linux_amd64/libchiib_vector.a
 luau/shim/lib/linux_amd64/libchiib_luau.a
 luau/shim/lib/android_arm64/libchiib_luau.a
 luau/shim/lib/android_x86_64/libchiib_luau.a
+db/sqlite/lib/linux_amd64/libchiib_sqlite.a
+db/sqlite/lib/android_arm64/libchiib_sqlite.a
+db/sqlite/lib/android_x86_64/libchiib_sqlite.a
 .android-deps/arm64/libfreetype.a
 .android-deps/arm64/libharfbuzz.a
 .android-deps/x86_64/libfreetype.a

@@ -95,6 +95,24 @@ jobs:
           path: luau/shim/lib/linux_amd64
           if-no-files-found: error
 
+      - name: Cache SQLite desktop archive
+        id: sqlite-linux-cache
+        uses: actions/cache@v4
+        with:
+          path: db/sqlite/lib/linux_amd64
+          key: sqlite-linux-${{ hashFiles('scripts/build-sqlite.sh') }}
+
+      - name: Build SQLite desktop archive
+        if: steps.sqlite-linux-cache.outputs.cache-hit != 'true'
+        run: sh scripts/build-sqlite.sh --linux
+
+      - name: Upload SQLite desktop artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: sqlite-linux
+          path: db/sqlite/lib/linux_amd64
+          if-no-files-found: error
+
   android-shims:
     runs-on: ubuntu-latest
     steps:
@@ -152,6 +170,30 @@ jobs:
           path: |
             luau/shim/lib/android_arm64
             luau/shim/lib/android_x86_64
+          if-no-files-found: error
+
+      - name: Cache SQLite Android archives
+        id: sqlite-android-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            db/sqlite/lib/android_arm64
+            db/sqlite/lib/android_x86_64
+          key: sqlite-android-${{ env.ANDROID_NDK_VERSION }}-${{ hashFiles('scripts/build-sqlite.sh') }}
+
+      - name: Build SQLite Android archives
+        if: steps.sqlite-android-cache.outputs.cache-hit != 'true'
+        env:
+          ANDROID_NDK_HOME: ${{ steps.ndk.outputs.ndk-path }}
+        run: sh scripts/build-sqlite.sh --android
+
+      - name: Upload SQLite Android archives artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: sqlite-android
+          path: |
+            db/sqlite/lib/android_arm64
+            db/sqlite/lib/android_x86_64
           if-no-files-found: error
 
   vscode:
@@ -225,6 +267,18 @@ jobs:
         with:
           name: luau-android
           path: luau/shim/lib
+
+      - name: Download SQLite desktop artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: sqlite-linux
+          path: db/sqlite/lib/linux_amd64
+
+      - name: Download SQLite Android archives artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: sqlite-android
+          path: db/sqlite/lib
 
       - name: Package native shims
         run: sh scripts/package-shims.sh dist/chiib-shims-linux-x86_64.tar.gz
