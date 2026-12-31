@@ -5,6 +5,8 @@ import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
+import android.app.job.JobInfo;
+import android.app.job.JobScheduler;
 import android.content.ComponentName;
 import android.content.ContentResolver;
 import android.content.Context;
@@ -22,6 +24,7 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.ParcelFileDescriptor;
+import android.os.PersistableBundle;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
 import android.os.VibratorManager;
@@ -475,5 +478,160 @@ public final class ChiibBridge {
         } catch (Throwable t) {
             return false;
         }
+    }
+
+    // --- Live connectivity (lazy NetworkCallback) ---
+
+    private static native void nativeOnConnectivityChanged(int packed);
+    private static ConnectivityManager.NetworkCallback sNetCallback = null;
+
+    // Bit-packed: bits 0..3 = network type (0=unknown,1=none,2=wifi,3=cellular,4=ethernet),
+    // bit 4 = metered, bit 5 = validated.
+    private static int packCapabilities(NetworkCapabilities caps) {
+        if (caps == null) return 1; // None
+        int net = 0;
+        if (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) net = 2;
+        else if (caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)) net = 3;
+        else if (caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)) net = 4;
+        boolean metered = !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED);
+        boolean validated = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED);
+        return net | (metered ? 16 : 0) | (validated ? 32 : 0);
+    }
+
+    public static int queryConnectivity(Activity act) {
+        if (act == null) return 0;
+        ConnectivityManager cm = (ConnectivityManager) act.getSystemService(Context.CONNECTIVITY_SERVICE);
+        if (cm == null) return 0;
+        Network active = cm.getActiveNetwork();
+        if (active == null) return 1;
+        return packCapabilities(cm.getNetworkCapabilities(active));
+    }
+
+    public static synchronized boolean startConnectivityWatcher(Activity act) {
+        if (act == null) return false;
+        if (sNetCallback != null) return true;
+        final ConnectivityManager cm = (ConnectivityManager) act.getApplicationContext()
+                .getSystemService(Context.CONNECTIVITY_SERVICE);
+        if (cm == null) return false;
+        ConnectivityManager.NetworkCallback cb = new ConnectivityManager.NetworkCallback() {
+            @Override
+            public void onAvailable(Network network) {
+                nativeOnConnectivityChanged(packCapabilities(cm.getNetworkCapabilities(network)));
+            }
+
+            @Override
+            public void onCapabilitiesChanged(Network network, NetworkCapabilities caps) {
+                nativeOnConnectivityChanged(packCapabilities(caps));
+            }
+
+            @Override
+            public void onLost(Network network) {
+                Network active = cm.getActiveNetwork();
+                nativeOnConnectivityChanged(active != null ? packCapabilities(cm.getNetworkCapabilities(active)) : 1);
+            }
+        };
+        try {
+            cm.registerDefaultNetworkCallback(cb);
+            sNetCallback = cb;
+            // Push initial snapshot immediately.
+            nativeOnConnectivityChanged(queryConnectivity(act));
+            return true;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    public static synchronized void stopConnectivityWatcher(Activity act) {
+        if (sNetCallback == null) return;
+        ConnectivityManager.NetworkCallback cb = sNetCallback;
+        sNetCallback = null;
+        if (act == null) return;
+        ConnectivityManager cm = (ConnectivityManager) act.getApplicationContext()
+                .getSystemService(Context.CONNECTIVITY_SERVICE);
+        if (cm == null) return;
+        try {
+            cm.unregisterNetworkCallback(cb);
+        } catch (Throwable ignored) {}
+    }
+
+    // --- Persistent background jobs (JobScheduler + ChiibJobService) ---
+
+    public static boolean scheduleJob(
+            Activity act, int jobId, String id, String payload,
+            long periodicMs, long initialDelayMs, int network,
+            boolean charging, boolean batteryNotLow, boolean expedited,
+            boolean persisted, boolean replace, int backoffPolicy, long backoffMs) {
+        if (act == null || id == null || id.isEmpty()) return false;
+        try {
+            Context appCtx = act.getApplicationContext();
+            JobScheduler js = (JobScheduler) appCtx.getSystemService(Context.JOB_SCHEDULER_SERVICE);
+            if (js == null) return false;
+
+            if (!replace && js.getPendingJob(jobId) != null) {
+                return true; // Job_Policy.Keep
+            }
+
+            PersistableBundle extras = new PersistableBundle();
+            extras.putString(ChiibJobService.EXTRA_JOB_ID, id);
+            extras.putString(ChiibJobService.EXTRA_PAYLOAD, payload != null ? payload : "");
+
+            ComponentName comp = new ComponentName(appCtx, ChiibJobService.class);
+            JobInfo.Builder b = new JobInfo.Builder(jobId, comp)
+                    .setExtras(extras)
+                    .setRequiresCharging(charging)
+                    .setRequiresBatteryNotLow(batteryNotLow)
+                    .setPersisted(persisted);
+
+            switch (network) {
+                case 1: b.setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY); break;
+                case 2: b.setRequiredNetworkType(JobInfo.NETWORK_TYPE_UNMETERED); break;
+                default: b.setRequiredNetworkType(JobInfo.NETWORK_TYPE_NONE); break;
+            }
+
+            if (periodicMs > 0L) {
+                long minPeriod = JobInfo.getMinPeriodMillis();
+                b.setPeriodic(Math.max(periodicMs, minPeriod));
+            } else {
+                if (expedited && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    b.setExpedited(true);
+                } else if (initialDelayMs > 0L) {
+                    b.setMinimumLatency(initialDelayMs);
+                }
+            }
+
+            if (backoffMs > 0L) {
+                int policy = (backoffPolicy == 1)
+                        ? JobInfo.BACKOFF_POLICY_LINEAR
+                        : JobInfo.BACKOFF_POLICY_EXPONENTIAL;
+                b.setBackoffCriteria(backoffMs, policy);
+            }
+
+            return js.schedule(b.build()) == JobScheduler.RESULT_SUCCESS;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    public static boolean cancelJob(Activity act, int jobId) {
+        if (act == null) return false;
+        JobScheduler js = (JobScheduler) act.getApplicationContext().getSystemService(Context.JOB_SCHEDULER_SERVICE);
+        if (js == null) return false;
+        js.cancel(jobId);
+        return true;
+    }
+
+    public static boolean cancelAllJobs(Activity act) {
+        if (act == null) return false;
+        JobScheduler js = (JobScheduler) act.getApplicationContext().getSystemService(Context.JOB_SCHEDULER_SERVICE);
+        if (js == null) return false;
+        js.cancelAll();
+        return true;
+    }
+
+    public static boolean isJobScheduled(Activity act, int jobId) {
+        if (act == null) return false;
+        JobScheduler js = (JobScheduler) act.getApplicationContext().getSystemService(Context.JOB_SCHEDULER_SERVICE);
+        if (js == null) return false;
+        return js.getPendingJob(jobId) != null;
     }
 }

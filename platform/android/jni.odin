@@ -31,7 +31,7 @@ g_activity: sysa.jobject
 @(private = "file")
 g_class_loader: sysa.jobject
 
-@(private = "file")
+@(private = "package")
 g_assets: ^sysa.AAssetManager
 
 @(private = "file")
@@ -240,7 +240,7 @@ jni_file_dir_path :: proc(env: ^sysa.JNIEnv, activity: sysa.jobject, activity_cl
 	return s
 }
 
-@(private = "file")
+@(private = "package")
 jni_init_app_dirs :: proc(env: ^sysa.JNIEnv, activity: sysa.jobject) {
 	if env == nil || activity == nil { return }
 	cls := env->GetObjectClass(activity)
@@ -269,7 +269,7 @@ jni_init_app_dirs :: proc(env: ^sysa.JNIEnv, activity: sysa.jobject) {
 	}
 }
 
-@(private = "file")
+@(private = "package")
 jni_sync_system_locale :: proc(env: ^sysa.JNIEnv) {
 	if env == nil { return }
 	loc_cls := env->FindClass("java/util/Locale")

@@ -352,6 +352,19 @@ connect_session :: proc(allocator := context.allocator) -> (^Connection, Error) 
 	return make_connection(raw, allocator)
 }
 
+// connect_system connects privately to the system bus (e.g. for
+// org.freedesktop.NetworkManager). Unavailable when libdbus or the system
+// bus is missing; the connection never auto-exits the process.
+connect_system :: proc(allocator := context.allocator) -> (^Connection, Error) {
+	if !load_api() { return nil, .Unavailable }
+	err: DBus_Error
+	api.error_init(&err)
+	defer api.error_free(&err)
+	raw := api.bus_get_private(1, &err) // DBUS_BUS_SYSTEM = 1
+	if raw == nil { return nil, .Unavailable }
+	return make_connection(raw, allocator)
+}
+
 // connect_address opens a private connection to an explicit D-Bus address
 // (for example the accessibility bus returned by org.a11y.Bus.GetAddress).
 connect_address :: proc(address: string, allocator := context.allocator) -> (^Connection, Error) {

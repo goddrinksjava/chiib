@@ -1089,6 +1089,68 @@ render :: proc(rt: ^Runtime, ctx: ^ui.Context, id: Module_Id, action: Error_Acti
 	return {}
 }
 
+// step_headless pumps due timers (`task.delay`) and registered `drain_hooks`
+// for `id` without requiring a `ui.Context` or invoking `frame(state)`.
+// Used by headless background job runners (`luau_std.run_bg_job`).
+step_headless :: proc(rt: ^Runtime, id: Module_Id, now_ms: i64) -> Error {
+	if rt == nil || rt.L == nil {
+		return Error{kind = .Runtime, message = "runtime not initialized"}
+	}
+	m := find_module(rt, id)
+	if m == nil {
+		return Error{kind = .Invalid_Module, message = "unknown module id"}
+	}
+	if m.last_error.kind != .None {
+		return m.last_error
+	}
+
+	L := rt.L
+	budget := m.policy.frame_cpu_budget_us > 0 ? m.policy.frame_cpu_budget_us : rt.default_frame_budget_us
+
+	prev_ctx := rt.active_ctx
+	prev_mod := rt.active_mod
+	prev_host_ctx := rt.host_context
+	rt.active_ctx = nil
+	rt.active_mod = m
+	rt.host_context = context
+	defer {
+		rt.active_ctx = prev_ctx
+		rt.active_mod = prev_mod
+		rt.host_context = prev_host_ctx
+	}
+
+	// Fire due timers for this module.
+	for i := len(rt.timers) - 1; i >= 0; i -= 1 {
+		tm := rt.timers[i]
+		if tm.module_id != id { continue }
+		if now_ms >= tm.fire_at_ms {
+			fn_ref := tm.fn_ref
+			ordered_remove(&rt.timers, i)
+			getref(L, fn_ref)
+			unref(L, fn_ref)
+			getref(L, m.state_ref)
+			reset_flags(L)
+			set_deadline_us(L, budget)
+			st := pcall(L, 1, 0)
+			clear_deadline(L)
+			if st != LUA_OK {
+				kind := classify_lua_error(L, st)
+				msg := strings.clone(lua_to_str(L, -1), context.temp_allocator)
+				lua_pop(L, 1)
+				return set_module_error(rt, m, kind, msg)
+			}
+		}
+	}
+
+	// Drain module background completions (HTTP, DB, etc.) with ctx = nil.
+	for dh in rt.drain_hooks {
+		if h_ok, h_kind, h_msg := dh.drain(rt, nil, m.id, m.generation, budget, dh.user); !h_ok {
+			return set_module_error(rt, m, h_kind, h_msg)
+		}
+	}
+	return {}
+}
+
 // module_last_error returns the most recent error recorded for module `id`.
 module_last_error :: proc(rt: ^Runtime, id: Module_Id) -> Error {
 	m := find_module(rt, id)

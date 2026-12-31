@@ -5,11 +5,21 @@ package capabilities
 
 import app "chiib:app"
 import plug "chiib:plugin"
+import sh "chiib:shell"
+import ui "chiib:ui"
 
 @(private = "file")
 wake_app :: proc(user: rawptr) {
 	if a := cast(^app.Context)user; a != nil {
 		app.wake(a)
+	}
+}
+
+@(private = "file")
+tick_host :: proc(a: ^app.Context, s: ^sh.Shell, key: sh.Window_Key, ctx: ^ui.Context, now_ms: i64, user: rawptr) {
+	_, _, _, _, _ = a, s, key, ctx, now_ms
+	if h := cast(^Host)user; h != nil {
+		connectivity_poll(h)
 	}
 }
 
@@ -48,6 +58,13 @@ install :: proc(a: ^app.Context, cfg: Host_Config = {}) -> ^Host {
 	if c.hooks.secure_set == nil { c.hooks.secure_set = def.secure_set }
 	if c.hooks.secure_delete == nil { c.hooks.secure_delete = def.secure_delete }
 	if c.hooks.device_info == nil { c.hooks.device_info = def.device_info }
+	if c.hooks.connectivity_query == nil { c.hooks.connectivity_query = def.connectivity_query }
+	if c.hooks.connectivity_watch_start == nil { c.hooks.connectivity_watch_start = def.connectivity_watch_start }
+	if c.hooks.connectivity_watch_stop == nil { c.hooks.connectivity_watch_stop = def.connectivity_watch_stop }
+	if c.hooks.job_schedule == nil { c.hooks.job_schedule = def.job_schedule }
+	if c.hooks.job_cancel == nil { c.hooks.job_cancel = def.job_cancel }
+	if c.hooks.job_cancel_all == nil { c.hooks.job_cancel_all = def.job_cancel_all }
+	if c.hooks.job_is_scheduled == nil { c.hooks.job_is_scheduled = def.job_is_scheduled }
 	if c.hooks.pick_launch == nil { c.hooks.pick_launch = def.pick_launch }
 	if c.hooks.uri_open_fd == nil { c.hooks.uri_open_fd = def.uri_open_fd }
 	if c.hooks.uri_stat == nil { c.hooks.uri_stat = def.uri_stat }
@@ -65,6 +82,7 @@ install :: proc(a: ^app.Context, cfg: Host_Config = {}) -> ^Host {
 	if reg := plug.registry(a); reg != nil {
 		register_all(reg, h)
 	}
+	app.on_tick(a, tick_host, h)
 	app.on_deinit(a, destroy_host)
 	return h
 }

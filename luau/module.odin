@@ -358,7 +358,7 @@ copy_table_field :: proc(L: ^Lua_State, src_idx, dst_idx: c.int, name: string) {
 @(private = "file")
 is_gated_global :: proc(k: string) -> bool {
 	switch k {
-	case "_G", "require", "ui", "wdg", "material3", "platform", "plugin", "json", "task", "http", "ws", "db", "files", "i18n", "chiib":
+	case "_G", "require", "ui", "wdg", "material3", "platform", "plugin", "json", "task", "http", "ws", "db", "files", "i18n", "net", "jobs", "chiib":
 		return true
 	}
 	return false
@@ -400,7 +400,7 @@ push_filtered_globals :: proc(rt: ^Runtime, sandbox: Sandbox) {
 	// Expose explicitly listed built-in and luau_std modules.
 	builtin_mods := [?]string{
 		"ui", "wdg", "material3", "platform", "json", "task", "plugin",
-		"http", "ws", "db", "files", "i18n",
+		"http", "ws", "db", "files", "i18n", "net", "jobs",
 	}
 	for name in builtin_mods {
 		if !sandbox_allows_module(sandbox, name) { continue }

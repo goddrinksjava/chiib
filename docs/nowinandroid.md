@@ -211,13 +211,21 @@ the UI/runtime side. The real gaps are below.
    (`luau_std.db`). `chiib:platform` provides `app_dirs`, and `chiib:storage`
    is refocused as a sandboxed atomic FS with nested directory ACLs.
 
-2. **Background sync / scheduling**
-   HTTP is async while the process is alive, but there is no
-   WorkManager/JobScheduler equivalent: no persistent periodic/expedited jobs,
-   constraints (network/charging), retry/backoff, or work that survives process
-   death. Connectivity is a one-shot snapshot (`device_info`) with no change
-   callback. For full NiA offline-first sync you need a scheduler/worker service
-   and a network monitor.
+2. **Background sync / scheduling + live connectivity** *(covered)*
+   `capabilities/connectivity.odin` provides `Connectivity_State`
+   (`network`, `metered`, `validated`), one-shot `connectivity(h)`, and lazy
+   `connectivity_subscribe`/`unsubscribe`/`poll` (auto-started on first
+   subscriber, auto-stopped on last unsubscribe or `host_destroy`, wired to
+   Android `ConnectivityManager.registerDefaultNetworkCallback` and Linux
+   system D-Bus `org.freedesktop.NetworkManager`), exposed to Luau via
+   `luau_std.net(host)` (`net.status`, `net.subscribe`, `net.unsubscribe`).
+   `capabilities/jobs.odin` provides mobile-only persistent background jobs
+   (`Job_Spec`, `job_set_handler`, `job_schedule`/`cancel`/`cancel_all`/
+   `is_scheduled` — explicitly `.Unsupported_Platform` on desktop) backed by
+   Android `JobScheduler` + cold-start `ChiibJobService`, exposed to Luau via
+   `luau_std.jobs(host)` plus the headless coroutine runner
+   `luau_std.run_bg_job` / `register_bg_job_runner` (supporting pure-Luau and
+   hybrid Odin+Luau dispatch across process death).
 
 3. **Android capability wiring and notifications** *(covered)*
    `platform/android/bridge_jni.odin` wraps `org.chiib.ChiibBridge` static JNI

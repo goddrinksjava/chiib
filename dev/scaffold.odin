@@ -154,6 +154,10 @@ scaffold_project :: proc(
 				<category android:name="android.intent.category.LAUNCHER"/>
 			</intent-filter>
 		</activity>
+		<service
+			android:name="org.chiib.ChiibJobService"
+			android:permission="android.permission.BIND_JOB_SERVICE"
+			android:exported="false"/>
 	</application>
 </manifest>
 `, android_pkg, app_name)

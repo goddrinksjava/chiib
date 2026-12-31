@@ -42,6 +42,7 @@ register_all :: proc(reg: ^plug.Registry, h: ^Host) {
 	register_share(reg, h)
 	register_android_intent(reg, h)
 	register_device(reg, h)
+	register_connectivity(reg, h)
 	register_secure_storage(reg, h)
 	register_file_picker(reg, h)
 	register_uri(reg, h)

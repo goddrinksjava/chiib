@@ -10,6 +10,25 @@ import "core:strings"
 import and "chiib:platform/android"
 import plug "chiib:plugin"
 
+@(init)
+@(private = "file")
+init_android_bg_dispatcher :: proc "contextless" () {
+	and.android_set_bg_job_dispatcher(proc(id, payload: string, cancelled: ^bool) -> i32 {
+		return i32(job_dispatch(id, payload, cancelled))
+	})
+}
+
+@(private = "file")
+android_net_from_i32 :: proc(v: i32) -> Network_Type {
+	switch v {
+	case 1: return .None
+	case 2: return .Wifi
+	case 3: return .Cellular
+	case 4: return .Ethernet
+	}
+	return .Unknown
+}
+
 @(private = "file")
 notif_id_to_i32 :: proc(id: string) -> i32 {
 	if len(id) == 0 { return 1 }
@@ -220,6 +239,69 @@ default_hooks :: proc() -> Host_Hooks {
 				return {kind = .Failed, message = "persistUriPermission failed"}
 			}
 			return {}
+		},
+		connectivity_query = proc(user: rawptr) -> Connectivity_State {
+			_ = user
+			nt, metered, validated := and.bridge_query_connectivity()
+			return Connectivity_State{
+				network   = android_net_from_i32(nt),
+				metered   = metered,
+				validated = validated,
+			}
+		},
+		connectivity_watch_start = proc(user: rawptr, h: ^Host) {
+			_ = user
+			and.android_set_connectivity_callback(proc(u: rawptr, nt: i32, metered: bool, validated: bool) {
+				connectivity_push(cast(^Host)u, Connectivity_State{
+					network   = android_net_from_i32(nt),
+					metered   = metered,
+					validated = validated,
+				})
+			}, h)
+			_ = and.bridge_start_connectivity_watcher()
+		},
+		connectivity_watch_stop = proc(user: rawptr, h: ^Host) {
+			_, _ = user, h
+			and.bridge_stop_connectivity_watcher()
+			and.android_set_connectivity_callback(nil, nil)
+		},
+		job_schedule = proc(user: rawptr, spec: Job_Spec) -> plug.Error {
+			_ = user
+			ok := and.bridge_schedule_job(
+				job_id_to_i32(spec.id),
+				spec.id,
+				spec.payload,
+				spec.periodic_ms,
+				spec.initial_delay_ms,
+				i32(spec.network),
+				spec.charging,
+				spec.battery_not_low,
+				spec.expedited,
+				spec.persisted,
+				spec.policy == .Replace,
+				i32(spec.backoff),
+				spec.backoff_ms,
+			)
+			if !ok { return {kind = .Failed, message = "scheduleJob failed"} }
+			return {}
+		},
+		job_cancel = proc(user: rawptr, id: string) -> plug.Error {
+			_ = user
+			if !and.bridge_cancel_job(job_id_to_i32(id)) {
+				return {kind = .Failed, message = "cancelJob failed"}
+			}
+			return {}
+		},
+		job_cancel_all = proc(user: rawptr) -> plug.Error {
+			_ = user
+			if !and.bridge_cancel_all_jobs() {
+				return {kind = .Failed, message = "cancelAllJobs failed"}
+			}
+			return {}
+		},
+		job_is_scheduled = proc(user: rawptr, id: string) -> (bool, plug.Error) {
+			_ = user
+			return and.bridge_is_job_scheduled(job_id_to_i32(id)), {}
 		},
 	}
 }

@@ -334,8 +334,9 @@ err = luau.reload_namespace(rt, ns, new_files) // atomic whole-namespace reload
 
 - `Sandbox` takes an explicit `modules: []string` list (built-in globals `"ui"`,
   `"wdg"`, `"material3"`, `"platform"`, `"json"`, `"task"`, `"plugin"`,
-  `"http"`, `"ws"`, `"db"`, `"files"`, `"require"`, `"chiib.call"`, third-party
-  `chiib:bindings` module names, or `"*"` for all), plus `custom_procs`,
+  `"http"`, `"ws"`, `"db"`, `"files"`, `"i18n"`, `"net"`, `"jobs"`,
+  `"require"`, `"chiib.call"`, third-party `chiib:bindings` module names, or
+  `"*"` for all), plus `custom_procs`,
   `require: Require_Rules`, and `policy: plug.Policy`. Zero value `Sandbox{}`
   is fail-closed (safe Luau stdlib + `chiib.schema`/`chiib.log` only). Presets
   `luau.app_sandbox(policy)` (`modules = {"*"}`, `allow_all_procs = true`) and
@@ -369,6 +370,22 @@ err = luau.reload_namespace(rt, ns, new_files) // atomic whole-namespace reload
     the created child; `files.delete` revokes the grant.
   - All POSIX operations reject symlinks so a symlink inside a user-picked
     directory cannot escape to arbitrary host paths.
+- Optional live network connectivity is provided by `luau_std.net(host)` (module
+  `"net"`): `net.status()`, `net.subscribe(fn)`, and `net.unsubscribe(id)`.
+  The underlying OS watcher (Android `NetworkCallback`, Linux NetworkManager
+  D-Bus) starts lazily on the first subscriber and stops automatically when the
+  last subscriber unsubscribes or the module reloads/tears down.
+- Optional mobile-only persistent background job scheduling is provided by
+  `luau_std.jobs(host)` (module `"jobs"`): `jobs.schedule(spec)`,
+  `jobs.cancel(id)`, `jobs.cancel_all()`, and `jobs.is_scheduled(id)` (all
+  return `(false, "unsupported_platform")` on desktop). For headless execution
+  across process death on Android (`ChiibJobService`), the Odin host calls
+  `luau_std.register_bg_job_runner(&cfg)` in `@(init)` (or proxies from a
+  hybrid `capabilities.job_set_handler` to `luau_std.run_bg_job(&cfg, ctx)`),
+  which boots a headless `luau.Runtime` with no UI, runs `on_job(job)` inside
+  `task.spawn`, pumps async `http`/`db`/`task` completions via
+  `luau.step_headless`, and maps `"success"`/`"retry"`/`"failure"` back to
+  Android `JobScheduler`.
 - `mount_namespace` / `reload_namespace` / `unmount_namespace` own the whole
   script set; reload compiles and loads every module in a new generation and
   swaps atomically, preserving app-entry state via `schema`/`migrate` unless
