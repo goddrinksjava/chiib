@@ -15,8 +15,9 @@ Host_Hooks :: struct {
 	clipboard_get: proc(user: rawptr, al: mem.Allocator) -> (string, plug.Error),
 	clipboard_set: proc(user: rawptr, text: string) -> plug.Error,
 
-	open_url:       proc(user: rawptr, url: string) -> plug.Error,
-	share_text:     proc(user: rawptr, text, title: string) -> plug.Error,
+	open_url:          proc(user: rawptr, url: string) -> plug.Error,
+	open_app_settings: proc(user: rawptr) -> plug.Error,
+	share_text:        proc(user: rawptr, text, title: string) -> plug.Error,
 	start_activity: proc(user: rawptr, spec: Intent_Spec) -> plug.Error,
 
 	permission_check:   proc(user: rawptr, p: Permission) -> Permission_Status,

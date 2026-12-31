@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
+import android.app.PendingIntent;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
@@ -16,9 +17,12 @@ import android.net.NetworkCapabilities;
 import android.net.Uri;
 import android.os.BatteryManager;
 import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
 import android.os.VibratorManager;
+import android.provider.Settings;
 import android.security.keystore.KeyGenParameterSpec;
 import android.security.keystore.KeyProperties;
 import android.util.Base64;
@@ -44,6 +48,19 @@ public final class ChiibBridge {
         if (act == null || url == null || url.isEmpty()) return false;
         try {
             Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            act.startActivity(intent);
+            return true;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    public static boolean openAppSettings(Activity act) {
+        if (act == null) return false;
+        try {
+            Intent intent = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    Uri.fromParts("package", act.getPackageName(), null));
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             act.startActivity(intent);
             return true;
@@ -140,21 +157,55 @@ public final class ChiibBridge {
 
     public static boolean showNotification(
             Activity act, int id, String title, String body, String channelId) {
+        return showNotification(act, id, title, body, channelId, null, 0, null, null, 0L);
+    }
+
+    public static boolean showNotification(
+            Activity act, int id, String title, String body,
+            String channelId, String channelName, int importance,
+            String deepLinkUri, String groupKey, long delayMs) {
         if (act == null) return false;
-        NotificationManager nm = (NotificationManager) act.getSystemService(Context.NOTIFICATION_SERVICE);
-        if (nm == null) return false;
-        String chId = (channelId != null && !channelId.isEmpty()) ? channelId : DEFAULT_NOTIF_CHANNEL;
-        if (nm.getNotificationChannel(chId) == null) {
-            NotificationChannel ch = new NotificationChannel(chId, "General", NotificationManager.IMPORTANCE_DEFAULT);
-            nm.createNotificationChannel(ch);
+        final Context appCtx = act.getApplicationContext();
+        final Class<?> actCls = act.getClass();
+        final String chId = (channelId != null && !channelId.isEmpty()) ? channelId : DEFAULT_NOTIF_CHANNEL;
+        final String chName = (channelName != null && !channelName.isEmpty()) ? channelName : "General";
+        final int androidImp;
+        switch (importance) {
+            case 1: androidImp = NotificationManager.IMPORTANCE_MIN; break;
+            case 2: androidImp = NotificationManager.IMPORTANCE_LOW; break;
+            case 3: androidImp = NotificationManager.IMPORTANCE_HIGH; break;
+            default: androidImp = NotificationManager.IMPORTANCE_DEFAULT; break;
         }
-        Notification n = new Notification.Builder(act, chId)
-                .setSmallIcon(android.R.drawable.ic_dialog_info)
-                .setContentTitle(title != null ? title : "")
-                .setContentText(body != null ? body : "")
-                .setAutoCancel(true)
-                .build();
-        nm.notify(id, n);
+        Runnable post = () -> {
+            NotificationManager nm = (NotificationManager) appCtx.getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm == null) return;
+            if (nm.getNotificationChannel(chId) == null) {
+                NotificationChannel ch = new NotificationChannel(chId, chName, androidImp);
+                nm.createNotificationChannel(ch);
+            }
+            Intent tap = (deepLinkUri != null && !deepLinkUri.isEmpty())
+                    ? new Intent(Intent.ACTION_VIEW, Uri.parse(deepLinkUri), appCtx, actCls)
+                    : new Intent(appCtx, actCls);
+            tap.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+            PendingIntent pi = PendingIntent.getActivity(
+                    appCtx, id, tap, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+
+            Notification.Builder b = new Notification.Builder(appCtx, chId)
+                    .setSmallIcon(android.R.drawable.ic_dialog_info)
+                    .setContentTitle(title != null ? title : "")
+                    .setContentText(body != null ? body : "")
+                    .setContentIntent(pi)
+                    .setAutoCancel(true);
+            if (groupKey != null && !groupKey.isEmpty()) {
+                b.setGroup(groupKey);
+            }
+            nm.notify(id, b.build());
+        };
+        if (delayMs > 0L) {
+            new Handler(Looper.getMainLooper()).postDelayed(post, delayMs);
+        } else {
+            post.run();
+        }
         return true;
     }
 

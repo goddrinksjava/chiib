@@ -4,6 +4,7 @@ import android.content.Context;
 import android.graphics.PixelFormat;
 import android.graphics.Rect;
 import android.os.Build;
+import android.os.Bundle;
 import android.text.Editable;
 import android.text.InputType;
 import android.text.Selection;
@@ -14,6 +15,10 @@ import android.view.MotionEvent;
 import android.view.Surface;
 import android.view.SurfaceHolder;
 import android.view.SurfaceView;
+import android.view.accessibility.AccessibilityEvent;
+import android.view.accessibility.AccessibilityManager;
+import android.view.accessibility.AccessibilityNodeInfo;
+import android.view.accessibility.AccessibilityNodeProvider;
 import android.view.inputmethod.BaseInputConnection;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
@@ -38,6 +43,15 @@ public class ChiibView extends SurfaceView implements SurfaceHolder.Callback2 {
     private static native void nativeOnDeleteSurrounding(int beforeBytes, int afterBytes);
     private static native void nativeOnImeAction(int action);
     private static native void nativeOnKeyEvent(int keyCode, int action, int unicodeChar);
+    private static native int nativeA11yNodeCount();
+    private static native int[] nativeA11yChildren(int parentId);
+    private static native int[] nativeA11yNodeMeta(int virtualViewId);
+    private static native String[] nativeA11yNodeStrings(int virtualViewId);
+    private static native int nativeA11yHitTest(float x, float y);
+    private static native boolean nativeA11yPerformAction(int virtualViewId, int action, String arg);
+
+    private ChiibA11yProvider a11yProvider;
+    private int hoveredVirtualId = AccessibilityNodeProvider.HOST_VIEW_ID;
 
     private static final Object COMPOSING_SPAN = new Object();
 
@@ -605,5 +619,219 @@ public class ChiibView extends SurfaceView implements SurfaceHolder.Callback2 {
             n += cp < 0x80 ? 1 : cp < 0x800 ? 2 : cp < 0x10000 ? 3 : 4;
         }
         return n;
+    }
+
+    @Override
+    public AccessibilityNodeProvider getAccessibilityNodeProvider() {
+        if (a11yProvider == null) {
+            a11yProvider = new ChiibA11yProvider();
+        }
+        return a11yProvider;
+    }
+
+    @Override
+    protected boolean dispatchHoverEvent(MotionEvent event) {
+        AccessibilityManager am = (AccessibilityManager) getContext().getSystemService(Context.ACCESSIBILITY_SERVICE);
+        if (am == null || !am.isTouchExplorationEnabled()) {
+            return super.dispatchHoverEvent(event);
+        }
+        int action = event.getActionMasked();
+        if (action == MotionEvent.ACTION_HOVER_ENTER || action == MotionEvent.ACTION_HOVER_MOVE) {
+            int hit = nativeA11yHitTest(event.getX(), event.getY());
+            updateHoveredVirtualView(hit);
+            return true;
+        } else if (action == MotionEvent.ACTION_HOVER_EXIT) {
+            updateHoveredVirtualView(AccessibilityNodeProvider.HOST_VIEW_ID);
+            return true;
+        }
+        return super.dispatchHoverEvent(event);
+    }
+
+    private void updateHoveredVirtualView(int nextId) {
+        if (hoveredVirtualId == nextId) {
+            return;
+        }
+        int prevId = hoveredVirtualId;
+        hoveredVirtualId = nextId;
+        if (nextId != AccessibilityNodeProvider.HOST_VIEW_ID) {
+            sendVirtualA11yEvent(nextId, AccessibilityEvent.TYPE_VIEW_HOVER_ENTER);
+        }
+        if (prevId != AccessibilityNodeProvider.HOST_VIEW_ID) {
+            sendVirtualA11yEvent(prevId, AccessibilityEvent.TYPE_VIEW_HOVER_EXIT);
+        }
+    }
+
+    private void sendVirtualA11yEvent(int virtualViewId, int eventType) {
+        if (getParent() == null) {
+            return;
+        }
+        AccessibilityEvent ev = AccessibilityEvent.obtain(eventType);
+        ev.setPackageName(getContext().getPackageName());
+        ev.setSource(this, virtualViewId);
+        getParent().requestSendAccessibilityEvent(this, ev);
+    }
+
+    private final class ChiibA11yProvider extends AccessibilityNodeProvider {
+        private int a11yFocusedId = AccessibilityNodeProvider.HOST_VIEW_ID;
+
+        @Override
+        public AccessibilityNodeInfo createAccessibilityNodeInfo(int virtualViewId) {
+            if (virtualViewId == HOST_VIEW_ID) {
+                AccessibilityNodeInfo info = AccessibilityNodeInfo.obtain(ChiibView.this);
+                onInitializeAccessibilityNodeInfo(info);
+                int[] roots = nativeA11yChildren(HOST_VIEW_ID);
+                if (roots != null) {
+                    for (int id : roots) {
+                        info.addChild(ChiibView.this, id);
+                    }
+                }
+                return info;
+            }
+            int[] meta = nativeA11yNodeMeta(virtualViewId);
+            if (meta == null || meta.length < 7) {
+                return null;
+            }
+            String[] strs = nativeA11yNodeStrings(virtualViewId);
+            String label = (strs != null && strs.length > 0) ? strs[0] : null;
+            String value = (strs != null && strs.length > 1) ? strs[1] : null;
+            String desc  = (strs != null && strs.length > 2) ? strs[2] : null;
+
+            int parentIdx = meta[0];
+            int role      = meta[1];
+            int states    = meta[2];
+            int left      = meta[3];
+            int top       = meta[4];
+            int right     = meta[5];
+            int bottom    = meta[6];
+
+            boolean focused  = (states & (1 << 0)) != 0;
+            boolean disabled = (states & (1 << 1)) != 0;
+            boolean checked  = (states & (1 << 2)) != 0;
+            boolean selected = (states & (1 << 4)) != 0;
+            boolean readOnly = (states & (1 << 6)) != 0;
+
+            AccessibilityNodeInfo info = AccessibilityNodeInfo.obtain(ChiibView.this, virtualViewId);
+            info.setPackageName(getContext().getPackageName());
+            info.setClassName(roleToClassName(role));
+            info.setParent(ChiibView.this, parentIdx >= 0 ? parentIdx : HOST_VIEW_ID);
+            info.setEnabled(!disabled);
+            info.setFocusable(!disabled);
+            info.setFocused(focused);
+            info.setSelected(selected);
+            info.setVisibleToUser(right > left && bottom > top);
+
+            Rect parentRect = new Rect(left, top, right, bottom);
+            info.setBoundsInParent(parentRect);
+            int[] loc = new int[2];
+            getLocationOnScreen(loc);
+            info.setBoundsInScreen(new Rect(
+                    left + loc[0], top + loc[1], right + loc[0], bottom + loc[1]));
+
+            boolean editable = (role == 6 || role == 7); // Text_Input, Text_Area
+            info.setEditable(editable && !readOnly);
+            if (editable) {
+                if (value != null) info.setText(value);
+                if (label != null) info.setHintText(label);
+                if (desc != null) info.setContentDescription(desc);
+                if (!disabled && !readOnly) {
+                    info.addAction(AccessibilityNodeInfo.ACTION_SET_TEXT);
+                }
+            } else {
+                if (label != null && !label.isEmpty()) {
+                    info.setText(label);
+                } else if (value != null && !value.isEmpty()) {
+                    info.setText(value);
+                }
+                if (desc != null && !desc.isEmpty()) {
+                    info.setContentDescription(desc);
+                }
+            }
+
+            boolean checkable = (role == 4 || role == 5); // Check_Box, Radio
+            info.setCheckable(checkable);
+            if (checkable) {
+                info.setChecked(checked);
+            }
+
+            boolean clickable = !disabled && (role == 3 || role == 4 || role == 5
+                    || role == 6 || role == 7 || role == 10 || role == 12
+                    || role == 16 || role == 21);
+            info.setClickable(clickable);
+            if (clickable) {
+                info.addAction(AccessibilityNodeInfo.ACTION_CLICK);
+            }
+
+            boolean scrollable = !disabled && (role == 9 || role == 18 || role == 19 || role == 20);
+            info.setScrollable(scrollable);
+            if (scrollable) {
+                info.addAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD);
+                info.addAction(AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD);
+            }
+
+            if (a11yFocusedId == virtualViewId) {
+                info.setAccessibilityFocused(true);
+                info.addAction(AccessibilityNodeInfo.ACTION_CLEAR_ACCESSIBILITY_FOCUS);
+            } else {
+                info.setAccessibilityFocused(false);
+                info.addAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS);
+            }
+
+            int[] kids = nativeA11yChildren(virtualViewId);
+            if (kids != null) {
+                for (int cid : kids) {
+                    info.addChild(ChiibView.this, cid);
+                }
+            }
+            return info;
+        }
+
+        @Override
+        public boolean performAction(int virtualViewId, int action, Bundle arguments) {
+            if (virtualViewId == HOST_VIEW_ID) {
+                return ChiibView.this.performAccessibilityAction(action, arguments);
+            }
+            if (action == AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS) {
+                if (a11yFocusedId != virtualViewId) {
+                    a11yFocusedId = virtualViewId;
+                    sendVirtualA11yEvent(virtualViewId, AccessibilityEvent.TYPE_VIEW_ACCESSIBILITY_FOCUSED);
+                    return true;
+                }
+                return false;
+            }
+            if (action == AccessibilityNodeInfo.ACTION_CLEAR_ACCESSIBILITY_FOCUS) {
+                if (a11yFocusedId == virtualViewId) {
+                    a11yFocusedId = HOST_VIEW_ID;
+                    sendVirtualA11yEvent(virtualViewId, AccessibilityEvent.TYPE_VIEW_ACCESSIBILITY_FOCUS_CLEARED);
+                    return true;
+                }
+                return false;
+            }
+            String arg = null;
+            if (action == AccessibilityNodeInfo.ACTION_SET_TEXT && arguments != null) {
+                CharSequence cs = arguments.getCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE);
+                if (cs != null) arg = cs.toString();
+            }
+            boolean ok = nativeA11yPerformAction(virtualViewId, action, arg);
+            if (ok && action == AccessibilityNodeInfo.ACTION_CLICK) {
+                sendVirtualA11yEvent(virtualViewId, AccessibilityEvent.TYPE_VIEW_CLICKED);
+            }
+            return ok;
+        }
+
+        private String roleToClassName(int role) {
+            switch (role) {
+                case 3:  return "android.widget.Button";
+                case 4:  return "android.widget.CheckBox";
+                case 5:  return "android.widget.RadioButton";
+                case 6:
+                case 7:  return "android.widget.EditText";
+                case 8:  return "android.widget.TextView";
+                case 9:  return "android.widget.ListView";
+                case 14: return "android.widget.SeekBar";
+                case 15: return "android.widget.ProgressBar";
+                case 20: return "android.widget.ScrollView";
+                default: return "android.view.View";
+            }
+        }
     }
 }

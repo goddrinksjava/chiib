@@ -4,13 +4,25 @@ import "core:mem"
 import "core:os"
 import plug "chiib:plugin"
 
+// Notification_Importance maps to Android NotificationManager importance levels.
+Notification_Importance :: enum u8 {
+	Default,
+	Min,
+	Low,
+	High,
+}
+
 // Notification_Spec describes a local system notification.
 Notification_Spec :: struct {
-	id:         string,
-	title:      string,
-	body:       string,
-	channel_id: string,
-	delay_ms:   i64,
+	id:           string,
+	title:        string,
+	body:         string,
+	channel_id:   string,
+	channel_name: string,
+	importance:   Notification_Importance,
+	deep_link:    string, // optional URI delivered to the app when tapped
+	group:        string, // optional notification group key
+	delay_ms:     i64,
 }
 
 // notification_show displays a local notification after verifying the
@@ -49,6 +61,17 @@ register_notifications :: proc(reg: ^plug.Registry, h: ^Host) {
 		spec.title, _ = arg_str(args, "title")
 		spec.body, _ = arg_str(args, "body")
 		spec.channel_id, _ = arg_str(args, "channel_id")
+		spec.channel_name, _ = arg_str(args, "channel_name")
+		if imp, ok := arg_str(args, "importance"); ok {
+			switch imp {
+			case "min":  spec.importance = .Min
+			case "low":  spec.importance = .Low
+			case "high": spec.importance = .High
+			case:        spec.importance = .Default
+			}
+		}
+		spec.deep_link, _ = arg_str(args, "deep_link")
+		spec.group, _ = arg_str(args, "group")
 		spec.delay_ms = arg_i64(args, "delay_ms")
 		return true, notification_show(cast(^Host)user, spec)
 	}, h)

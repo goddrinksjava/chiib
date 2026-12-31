@@ -1,5 +1,6 @@
 package app
 
+import "core:mem"
 import "core:testing"
 import sh "chiib:shell"
 import ui "chiib:ui"
@@ -141,4 +142,43 @@ test_app_hotkeys_compose_shell_hook :: proc(t: ^testing.T) {
 	testing.expect(t, remove_hotkey(&a, id))
 	testing.expect_value(t, len(s.frame_hook.hotkeys), 0)
 	testing.expect(t, !remove_hotkey(&a, id))
+}
+
+@(test)
+test_app_deep_link_and_state_restoration :: proc(t: ^testing.T) {
+	a: Context
+	init(&a)
+	defer shutdown(&a)
+
+	got_uri: string
+	on_deep_link(&a, proc(a: ^Context, uri: string, user: rawptr) {
+		_ = a
+		(cast(^string)user)^ = uri
+	}, &got_uri)
+	deep_link_trampoline("chiib://topic/42", &a)
+	testing.expect_value(t, got_uri, "chiib://topic/42")
+
+	saved_val: u32 = 12345
+	restored_val: u32 = 0
+	on_save_state(&a, proc(a: ^Context, user: rawptr, al: mem.Allocator) -> []u8 {
+		_ = a
+		v := (cast(^u32)user)^
+		b := make([]u8, 4, al)
+		b[0] = u8(v & 0xFF)
+		b[1] = u8((v >> 8) & 0xFF)
+		b[2] = u8((v >> 16) & 0xFF)
+		b[3] = u8((v >> 24) & 0xFF)
+		return b
+	}, &saved_val)
+	on_restore_state(&a, proc(a: ^Context, data: []u8, user: rawptr) {
+		_ = a
+		if len(data) == 4 {
+			(cast(^u32)user)^ = u32(data[0]) | (u32(data[1]) << 8) | (u32(data[2]) << 16) | (u32(data[3]) << 24)
+		}
+	}, &restored_val)
+
+	blob := save_state_trampoline(&a, context.temp_allocator)
+	testing.expect_value(t, len(blob), 4)
+	restore_state_trampoline(blob, &a)
+	testing.expect_value(t, restored_val, u32(12345))
 }

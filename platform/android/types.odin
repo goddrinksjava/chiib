@@ -4,6 +4,7 @@ package androidhost
 // No foreign calls, no NDK headers: this file compiles and unit-tests on
 // every host. Android constants mirror the public Java / NDK integer values.
 
+import "core:mem"
 import ui "chiib:ui"
 
 ANDROID_KEYCODE_UNKNOWN :: i32(0)
@@ -277,17 +278,36 @@ Init_Proc :: #type proc(state: rawptr)
 // Deinit_Proc releases app-owned state on host teardown.
 Deinit_Proc :: #type proc(state: rawptr)
 
+// MAX_SAVED_STATE_BYTES caps `onSaveInstanceState` payloads so apps never
+// trigger Android's Binder TransactionTooLargeException.
+MAX_SAVED_STATE_BYTES :: 64 * 1024
+
+// Deep_Link_Proc receives a launch or onNewIntent URI string on the Android UI
+// thread. `uri` is borrowed for the duration of the callback.
+Deep_Link_Proc :: #type proc(uri: string, state: rawptr)
+
+// Save_State_Proc serializes small transient UI state (<= 64 KB) synchronously
+// during `onSaveInstanceState` using `allocator`. Return nil to skip saving.
+Save_State_Proc :: #type proc(state: rawptr, allocator: mem.Allocator) -> []u8
+
+// Restore_State_Proc restores transient UI state previously returned by
+// `Save_State_Proc` after process death. `data` is borrowed for the callback.
+Restore_State_Proc :: #type proc(data: []u8, state: rawptr)
+
 // App holds the Odin callbacks registered by an Android example.
 App :: struct {
-	build:     Build_Proc,
-	init:      Init_Proc,
-	deinit:    Deinit_Proc,
-	on_pause:  Lifecycle_Proc,
-	on_resume: Lifecycle_Proc,
-	on_surface_destroyed: Lifecycle_Proc,
+	build:                    Build_Proc,
+	init:                     Init_Proc,
+	deinit:                   Deinit_Proc,
+	on_pause:                 Lifecycle_Proc,
+	on_resume:                Lifecycle_Proc,
+	on_surface_destroyed:     Lifecycle_Proc,
 	on_configuration_changed: Lifecycle_Proc,
-	state:     rawptr,
-	opaque_surface: bool, // opt out of the default translucent main SurfaceView
+	on_deep_link:             Deep_Link_Proc,
+	on_save_state:            Save_State_Proc,
+	on_restore_state:         Restore_State_Proc,
+	state:                    rawptr,
+	opaque_surface:           bool, // opt out of the default translucent main SurfaceView
 }
 
 @(private = "file")
@@ -300,12 +320,19 @@ android_register_app :: proc "contextless" (
 	state: rawptr = nil, on_pause: Lifecycle_Proc = nil, on_resume: Lifecycle_Proc = nil,
 	on_surface_destroyed: Lifecycle_Proc = nil, opaque_surface: bool = false,
 	on_configuration_changed: Lifecycle_Proc = nil,
+	on_deep_link: Deep_Link_Proc = nil,
+	on_save_state: Save_State_Proc = nil,
+	on_restore_state: Restore_State_Proc = nil,
 ) {
 	g_app = App{
 		build = build, init = init, deinit = deinit,
 		on_pause = on_pause, on_resume = on_resume,
 		on_surface_destroyed = on_surface_destroyed,
-		on_configuration_changed = on_configuration_changed, state = state,
+		on_configuration_changed = on_configuration_changed,
+		on_deep_link = on_deep_link,
+		on_save_state = on_save_state,
+		on_restore_state = on_restore_state,
+		state = state,
 		opaque_surface = opaque_surface,
 	}
 }
@@ -342,7 +369,11 @@ Android_Host_Hooks :: struct {
 	destroy:           proc(user: rawptr),
 	trim:              proc(user: rawptr, level: i32),
 	configuration_changed: proc(user: rawptr),
-	wake:              proc(user: rawptr),
+	deep_link:             proc(user: rawptr, uri: string),
+	save_state:            proc(user: rawptr, allocator: mem.Allocator) -> []u8,
+	restore_state:         proc(user: rawptr, data: []u8),
+	a11y_ctx:              proc(user: rawptr) -> ^ui.Context,
+	wake:                  proc(user: rawptr),
 }
 
 @(private = "file")

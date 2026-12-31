@@ -22,6 +22,16 @@ open_url :: proc(h: ^Host, url: string) -> plug.Error {
 	return plug.Error{kind = .Unsupported_Platform, message = "open_url unavailable on this host"}
 }
 
+// open_app_settings opens the OS settings page for this application
+// (Android `ACTION_APPLICATION_DETAILS_SETTINGS`, future iOS
+// `UIApplication.openSettingsURLString`).
+open_app_settings :: proc(h: ^Host) -> plug.Error {
+	if h != nil && h.hooks.open_app_settings != nil {
+		return h.hooks.open_app_settings(h.hooks.user)
+	}
+	return plug.Error{kind = .Unsupported_Platform, message = "open_app_settings unavailable on this host"}
+}
+
 @(private)
 register_launcher :: proc(reg: ^plug.Registry, h: ^Host) {
 	plug.register_method(reg, "launcher", "open_url", proc(args: plug.Value, user: rawptr, al: mem.Allocator) -> (plug.Value, plug.Error) {
@@ -29,5 +39,9 @@ register_launcher :: proc(reg: ^plug.Registry, h: ^Host) {
 		if !ok { u, ok = arg_str(args, "url") }
 		if !ok { return nil, plug.Error{kind = .Invalid_Args, message = "url required"} }
 		return true, open_url(cast(^Host)user, u)
+	}, h)
+	plug.register_method(reg, "launcher", "open_app_settings", proc(args: plug.Value, user: rawptr, al: mem.Allocator) -> (plug.Value, plug.Error) {
+		_, _ = args, al
+		return true, open_app_settings(cast(^Host)user)
 	}, h)
 }

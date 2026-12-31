@@ -23,7 +23,25 @@ install :: proc(a: ^app.Context, cfg: Host_Config = {}) -> ^Host {
 	if a == nil { return nil }
 	if existing := app.service_get(a, Host); existing != nil { return existing }
 	h := new(Host, a.allocator)
-	host_init(h, cfg, a.allocator)
+	c := cfg
+	def := default_hooks()
+	if c.hooks.clipboard_get == nil { c.hooks.clipboard_get = def.clipboard_get }
+	if c.hooks.clipboard_set == nil { c.hooks.clipboard_set = def.clipboard_set }
+	if c.hooks.open_url == nil { c.hooks.open_url = def.open_url }
+	if c.hooks.open_app_settings == nil { c.hooks.open_app_settings = def.open_app_settings }
+	if c.hooks.share_text == nil { c.hooks.share_text = def.share_text }
+	if c.hooks.start_activity == nil { c.hooks.start_activity = def.start_activity }
+	if c.hooks.permission_check == nil { c.hooks.permission_check = def.permission_check }
+	if c.hooks.permission_request == nil { c.hooks.permission_request = def.permission_request }
+	if c.hooks.haptics_impact == nil { c.hooks.haptics_impact = def.haptics_impact }
+	if c.hooks.haptics_vibrate == nil { c.hooks.haptics_vibrate = def.haptics_vibrate }
+	if c.hooks.notification_show == nil { c.hooks.notification_show = def.notification_show }
+	if c.hooks.notification_cancel == nil { c.hooks.notification_cancel = def.notification_cancel }
+	if c.hooks.secure_get == nil { c.hooks.secure_get = def.secure_get }
+	if c.hooks.secure_set == nil { c.hooks.secure_set = def.secure_set }
+	if c.hooks.secure_delete == nil { c.hooks.secure_delete = def.secure_delete }
+	if c.hooks.device_info == nil { c.hooks.device_info = def.device_info }
+	host_init(h, c, a.allocator)
 	app.service_set(a, h)
 	if reg := plug.registry(a); reg != nil {
 		register_all(reg, h)

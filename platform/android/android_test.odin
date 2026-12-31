@@ -155,3 +155,49 @@ test_android_monet_resource_map :: proc(t: ^testing.T) {
 	testing.expect(t, MONET_DARK_RESOURCES[0] == "system_primary_dark", "dark primary resource")
 	testing.expect(t, MONET_LIGHT_RESOURCES[30] == "system_primary_fixed", "fixed role has no light suffix")
 }
+
+@(test)
+test_a11y_tree_hit_test_and_actions :: proc(t: ^testing.T) {
+	ctx: ui.Context
+	ui.init(&ctx, context.allocator)
+	defer ui.destroy_context(&ctx)
+
+	ui.begin_frame(&ctx, {400, 300}, 1, 0)
+	if ui.column_scope(&ctx, ui.Options{
+		key = ui.key(&ctx, "root"),
+		width = ui.fill(), height = ui.fill(),
+		sem = ui.Sem_Opts{role = .Panel, label = "Root"},
+	}) {
+		_ = ui.box(&ctx, ui.Options{
+			key = ui.key(&ctx, "btn"),
+			width = ui.fixed(100), height = ui.fixed(40),
+			sem = ui.Sem_Opts{role = .Button, label = "Save"},
+		})
+		_ = ui.box(&ctx, ui.Options{
+			key = ui.key(&ctx, "input"),
+			width = ui.fixed(200), height = ui.fixed(40),
+			sem = ui.Sem_Opts{role = .Text_Input, label = "Search"},
+		})
+	}
+	ui.end_frame(&ctx)
+
+	roots := a11y_children(&ctx, A11Y_HOST_VIEW_ID)
+	defer delete(roots)
+	testing.expect_value(t, len(roots), 1)
+	testing.expect_value(t, roots[0], i32(0))
+
+	kids := a11y_children(&ctx, 0)
+	defer delete(kids)
+	testing.expect_value(t, len(kids), 2)
+
+	// Hit test inside button (0..100, 0..40) returns button index 1 (deepest).
+	testing.expect_value(t, a11y_hit_test(&ctx, 50, 20), i32(1))
+	// Hit test inside input (0..200, 40..80) returns input index 2.
+	testing.expect_value(t, a11y_hit_test(&ctx, 50, 60), i32(2))
+
+	// Actions queue sem_actions / events on ctx.
+	testing.expect(t, a11y_perform_action(&ctx, 1, .Click))
+	testing.expect(t, a11y_perform_action(&ctx, 2, .Set_Text, "hello"))
+	testing.expect(t, a11y_perform_action(&ctx, 0, .Scroll_Forward))
+	testing.expect(t, !a11y_perform_action(&ctx, 99, .Click))
+}

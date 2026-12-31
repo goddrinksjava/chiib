@@ -22,10 +22,10 @@ import sysa "core:sys/android"
 import plat "chiib:platform"
 import ui "chiib:ui"
 
-@(private = "file")
+@(private = "package")
 g_env: ^sysa.JNIEnv
 
-@(private = "file")
+@(private = "package")
 g_activity: sysa.jobject
 
 @(private = "file")
@@ -132,7 +132,7 @@ android_log_error :: proc(msg: string) {
 	jni_log(.ERROR, msg)
 }
 
-@(private = "file")
+@(private = "package")
 jni_clear_exception :: proc(env: ^sysa.JNIEnv, what: string) {
 	if env == nil { return }
 	if env->ExceptionCheck() != sysa.JNI_FALSE {
@@ -146,7 +146,7 @@ jni_clear_exception :: proc(env: ^sysa.JNIEnv, what: string) {
 
 // jni_get_string_alloc converts a Java String via UTF-16 to UTF-8 bytes
 // allocated with `allocator` (caller frees with the same allocator).
-@(private = "file")
+@(private = "package")
 jni_get_string_alloc :: proc(env: ^sysa.JNIEnv, jstr: sysa.jstring, allocator := context.allocator) -> (text: string, ok: bool) {
 	if jstr == nil { return "", true }
 	n := int(env->GetStringLength(jstr))
@@ -170,7 +170,7 @@ jni_get_string_alloc :: proc(env: ^sysa.JNIEnv, jstr: sysa.jstring, allocator :=
 	return string(buf[:written]), true
 }
 
-@(private = "file")
+@(private = "package")
 jni_new_string :: proc(env: ^sysa.JNIEnv, text: string) -> sysa.jstring {
 	if env == nil { return nil }
 	units_count := utf8_utf16_units(text)
@@ -941,5 +941,70 @@ Java_org_chiib_ChiibView_nativeOnKeyEvent :: proc "c" (
 	if ch >= 0x20 && ch != 0x7F {
 		enc, n := utf8.encode_rune(ch)
 		jni_emit_event(ui.Event{kind = .Text, text = string(enc[:n])})
+	}
+}
+
+@(export)
+Java_org_chiib_ChiibActivity_nativeOnDeepLink :: proc "c" (
+	env: ^sysa.JNIEnv, clazz: sysa.jclass, juri: sysa.jstring,
+) {
+	context = runtime.default_context()
+	_ = clazz
+	if env == nil || juri == nil { return }
+	uri, ok := jni_get_string_alloc(env, juri, context.temp_allocator)
+	if !ok || len(uri) == 0 { return }
+	hooks := android_hooks()
+	if hooks.deep_link != nil {
+		hooks.deep_link(hooks.user, uri)
+	}
+}
+
+@(export)
+Java_org_chiib_ChiibActivity_nativeOnSaveState :: proc "c" (
+	env: ^sysa.JNIEnv, clazz: sysa.jclass,
+) -> sysa.jbyteArray {
+	context = runtime.default_context()
+	_ = clazz
+	if env == nil { return nil }
+	hooks := android_hooks()
+	if hooks.save_state == nil { return nil }
+	data := hooks.save_state(hooks.user, context.temp_allocator)
+	if len(data) == 0 { return nil }
+	if len(data) > MAX_SAVED_STATE_BYTES {
+		android_log_warn("nativeOnSaveState: payload exceeded 64 KB cap; dropped")
+		return nil
+	}
+	arr := env->NewByteArray(sysa.jsize(len(data)))
+	if arr == nil || env->ExceptionCheck() != sysa.JNI_FALSE {
+		jni_clear_exception(env, "NewByteArray(save_state)")
+		return nil
+	}
+	env->SetByteArrayRegion(arr, 0, sysa.jsize(len(data)), cast([^]sysa.jbyte)raw_data(data))
+	if env->ExceptionCheck() != sysa.JNI_FALSE {
+		jni_clear_exception(env, "SetByteArrayRegion(save_state)")
+		env->DeleteLocalRef(arr)
+		return nil
+	}
+	return arr
+}
+
+@(export)
+Java_org_chiib_ChiibActivity_nativeOnRestoreState :: proc "c" (
+	env: ^sysa.JNIEnv, clazz: sysa.jclass, jdata: sysa.jbyteArray,
+) {
+	context = runtime.default_context()
+	_ = clazz
+	if env == nil || jdata == nil { return }
+	n := int(env->GetArrayLength(jdata))
+	if n <= 0 || n > MAX_SAVED_STATE_BYTES { return }
+	buf := make([]u8, n, context.temp_allocator)
+	env->GetByteArrayRegion(jdata, 0, sysa.jsize(n), cast([^]sysa.jbyte)raw_data(buf))
+	if env->ExceptionCheck() != sysa.JNI_FALSE {
+		jni_clear_exception(env, "GetByteArrayRegion(restore_state)")
+		return
+	}
+	hooks := android_hooks()
+	if hooks.restore_state != nil {
+		hooks.restore_state(hooks.user, buf)
 	}
 }

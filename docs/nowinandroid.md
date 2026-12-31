@@ -219,22 +219,20 @@ the UI/runtime side. The real gaps are below.
    callback. For full NiA offline-first sync you need a scheduler/worker service
    and a network monitor.
 
-3. **Android capability wiring and notifications**
-   `chiib:capabilities` defines hooks for notifications/share/haptics/
-   permissions/intents/etc., but `chiib:shell` does not install Android hooks
-   into `ChiibBridge`/JNI yet, so most return fallback/`Unsupported_Platform`
-   unless the app wires them. The Java bridge also lacks NiA notification
-   behavior: notification channels/importance, tap `PendingIntent` → deep
-   link, grouping, background posting with app context, and `delay_ms`
-   handling. Default manifest also lacks `INTERNET` / `POST_NOTIFICATIONS` (can
-   be added via custom manifest).
+3. **Android capability wiring and notifications** *(covered)*
+   `platform/android/bridge_jni.odin` wraps `org.chiib.ChiibBridge` static JNI
+   methods and `capabilities.default_hooks()` / `capabilities.install`
+   automatically installs them on Android (clipboard, open_url, share,
+   intents, permissions, haptics, notifications, device_info, secure_storage).
+   `Notification_Spec` and `ChiibBridge.showNotification` support custom
+   channel name/importance, tap `PendingIntent` → deep-link URI, notification
+   grouping, and `delay_ms` scheduling.
 
-4. **Deep links / intent delivery**
-   You can declare intent filters in a custom manifest, but `ChiibActivity`
-   never reads the launch `Intent` or implements `onNewIntent`, so URIs are
-   never passed to native. There is also no route/URI matcher or deep-link
-   table (app-level mapping from URL to typed view + back anchor is sufficient;
-   no framework router).
+4. **Deep links / intent delivery** *(covered)*
+   `ChiibActivity` reads `getIntent().getDataString()` on launch and overrides
+   `onNewIntent`, forwarding URIs across JNI (`nativeOnDeepLink`) to
+   `Android_App_Config.on_deep_link` and `app.on_deep_link` /
+   `app.deep_link_trampoline`. Apps map URIs directly to typed `View`s.
 
 5. **Adaptive layout beyond basics** *(covered)*
    `adaptive_scaffold_scope` (with arbitrary widgets in `adaptive_nav_scope` /
@@ -250,17 +248,19 @@ the UI/runtime side. The real gaps are below.
    `use_http` (`http.Client` dispatcher + `on_wake`) and `use_storage`
    (`storage.Store`).
 
-7. **Process-death state restoration**
-   Rotation/config changes are handled in-place, and prefs can be persisted
-   manually via `storage`, but `ChiibActivity` has no `onSaveInstanceState`/
-   Bundle handoff or framework saved-state helper. View state, onboarding
-   state, theme, etc. are lost if the process is killed unless manually
-   persisted and restored.
+7. **Process-death state restoration** *(covered)*
+   `ChiibActivity` implements `onSaveInstanceState(Bundle)` (with a 64 KB
+   Binder cap) and restores `savedInstanceState` in `onCreate`, bridging an
+   opaque `[]u8` blob through JNI (`nativeOnSaveState`/`nativeOnRestoreState`)
+   to `Android_App_Config.on_save_state`/`on_restore_state` and
+   `app.on_save_state`/`app.on_restore_state`.
 
-8. **Android accessibility**
-   `ui.sem` emits semantic roles/states/actions (and desktop Wayland has
-   AT-SPI2), but `ChiibView` has no `AccessibilityNodeProvider`/delegate bridge,
-   so TalkBack cannot inspect or drive the app.
+8. **Android accessibility** *(covered)*
+   `ChiibView` implements `AccessibilityNodeProvider` (`ChiibA11yProvider`)
+   and TalkBack explore-by-touch hover hit-testing over `ui.sem` via
+   `platform/android/a11y.odin` + `a11y_jni.odin`, supporting roles, states,
+   screen bounds, and `ACTION_CLICK` / `ACTION_FOCUS` / `ACTION_SCROLL_*` /
+   `ACTION_SET_TEXT`.
 
 9. **APK resources, icon, splash, localization**
    `dev/android_apk.odin` links the manifest with `aapt2` but compiles/packages

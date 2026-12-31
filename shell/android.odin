@@ -28,18 +28,22 @@ Android_App_Config :: struct {
 	deinit:    and.Deinit_Proc,
 	on_pause:  and.Lifecycle_Proc,
 	on_resume: and.Lifecycle_Proc,
-	on_surface_destroyed: and.Lifecycle_Proc,
+	on_surface_destroyed:     and.Lifecycle_Proc,
 	on_configuration_changed: and.Lifecycle_Proc,
-	state:     rawptr,
-	opaque_surface: bool,
+	on_deep_link:             and.Deep_Link_Proc,
+	on_save_state:            and.Save_State_Proc,
+	on_restore_state:         and.Restore_State_Proc,
+	state:                    rawptr,
+	opaque_surface:           bool,
 }
 
 // android_register_app_config registers the app callback table including
-// optional on_pause/on_resume lifecycle hooks and surface format policy.
+// optional on_pause/on_resume lifecycle hooks, deep-link/state-restoration
+// callbacks, and surface format policy.
 android_register_app_config :: proc "contextless" (cfg: Android_App_Config) {
 	and.android_register_app(cfg.build, cfg.init, cfg.deinit, cfg.state,
 		cfg.on_pause, cfg.on_resume, cfg.on_surface_destroyed, cfg.opaque_surface,
-		cfg.on_configuration_changed)
+		cfg.on_configuration_changed, cfg.on_deep_link, cfg.on_save_state, cfg.on_restore_state)
 }
 
 // shell_handle returns a thread-safe wake handle for worker threads.
@@ -74,8 +78,11 @@ Android_Host_State :: struct {
 	app_deinit:           and.Deinit_Proc,
 	app_pause:            and.Lifecycle_Proc,
 	app_resume:           and.Lifecycle_Proc,
-	app_surface_destroyed: and.Lifecycle_Proc,
+	app_surface_destroyed:     and.Lifecycle_Proc,
 	app_configuration_changed: and.Lifecycle_Proc,
+	app_deep_link:             and.Deep_Link_Proc,
+	app_save_state:            and.Save_State_Proc,
+	app_restore_state:         and.Restore_State_Proc,
 	resumed:              bool,
 	initialized:          bool,
 	insets:               plat.Safe_Insets,
@@ -335,6 +342,9 @@ host_create :: proc(user: rawptr) -> bool {
 	host.app_resume = app.on_resume
 	host.app_surface_destroyed = app.on_surface_destroyed
 	host.app_configuration_changed = app.on_configuration_changed
+	host.app_deep_link = app.on_deep_link
+	host.app_save_state = app.on_save_state
+	host.app_restore_state = app.on_restore_state
 	host.resumed = false
 	if app.init != nil { app.init(app.state) }
 	host.initialized = true
@@ -724,6 +734,9 @@ host_destroy :: proc(user: rawptr) {
 	host.app_resume = nil
 	host.app_surface_destroyed = nil
 	host.app_configuration_changed = nil
+	host.app_deep_link = nil
+	host.app_save_state = nil
+	host.app_restore_state = nil
 	host.app_deinit = nil
 	host.entry = nil
 	shell_android_deinit(&host.shell)
@@ -762,6 +775,53 @@ host_trim :: proc(user: rawptr, level: i32) {
 	}
 }
 
+@(private = "file")
+host_deep_link :: proc(user: rawptr, uri: string) {
+	_ = user
+	host := &g_android_host
+	context.logger = host_logger(host)
+	if !host.initialized { return }
+	if host.app_deep_link != nil {
+		host.app_deep_link(uri, host.app_state)
+	}
+	if host.entry != nil && host.entry.surface_attached {
+		host.entry.sched.dirty = true
+	}
+	and.android_activity_schedule_frame(0)
+}
+
+@(private = "file")
+host_save_state :: proc(user: rawptr, allocator: mem.Allocator) -> []u8 {
+	_ = user
+	host := &g_android_host
+	context.logger = host_logger(host)
+	if !host.initialized || host.app_save_state == nil { return nil }
+	return host.app_save_state(host.app_state, allocator)
+}
+
+@(private = "file")
+host_restore_state :: proc(user: rawptr, data: []u8) {
+	_ = user
+	host := &g_android_host
+	context.logger = host_logger(host)
+	if !host.initialized { return }
+	if host.app_restore_state != nil {
+		host.app_restore_state(data, host.app_state)
+	}
+	if host.entry != nil && host.entry.surface_attached {
+		host.entry.sched.dirty = true
+	}
+	and.android_activity_schedule_frame(0)
+}
+
+@(private = "file")
+host_a11y_ctx :: proc(user: rawptr) -> ^ui.Context {
+	_ = user
+	host := &g_android_host
+	if !host.initialized || host.entry == nil { return nil }
+	return &host.entry.ctx
+}
+
 @(init)
 shell_android_install_host :: proc "contextless" () {
 	and.android_set_host_hooks(and.Android_Host_Hooks{
@@ -781,6 +841,10 @@ shell_android_install_host :: proc "contextless" () {
 		destroy = host_destroy,
 		trim = host_trim,
 		configuration_changed = host_configuration_changed,
+		deep_link = host_deep_link,
+		save_state = host_save_state,
+		restore_state = host_restore_state,
+		a11y_ctx = host_a11y_ctx,
 		wake = host_wake,
 	})
 }

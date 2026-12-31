@@ -3,6 +3,7 @@ package org.chiib;
 import android.app.Activity;
 import android.content.ClipData;
 import android.content.ClipboardManager;
+import android.content.Intent;
 import android.content.res.AssetManager;
 import android.content.res.Configuration;
 import android.graphics.Insets;
@@ -25,10 +26,15 @@ import java.util.List;
 // lifecycle calls. All rendering and UI state live in native Odin.
 public class ChiibActivity extends Activity {
     private static final String TAG = "Chiib";
+    private static final String STATE_KEY = "chiib_saved_state";
+    private static final int MAX_SAVED_STATE_BYTES = 64 * 1024;
     static { System.loadLibrary("chiib_app"); }
 
     private static native boolean nativeSurfaceTranslucent();
     private static native void nativeOnCreate(Activity activity, AssetManager assets, float density);
+    private static native void nativeOnDeepLink(String uri);
+    private static native byte[] nativeOnSaveState();
+    private static native void nativeOnRestoreState(byte[] data);
     private static native void nativeOnMotionScale(float scale);
     private static native void nativeOnSafeInsets(float top, float right, float bottom, float left);
     private static native void nativeOnBackStarted();
@@ -137,8 +143,46 @@ public class ChiibActivity extends Activity {
         float density = getResources().getDisplayMetrics().density;
         nativeOnCreate(this, getAssets(), density);
         nativeOnMotionScale(readMotionScale());
+        if (savedInstanceState != null) {
+            byte[] saved = savedInstanceState.getByteArray(STATE_KEY);
+            if (saved != null && saved.length > 0) {
+                nativeOnRestoreState(saved);
+            }
+        }
+        dispatchIntent(getIntent());
         view.requestFocus();
         Log.i(TAG, "ChiibActivity.onCreate density=" + density);
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        dispatchIntent(intent);
+    }
+
+    private void dispatchIntent(Intent intent) {
+        if (intent == null) {
+            return;
+        }
+        String uri = intent.getDataString();
+        if (uri != null && !uri.isEmpty()) {
+            nativeOnDeepLink(uri);
+        }
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle outState) {
+        super.onSaveInstanceState(outState);
+        byte[] saved = nativeOnSaveState();
+        if (saved != null && saved.length > 0) {
+            if (saved.length <= MAX_SAVED_STATE_BYTES) {
+                outState.putByteArray(STATE_KEY, saved);
+            } else {
+                Log.w(TAG, "ChiibActivity: saved state (" + saved.length
+                        + " B) exceeds 64 KB Binder cap; dropped");
+            }
+        }
     }
 
     private float readMotionScale() {

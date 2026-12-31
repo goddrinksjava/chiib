@@ -37,6 +37,17 @@ Build_Proc :: proc(a: ^Context, ctx: ^ui.Context)
 // Hook_Proc runs on a Context lifecycle event (deinit, shell attach/detach).
 Hook_Proc :: proc(a: ^Context, user: rawptr)
 
+// Deep_Link_Proc handles an incoming launch or runtime URI.
+Deep_Link_Proc :: proc(a: ^Context, uri: string, user: rawptr)
+
+// Save_State_Proc serializes small transient UI state (<= 64 KB) synchronously
+// before backgrounding / process death.
+Save_State_Proc :: proc(a: ^Context, user: rawptr, allocator: mem.Allocator) -> []u8
+
+// Restore_State_Proc restores transient UI state previously serialized by
+// `Save_State_Proc`.
+Restore_State_Proc :: proc(a: ^Context, data: []u8, user: rawptr)
+
 // State_Root_Proc observes a registered state root.
 State_Root_Proc :: proc(a: ^Context, root: State_Root, user: rawptr)
 
@@ -80,7 +91,20 @@ Init_Config :: struct {
 	build:     Build_Proc,
 }
 
-// Run_Config configures app.run (single-window desktop helper).
+// Android_Run_Config carries Android-specific options for `app.run` and
+// `app.register_mobile`. Ignored on non-Android platforms.
+Android_Run_Config :: struct {
+	opaque_surface:           bool,
+	on_pause:                 Hook_Proc,
+	on_resume:                Hook_Proc,
+	on_surface_destroyed:     Hook_Proc,
+	on_configuration_changed: Hook_Proc,
+	lifecycle_user:           rawptr,
+}
+
+// Run_Config configures `app.run` (desktop & mobile) and `app.register_mobile`.
+// Desktop window/shell fields are ignored on mobile; per-OS fields live in
+// nested optional structs (`android`, future `ios`/`desktop`).
 Run_Config :: struct {
 	shell:     sh.Shell_Config,
 	font_path: string,
@@ -88,6 +112,8 @@ Run_Config :: struct {
 	app_id:    cstring,
 	width:     i32,
 	height:    i32,
+
+	android:   Android_Run_Config,
 }
 
 @(private = "file")
@@ -136,6 +162,12 @@ Hotkey_Entry :: struct {
 	user:   rawptr,
 }
 
+@(private = "file")
+Deep_Link_Callback :: struct {
+	fn:   Deep_Link_Proc,
+	user: rawptr,
+}
+
 // Context is the app-scoped runtime shared by all windows and overlays.
 // Services and state roots are owned by the app; deinit hooks run LIFO.
 Context :: struct {
@@ -154,6 +186,12 @@ Context :: struct {
 	tick_hooks:         [dynamic]Tick_Callback,
 	frame_start_hooks:  [dynamic]Frame_Start_Callback,
 	frame_hooks:        [dynamic]Frame_Callback,
+	deep_link_hooks:    [dynamic]Deep_Link_Callback,
+	save_state_fn:      Save_State_Proc,
+	save_state_user:    rawptr,
+	restore_state_fn:   Restore_State_Proc,
+	restore_state_user: rawptr,
+	android_cfg:        Android_Run_Config,
 	hotkeys:            [dynamic]Hotkey_Entry,
 	next_hotkey_id:     Hotkey_Id,
 	shell_hotkeys:      [dynamic]sh.Shell_Hotkey,
@@ -483,6 +521,11 @@ shutdown :: proc(a: ^Context) {
 	delete(a.tick_hooks); a.tick_hooks = nil
 	delete(a.frame_start_hooks); a.frame_start_hooks = nil
 	delete(a.frame_hooks); a.frame_hooks = nil
+	delete(a.deep_link_hooks); a.deep_link_hooks = nil
+	a.save_state_fn = nil
+	a.save_state_user = nil
+	a.restore_state_fn = nil
+	a.restore_state_user = nil
 	delete(a.hotkeys); a.hotkeys = nil
 	delete(a.shell_hotkeys); a.shell_hotkeys = nil
 	a.user = nil
@@ -499,6 +542,65 @@ build_trampoline :: proc(ctx: ^ui.Context, raw: rawptr) {
 	if a == nil || a.build_cb == nil { return }
 	ctx.host = rawptr(a)
 	a.build_cb(a, ctx)
+}
+
+// on_deep_link registers a handler invoked when the host delivers a launch or
+// runtime deep-link URI.
+on_deep_link :: proc(a: ^Context, fn: Deep_Link_Proc, user: rawptr = nil) {
+	if a == nil || fn == nil { return }
+	if a.deep_link_hooks == nil {
+		a.deep_link_hooks = make([dynamic]Deep_Link_Callback, 0, 2, a.allocator)
+	}
+	append(&a.deep_link_hooks, Deep_Link_Callback{fn = fn, user = user})
+}
+
+// dispatch_deep_link delivers `uri` to all registered deep-link handlers.
+dispatch_deep_link :: proc(a: ^Context, uri: string) {
+	if a == nil || len(uri) == 0 { return }
+	for h in a.deep_link_hooks {
+		if h.fn != nil { h.fn(a, uri, h.user) }
+	}
+}
+
+// on_save_state sets the process-death transient state serializer for `a`.
+on_save_state :: proc(a: ^Context, fn: Save_State_Proc, user: rawptr = nil) {
+	if a == nil { return }
+	a.save_state_fn = fn
+	a.save_state_user = user
+}
+
+// on_restore_state sets the process-death transient state restorer for `a`.
+on_restore_state :: proc(a: ^Context, fn: Restore_State_Proc, user: rawptr = nil) {
+	if a == nil { return }
+	a.restore_state_fn = fn
+	a.restore_state_user = user
+}
+
+// save_state invokes the registered `on_save_state` serializer, if any.
+save_state :: proc(a: ^Context, allocator := context.allocator) -> []u8 {
+	if a == nil || a.save_state_fn == nil { return nil }
+	return a.save_state_fn(a, a.save_state_user, allocator)
+}
+
+// restore_state invokes the registered `on_restore_state` handler, if any.
+restore_state :: proc(a: ^Context, data: []u8) {
+	if a == nil || a.restore_state_fn == nil || len(data) == 0 { return }
+	a.restore_state_fn(a, data, a.restore_state_user)
+}
+
+// deep_link_trampoline adapts `sh.Android_App_Config.on_deep_link` to `a`.
+deep_link_trampoline :: proc(uri: string, raw: rawptr) {
+	dispatch_deep_link(cast(^Context)raw, uri)
+}
+
+// save_state_trampoline adapts `sh.Android_App_Config.on_save_state` to `a`.
+save_state_trampoline :: proc(raw: rawptr, allocator: mem.Allocator) -> []u8 {
+	return save_state(cast(^Context)raw, allocator)
+}
+
+// restore_state_trampoline adapts `sh.Android_App_Config.on_restore_state` to `a`.
+restore_state_trampoline :: proc(data: []u8, raw: rawptr) {
+	restore_state(cast(^Context)raw, data)
 }
 
 // multi_build_trampoline links ctx.host and invokes the configured Build_Proc
@@ -519,29 +621,108 @@ bind_android_shell :: proc(a: ^Context) -> bool {
 	return false
 }
 
-when ODIN_OS == .Linux && ODIN_PLATFORM_SUBTARGET != .Android {
-// run owns the single-window desktop lifecycle: starts setup, initializes the
-// shell, binds it, opens a window, runs the loop, then shuts down (deinit hooks
-// before shell_deinit) and returns the shell error.
+when ODIN_PLATFORM_SUBTARGET == .Android {
+@(private = "file")
+mobile_init_trampoline :: proc(raw: rawptr) {
+	a := cast(^Context)raw
+	if a == nil { return }
+	start(a)
+	_ = bind_android_shell(a)
+}
+
+@(private = "file")
+mobile_deinit_trampoline :: proc(raw: rawptr) {
+	a := cast(^Context)raw
+	if a == nil { return }
+	unbind_shell(a)
+	shutdown(a)
+}
+
+@(private = "file")
+mobile_pause_trampoline :: proc(raw: rawptr) {
+	a := cast(^Context)raw
+	if a != nil && a.android_cfg.on_pause != nil {
+		a.android_cfg.on_pause(a, a.android_cfg.lifecycle_user)
+	}
+}
+
+@(private = "file")
+mobile_resume_trampoline :: proc(raw: rawptr) {
+	a := cast(^Context)raw
+	if a != nil && a.android_cfg.on_resume != nil {
+		a.android_cfg.on_resume(a, a.android_cfg.lifecycle_user)
+	}
+}
+
+@(private = "file")
+mobile_surface_destroyed_trampoline :: proc(raw: rawptr) {
+	a := cast(^Context)raw
+	if a != nil && a.android_cfg.on_surface_destroyed != nil {
+		a.android_cfg.on_surface_destroyed(a, a.android_cfg.lifecycle_user)
+	}
+}
+
+@(private = "file")
+mobile_config_changed_trampoline :: proc(raw: rawptr) {
+	a := cast(^Context)raw
+	if a != nil && a.android_cfg.on_configuration_changed != nil {
+		a.android_cfg.on_configuration_changed(a, a.android_cfg.lifecycle_user)
+	}
+}
+}
+
+// register_mobile wires `a` into the active mobile host (Android today, future
+// iOS) including build, setup/shutdown, deep links, save/restore state, and
+// optional per-OS lifecycle hooks from `cfg`. Safe no-op on desktop.
+register_mobile :: proc(a: ^Context, cfg: Run_Config = {}) {
+	if a == nil { return }
+	a.android_cfg = cfg.android
+	when ODIN_PLATFORM_SUBTARGET == .Android {
+		sh.android_register_app_config(sh.Android_App_Config{
+			build                    = build_trampoline,
+			init                     = mobile_init_trampoline,
+			deinit                   = mobile_deinit_trampoline,
+			on_pause                 = mobile_pause_trampoline,
+			on_resume                = mobile_resume_trampoline,
+			on_surface_destroyed     = mobile_surface_destroyed_trampoline,
+			on_configuration_changed = mobile_config_changed_trampoline,
+			on_deep_link             = deep_link_trampoline,
+			on_save_state            = save_state_trampoline,
+			on_restore_state         = restore_state_trampoline,
+			state                    = a,
+			opaque_surface           = cfg.android.opaque_surface,
+		})
+	}
+}
+
+// run starts the single-window desktop loop on desktop targets or registers
+// the app with the mobile host on Android (and future iOS). Per-OS options
+// live in nested optional fields on `cfg` (e.g. `cfg.android`).
 run :: proc(a: ^Context, cfg: Run_Config) -> sh.Error {
 	if a == nil { return .Surface_Failed }
-	start(a)
-	s: sh.Shell
-	if err := sh.shell_init_with_config(&s, a.allocator, cfg.font_path, cfg.shell); err != .None {
-		shutdown(a)
-		return err
-	}
-	bind_shell(a, &s)
-	if err := sh.open_window(&s, cfg.title, cfg.app_id, cfg.width, cfg.height); err != .None {
+	when ODIN_PLATFORM_SUBTARGET == .Android {
+		register_mobile(a, cfg)
+		return .None
+	} else when ODIN_OS == .Linux {
+		start(a)
+		s: sh.Shell
+		if err := sh.shell_init_with_config(&s, a.allocator, cfg.font_path, cfg.shell); err != .None {
+			shutdown(a)
+			return err
+		}
+		bind_shell(a, &s)
+		if err := sh.open_window(&s, cfg.title, cfg.app_id, cfg.width, cfg.height); err != .None {
+			shutdown(a)
+			sh.shell_deinit(&s)
+			return err
+		}
+		rerr := sh.run(&s, build_trampoline, a)
 		shutdown(a)
 		sh.shell_deinit(&s)
-		return err
+		return rerr
+	} else {
+		return .Surface_Failed
 	}
-	rerr := sh.run(&s, build_trampoline, a)
-	shutdown(a)
-	sh.shell_deinit(&s)
-	return rerr
-}
 }
 
 // --- shell Frame_Hook composition ------------------------------------------
