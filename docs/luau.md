@@ -335,8 +335,8 @@ err = luau.reload_namespace(rt, ns, new_files) // atomic whole-namespace reload
 - `Sandbox` takes an explicit `modules: []string` list (built-in globals `"ui"`,
   `"wdg"`, `"material3"`, `"platform"`, `"json"`, `"task"`, `"plugin"`,
   `"http"`, `"ws"`, `"db"`, `"files"`, `"i18n"`, `"net"`, `"jobs"`,
-  `"require"`, `"chiib.call"`, third-party `chiib:bindings` module names, or
-  `"*"` for all), plus `custom_procs`,
+  `"namespaces"`, `"require"`, `"chiib.call"`, third-party `chiib:bindings`
+  module names, or `"*"` for all), plus `custom_procs`,
   `require: Require_Rules`, and `policy: plug.Policy`. Zero value `Sandbox{}`
   is fail-closed (safe Luau stdlib + `chiib.schema`/`chiib.log` only). Presets
   `luau.app_sandbox(policy)` (`modules = {"*"}`, `allow_all_procs = true`) and
@@ -398,9 +398,11 @@ err = luau.reload_namespace(rt, ns, new_files) // atomic whole-namespace reload
   `call_export` has no active UI context and is for non-UI/data exports.
 - `set_script_loader(rt, loader)` lets the host lazily mount a namespace when a
   script requires an unmounted `"@namespace:path"`; the host callback decides
-  source, policy, and sandbox. Hosts can also expose explicit mount/reload
-  operations through `chiib:plugin` methods or custom procs; there is no
-  unrestricted ambient mount global for sandboxed modules.
+  source, policy, and sandbox. Hosts that want a trusted root Luau namespace to
+  mount, reload, unmount, render, or call exports on sandboxed child namespaces
+  can install the opt-in `luau_std.namespaces()` module (gated behind
+  `"namespaces"` in `Sandbox.modules`, so child namespaces mounted without it
+  cannot spawn or manage other namespaces).
 
 Odin apps can also embed Luau as an isolated scripted subtree (see
 `examples/luau_demo`): install `chiib:luau` on the app context with its
