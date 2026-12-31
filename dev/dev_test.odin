@@ -271,10 +271,10 @@ test_shim_archive_url_uses_release_tag :: proc(t: ^testing.T) {
 	if v, ok := os.lookup_env("CHIIB_SHIMS_URL", context.temp_allocator); ok && len(v) > 0 {
 		return // explicit environment override takes precedence
 	}
-	url := shim_archive_url("0.12.0", context.temp_allocator)
-	testing.expect(t, strings.contains(url, "/releases/download/v0.12.0/chiib-shims-linux-x86_64.tar.gz"))
-	url_v := shim_archive_url("v0.12.0", context.temp_allocator)
-	testing.expect(t, strings.contains(url_v, "/releases/download/v0.12.0/"))
+	url := shim_archive_url("0.13.0", context.temp_allocator)
+	testing.expect(t, strings.contains(url, "/releases/download/v0.13.0/chiib-shims-linux-x86_64.tar.gz"))
+	url_v := shim_archive_url("v0.13.0", context.temp_allocator)
+	testing.expect(t, strings.contains(url_v, "/releases/download/v0.13.0/"))
 }
 
 @(test)
