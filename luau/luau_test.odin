@@ -747,7 +747,7 @@ return {
 		name = "mods/denied",
 		entry = "view.luau",
 		scripts = {{name = "view.luau", source = `return { frame = function(_st) chiib.log(tostring(maps == nil)) end }`}},
-		sandbox = Sandbox{mode = .Custom, globals = {.Ui, .Widgets}, require = {same_namespace = true}},
+		sandbox = Sandbox{modules = {"ui", "wdg"}, require = {same_namespace = true}},
 	})
 	testing.expect_value(t, derr.kind, Error_Kind.None)
 	delete(logged)
@@ -764,7 +764,7 @@ return {
 		name = "mods/ok",
 		entry = "view.luau",
 		scripts = {{name = "view.luau", source = `return { frame = function(_st) assert(maps.add(2, 3) == 5) end }`}},
-		sandbox = Sandbox{mode = .Custom, globals = {.Ui, .Widgets}, modules = {"maps"}, require = {same_namespace = true}},
+		sandbox = Sandbox{modules = {"ui", "wdg", "maps"}, require = {same_namespace = true}},
 	})
 	testing.expect_value(t, oerr.kind, Error_Kind.None)
 	ui.begin_frame(&ctx, {400, 300}, 1, 12)

@@ -29,7 +29,7 @@ return { compute = function(x) return math.add(x, 2) end }
 	ns, merr := mount_namespace(&rt, {
 		name    = "mods/test",
 		scripts = files,
-		sandbox = Sandbox{mode = .Custom, globals = {.Require}, require = Require_Rules{same_namespace = true}},
+		sandbox = Sandbox{modules = {"require"}, require = Require_Rules{same_namespace = true}},
 	})
 	testing.expect_value(t, merr.kind, Error_Kind.None)
 	testing.expect(t, ns != 0)
@@ -93,8 +93,7 @@ return {
 `},
 	}
 	sb := Sandbox{
-		mode = .Custom,
-		globals = {.Ui, .Widgets, .Require, .Chiib_Call},
+		modules = {"ui", "wdg", "require", "chiib.call"},
 		custom_procs = {"allowed"},
 		require = Require_Rules{same_namespace = true},
 	}
@@ -118,7 +117,7 @@ return {
 	_, eerr := mount_namespace(&rt, {
 		name = "mods/other",
 		scripts = {{name = "lib.luau", source = `return { x = 1 }`}},
-		sandbox = Sandbox{mode = .Custom, globals = {.Require}},
+		sandbox = Sandbox{modules = {"require"}},
 	})
 	testing.expect_value(t, eerr.kind, Error_Kind.None)
 	deny_files := []Script_File{
@@ -132,7 +131,7 @@ end }
 	deny_ns, derr := mount_namespace(&rt, {
 		name = "mods/deny",
 		scripts = deny_files,
-		sandbox = Sandbox{mode = .Custom, globals = {.Require}, require = Require_Rules{same_namespace = true}},
+		sandbox = Sandbox{modules = {"require"}, require = Require_Rules{same_namespace = true}},
 	})
 	testing.expect_value(t, derr.kind, Error_Kind.None)
 	_, dcerr := call_export(&rt, deny_ns, "deny.luau", "x", nil, context.temp_allocator)
@@ -159,7 +158,7 @@ test_namespace_script_loader_and_external_require :: proc(t: ^testing.T) {
 		_, err := mount_namespace(rt, {
 			name    = "mods/lazy",
 			scripts = {{name = "view.luau", source = `return { ping = function() return 123 end }`}},
-			sandbox = Sandbox{mode = .Custom, globals = {.Require}},
+			sandbox = Sandbox{modules = {"require"}},
 		})
 		return err.kind == Error_Kind.None
 	}, &st)
@@ -171,8 +170,7 @@ return { ping = function() return lazy.ping() end }
 `},
 	}
 	sb := Sandbox{
-		mode = .Custom,
-		globals = {.Require},
+		modules = {"require"},
 		require = Require_Rules{allow_namespaces = {"mods/lazy"}},
 	}
 	ns, merr := mount_namespace(&rt, {name = "mods/app", scripts = files, sandbox = sb})
@@ -262,7 +260,7 @@ return {
 }
 `},
 	}
-	sb := Sandbox{mode = .Custom, globals = {.Ui, .Widgets, .Require}}
+	sb := Sandbox{modules = {"ui", "wdg", "require"}}
 	ns, merr := mount_namespace(&rt, {name = "mods/view", scripts = files, sandbox = sb})
 	testing.expect_value(t, merr.kind, Error_Kind.None)
 
@@ -291,7 +289,7 @@ return {
 	no_ui_ns, nmerr := mount_namespace(&rt, {
 		name = "mods/no_ui",
 		scripts = files,
-		sandbox = Sandbox{mode = .Custom, globals = {}},
+		sandbox = Sandbox{},
 	})
 	testing.expect_value(t, nmerr.kind, Error_Kind.None)
 	ui.begin_frame(&ctx, {400, 300}, 1, 32)

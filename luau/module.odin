@@ -23,45 +23,26 @@ Script_File :: struct {
 // return true when the namespace is available.
 Script_Loader_Proc :: proc(rt: ^Runtime, namespace: string, user: rawptr) -> bool
 
-// Global identifies one ambient Luau global that can be exposed by a sandbox.
-Global :: enum u8 {
-	Ui,
-	Widgets,
-	Material3,
-	Platform,
-	Json,
-	Task,
-	Plugin,
-	Http,
-	Db,
-	Files,
-	Require,
-	Chiib_Call,
-}
-
-// Sandbox_Mode selects trusted app defaults (all globals/procs) or an explicit
-// custom sandbox configuration.
-Sandbox_Mode :: enum u8 {
-	App,
-	Custom,
-}
-
-// Require_Rules gates module imports from a sandboxed module.
+// Require_Rules gates module imports from a namespace.
 Require_Rules :: struct {
 	same_namespace:   bool,
 	allow_namespaces: []string, // external namespace names; "*" allows all
 	allow_modules:    []string, // exact "namespace:path" entries
 }
 
-// Sandbox configures a module namespace's ambient globals, custom procs,
-// require visibility, and capability policy. Zero value is the trusted App
-// mode; set mode = .Custom to restrict a namespace (e.g. agent-written views).
+// Sandbox configures a module namespace's exposed modules, custom procs,
+// require visibility, and capability policy.
+//
+// Zero value is fail-closed (safe Luau stdlib + `chiib.schema`/`chiib.log`
+// only). List explicit module names in `modules` (built-in globals `"ui"`,
+// `"wdg"`, `"material3"`, `"platform"`, `"json"`, `"task"`, `"plugin"`,
+// `"http"`, `"ws"`, `"db"`, `"files"`, `"require"`, `"chiib.call"`, third-party
+// `chiib:bindings` registry module names, or `"*"` for all), or use presets
+// `app_sandbox()` / `ui_sandbox()`.
 Sandbox :: struct {
-	mode:            Sandbox_Mode,
-	globals:         bit_set[Global],
+	modules:         []string, // exposed built-in, std, and registry module names; "*" allows all
 	custom_procs:    []string, // allowlisted chiib.call names; "*" allows all
 	allow_all_procs: bool,
-	modules:         []string, // registry module names exposed in Custom mode; "*" allows all
 	require:         Require_Rules,
 	policy:          plug.Policy,
 }
@@ -98,13 +79,40 @@ Load_Context :: struct {
 	pending:   map[string]^Module_Slot, // canonical path -> pending module
 }
 
-// app_sandbox returns the trusted default sandbox for application scripts.
-app_sandbox :: proc() -> Sandbox {
+@(private = "file")
+APP_SANDBOX_MODULES := [?]string{"*"}
+
+@(private = "file")
+UI_SANDBOX_MODULES := [?]string{"ui", "wdg", "material3", "platform", "json", "require"}
+
+// app_sandbox returns the trusted application preset exposing all mounted
+// modules (`"*"`), all custom procs, and same-namespace `require`.
+app_sandbox :: proc(policy: plug.Policy = {}) -> Sandbox {
 	return Sandbox{
-		mode            = .App,
+		modules         = APP_SANDBOX_MODULES[:],
 		require         = Require_Rules{same_namespace = true},
 		allow_all_procs = true,
+		policy          = policy,
 	}
+}
+
+// ui_sandbox returns a UI-only preset exposing `ui`, `wdg`, `material3`,
+// `platform`, `json`, and same-namespace `require` (no network, DB, files,
+// or plugin channels).
+ui_sandbox :: proc(policy: plug.Policy = {}) -> Sandbox {
+	return Sandbox{
+		modules = UI_SANDBOX_MODULES[:],
+		require = Require_Rules{same_namespace = true},
+		policy  = policy,
+	}
+}
+
+// sandbox_allows_module reports whether `s` exposes module `name` (or `"*"`).
+sandbox_allows_module :: proc(s: Sandbox, name: string) -> bool {
+	for m in s.modules {
+		if m == "*" || m == name { return true }
+	}
+	return false
 }
 
 // set_script_loader registers the host callback used when a script requires an
@@ -125,6 +133,17 @@ clone_policy :: proc(src: plug.Policy, al: mem.Allocator) -> plug.Policy {
 	dst.allowed_http_hosts = make([]string, len(src.allowed_http_hosts), al)
 	for s, i in src.allowed_http_hosts { dst.allowed_http_hosts[i] = strings.clone(s, al) }
 	dst.storage_namespace = strings.clone(src.storage_namespace, al)
+	if len(src.storage_rules) > 0 {
+		dst.storage_rules = make([]plug.Storage_Rule, len(src.storage_rules), al)
+		for r, i in src.storage_rules {
+			dst.storage_rules[i] = plug.Storage_Rule{
+				dir    = strings.clone(r.dir, al),
+				access = r.access,
+			}
+		}
+	} else {
+		dst.storage_rules = nil
+	}
 	if len(src.runtime_grants) > 0 {
 		dst.runtime_grants = make(map[string]bool, len(src.runtime_grants), al)
 		for k, v in src.runtime_grants {
@@ -144,6 +163,8 @@ free_policy :: proc(p: ^plug.Policy, al: mem.Allocator) {
 	for s in p.allowed_http_hosts { delete(s, al) }
 	delete(p.allowed_http_hosts)
 	delete(p.storage_namespace, al)
+	for r in p.storage_rules { delete(r.dir, al) }
+	delete(p.storage_rules, al)
 	plug.policy_destroy(p, al)
 	p^ = {}
 }
@@ -304,7 +325,6 @@ sandbox_allows_namespace :: proc(parent: ^Sandbox, target_ns_name: string) -> bo
 sandbox_allows_require :: proc(parent: ^Sandbox, target_ns_name, target_path: string, same_ns: bool) -> bool {
 	if parent == nil { return true }
 	if same_ns {
-		if parent.mode == .App { return true }
 		return parent.require.same_namespace
 	}
 	for n in parent.require.allow_namespaces {
@@ -377,29 +397,26 @@ push_filtered_globals :: proc(rt: ^Runtime, sandbox: Sandbox) {
 	}
 	lua_pop(L, 1) // pop _G
 
-	if .Ui in sandbox.globals { getglobal(L, "ui"); if type(L, -1) != LUA_TNIL { setfield(L, base_idx, "ui") } else { lua_pop(L, 1) } }
-	if .Widgets in sandbox.globals { getglobal(L, "wdg"); if type(L, -1) != LUA_TNIL { setfield(L, base_idx, "wdg") } else { lua_pop(L, 1) } }
-	if .Material3 in sandbox.globals { getglobal(L, "material3"); if type(L, -1) != LUA_TNIL { setfield(L, base_idx, "material3") } else { lua_pop(L, 1) } }
-	if .Platform in sandbox.globals { getglobal(L, "platform"); if type(L, -1) != LUA_TNIL { setfield(L, base_idx, "platform") } else { lua_pop(L, 1) } }
-	if .Json in sandbox.globals { getglobal(L, "json"); if type(L, -1) != LUA_TNIL { setfield(L, base_idx, "json") } else { lua_pop(L, 1) } }
-	if .Task in sandbox.globals { getglobal(L, "task"); if type(L, -1) != LUA_TNIL { setfield(L, base_idx, "task") } else { lua_pop(L, 1) } }
-	if .Plugin in sandbox.globals { getglobal(L, "plugin"); if type(L, -1) != LUA_TNIL { setfield(L, base_idx, "plugin") } else { lua_pop(L, 1) } }
-	if .Http in sandbox.globals {
-		getglobal(L, "http"); if type(L, -1) != LUA_TNIL { setfield(L, base_idx, "http") } else { lua_pop(L, 1) }
-		getglobal(L, "ws");   if type(L, -1) != LUA_TNIL { setfield(L, base_idx, "ws") }   else { lua_pop(L, 1) }
+	// Expose explicitly listed built-in and luau_std modules.
+	builtin_mods := [?]string{
+		"ui", "wdg", "material3", "platform", "json", "task", "plugin",
+		"http", "ws", "db", "files",
 	}
-	if .Db in sandbox.globals { getglobal(L, "db"); if type(L, -1) != LUA_TNIL { setfield(L, base_idx, "db") } else { lua_pop(L, 1) } }
-	if .Files in sandbox.globals { getglobal(L, "files"); if type(L, -1) != LUA_TNIL { setfield(L, base_idx, "files") } else { lua_pop(L, 1) } }
+	for name in builtin_mods {
+		if !sandbox_allows_module(sandbox, name) { continue }
+		cname := strings.clone_to_cstring(name, context.temp_allocator)
+		getglobal(L, cname)
+		if type(L, -1) != LUA_TNIL {
+			setfield(L, base_idx, cname)
+		} else {
+			lua_pop(L, 1)
+		}
+	}
 
-	// Third-party registry modules: exposed only when explicitly allowed by
-	// the sandbox (or "*"). App-mode modules see the whole _G via __index.
+	// Third-party registry modules: exposed when explicitly listed (or "*").
 	if rt != nil && rt.bindings != nil {
 		for mod in rt.bindings.modules {
-			allowed := false
-			for name in sandbox.modules {
-				if name == "*" || name == mod.name { allowed = true; break }
-			}
-			if !allowed { continue }
+			if !sandbox_allows_module(sandbox, mod.name) { continue }
 			cname := strings.clone_to_cstring(mod.name, context.temp_allocator)
 			if getglobal(L, cname) == LUA_TTABLE {
 				setfield(L, base_idx, cname)
@@ -417,7 +434,7 @@ push_filtered_globals :: proc(rt: ^Runtime, sandbox: Sandbox) {
 		new_idx := lua_absindex(L, -1)
 		copy_table_field(L, chiib_idx, new_idx, "schema")
 		copy_table_field(L, chiib_idx, new_idx, "log")
-		if .Chiib_Call in sandbox.globals { copy_table_field(L, chiib_idx, new_idx, "call") }
+		if sandbox_allows_module(sandbox, "chiib.call") { copy_table_field(L, chiib_idx, new_idx, "call") }
 		setfield(L, base_idx, "chiib")
 	}
 	lua_pop(L, 1)
@@ -434,8 +451,7 @@ push_module_env :: proc(rt: ^Runtime, ns: ^Namespace_Slot, path: string) {
 	createtable(L, 0, 8) // env
 	env_idx := lua_absindex(L, -1)
 	createtable(L, 0, 1) // metatable
-	custom := ns != nil && ns.sandbox.mode == .Custom
-	if custom {
+	if ns != nil && !sandbox_allows_module(ns.sandbox, "*") {
 		push_filtered_globals(rt, ns.sandbox)
 		setfield(L, -2, "__index")
 	} else {
@@ -444,7 +460,7 @@ push_module_env :: proc(rt: ^Runtime, ns: ^Namespace_Slot, path: string) {
 	}
 	setmetatable(L, env_idx)
 
-	allow_require := ns == nil || ns.sandbox.mode == .App || (.Require in ns.sandbox.globals)
+	allow_require := ns == nil || sandbox_allows_module(ns.sandbox, "require")
 	if allow_require {
 		pushnumber(L, f64(ns != nil ? u32(ns.id) : 0))
 		lua_push_str(L, path)
@@ -515,7 +531,7 @@ require_source_for :: proc(scripts: ^map[string]string, path: string) -> (canon:
 module_allows_custom_proc :: proc(rt: ^Runtime, name: string) -> bool {
 	if rt == nil || rt.active_mod == nil { return true }
 	ns := find_namespace(rt, rt.active_mod.namespace)
-	if ns == nil || ns.sandbox.mode == .App || ns.sandbox.allow_all_procs { return true }
+	if ns == nil || ns.sandbox.allow_all_procs { return true }
 	for p in ns.sandbox.custom_procs {
 		if p == "*" || p == name { return true }
 	}

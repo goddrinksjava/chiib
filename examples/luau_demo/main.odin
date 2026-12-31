@@ -155,10 +155,10 @@ setup :: proc(a: ^app.Context) {
 		modules = {luau_std.all()},
 		scripts = scripts,
 		entry = "applet.luau",
-		sandbox = luau.Sandbox{policy = {
+		sandbox = luau.app_sandbox({
 			allowed_channels    = {"host.greet"},
 			frame_cpu_budget_us = 16_000,
-		}},
+		}),
 		on_log = proc(a: ^app.Context, mod, msg: string) {
 			fmt.printf("[%s] %s\n", mod, msg)
 			logging.push(a, .Info, mod, msg)

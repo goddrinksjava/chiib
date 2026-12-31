@@ -332,11 +332,16 @@ _, derr := luau.call_export_with_ctx(rt, ctx, ns, "views/main.luau", "draw", nil
 err = luau.reload_namespace(rt, ns, new_files) // atomic whole-namespace reload
 ```
 
-- `Sandbox.mode = .App` (zero value) is the trusted app profile: all ambient
-  globals/procs and same-namespace require. `.Custom` builds a filtered
-  environment (no raw `_G` escape), allowlists `chiib.call` procs, confines
-  `require` via `Require_Rules`, and applies `policy` to plugin/HTTP/task
-  capabilities.
+- `Sandbox` takes an explicit `modules: []string` list (built-in globals `"ui"`,
+  `"wdg"`, `"material3"`, `"platform"`, `"json"`, `"task"`, `"plugin"`,
+  `"http"`, `"ws"`, `"db"`, `"files"`, `"require"`, `"chiib.call"`, third-party
+  `chiib:bindings` module names, or `"*"` for all), plus `custom_procs`,
+  `require: Require_Rules`, and `policy: plug.Policy`. Zero value `Sandbox{}`
+  is fail-closed (safe Luau stdlib + `chiib.schema`/`chiib.log` only). Presets
+  `luau.app_sandbox(policy)` (`modules = {"*"}`, `allow_all_procs = true`) and
+  `luau.ui_sandbox(policy)` (`ui`/`wdg`/`material3`/`platform`/`json`/`require`)
+  compose on top of the same module list; `luau.install` defaults to
+  `app_sandbox` when `opts.sandbox.modules == nil`.
 - The storage plugin channel enforces `Policy.storage_namespace` (creating an
   isolated scoped store under the app storage root), `storage_quota_bytes`, and
   nested directory ACLs (`Policy.storage_rules`, deepest matching directory wins,

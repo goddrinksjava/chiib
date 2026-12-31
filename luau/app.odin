@@ -112,12 +112,16 @@ install :: proc(a: ^app.Context, opts: Install_Options = {}) -> ^Runtime {
 	entry := opts.entry
 	if len(entry) == 0 && len(opts.scripts) > 0 { entry = "app.luau" }
 	data.entry = strings.clone(entry, alloc)
-	data.sandbox = clone_sandbox(opts.sandbox, alloc)
+	sb := opts.sandbox
+	if sb.modules == nil {
+		sb = app_sandbox(opts.sandbox.policy)
+	}
+	data.sandbox = clone_sandbox(sb, alloc)
 	ns_id, merr := mount_namespace(rt, Namespace_Config{
 		name    = "app",
 		entry   = data.entry,
 		scripts = opts.scripts,
-		sandbox = opts.sandbox,
+		sandbox = sb,
 	})
 	if merr.kind != .None {
 		log.errorf("luau.install: mount app scripts failed: %s", merr.message)
