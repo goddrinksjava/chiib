@@ -36,8 +36,14 @@ Host_Hooks :: struct {
 	secure_set:    proc(user: rawptr, ns, key, val: string) -> plug.Error,
 	secure_delete: proc(user: rawptr, ns, key: string) -> plug.Error,
 
-	pick_files: proc(user: rawptr, multi: bool, al: mem.Allocator) -> (File_Pick_Result, plug.Error),
-	save_file:  proc(user: rawptr, suggested_name: string, al: mem.Allocator) -> (string, bool, plug.Error),
+	pick_launch:            proc(user: rawptr, h: ^Host, id: Pick_Request_Id, kind: Pick_Kind, opts: Pick_Options) -> plug.Error,
+	uri_open_fd:            proc(user: rawptr, uri: string, mode: Uri_Mode) -> (i32, plug.Error),
+	uri_stat:               proc(user: rawptr, uri: string, al: mem.Allocator) -> (Uri_Stat, plug.Error),
+	uri_list_dir:           proc(user: rawptr, tree_uri: string, al: mem.Allocator) -> ([]Uri_Entry, plug.Error),
+	uri_create_file:        proc(user: rawptr, tree_uri, name, mime_type: string, al: mem.Allocator) -> (string, plug.Error),
+	uri_create_dir:         proc(user: rawptr, tree_uri, name: string, al: mem.Allocator) -> (string, plug.Error),
+	uri_delete:             proc(user: rawptr, uri: string) -> plug.Error,
+	uri_persist_permission: proc(user: rawptr, uri: string, mode: Uri_Mode) -> plug.Error,
 
 	device_info: proc(user: rawptr, al: mem.Allocator) -> Device_Info,
 
@@ -60,6 +66,12 @@ Host :: struct {
 	ws_mu:      sync.Mutex,
 	ws_next_id: u64,
 	ws_conns:   map[Ws_Handle]^http.Websocket,
+
+	pick_mu:      sync.Mutex,
+	pick_next_id: Pick_Request_Id,
+	pick_done:    [dynamic]Pick_Result,
+	on_wake:      proc(user: rawptr),
+	wake_user:    rawptr,
 }
 
 // Host_Config configures `host_init`.
@@ -68,6 +80,8 @@ Host_Config :: struct {
 	app_version: string,
 	secure_dir:  string,      // optional override for desktop fallback secure store
 	http_client: ^http.Client, // optional shared HTTP client for WebSockets
+	on_wake:     proc(user: rawptr),
+	wake_user:   rawptr,
 }
 
 // host_init initializes `h` with `cfg`. Free with `host_destroy`.
@@ -82,6 +96,10 @@ host_init :: proc(h: ^Host, cfg: Host_Config = {}, allocator := context.allocato
 	h.http_client = cfg.http_client
 	h.ws_next_id = 1
 	h.ws_conns = make(map[Ws_Handle]^http.Websocket, 4, allocator)
+	h.pick_next_id = 1
+	h.pick_done = make([dynamic]Pick_Result, 0, 4, allocator)
+	h.on_wake = cfg.on_wake
+	h.wake_user = cfg.wake_user
 }
 
 // host_destroy closes any open WebSockets and frees resources owned by `h`.
@@ -96,6 +114,13 @@ host_destroy :: proc(h: ^Host) {
 	}
 	delete(h.ws_conns)
 	sync.mutex_unlock(&h.ws_mu)
+
+	sync.mutex_lock(&h.pick_mu)
+	for &r in h.pick_done {
+		pick_result_destroy(&r)
+	}
+	delete(h.pick_done)
+	sync.mutex_unlock(&h.pick_mu)
 
 	if h.own_http_client && h.http_client != nil {
 		http.client_destroy(h.http_client)

@@ -35,6 +35,12 @@ public class ChiibActivity extends Activity {
     private static native void nativeOnDeepLink(String uri);
     private static native byte[] nativeOnSaveState();
     private static native void nativeOnRestoreState(byte[] data);
+    private static native void nativeOnFilePickResult(long reqId, int kind, boolean cancelled, String[] uris);
+
+    private static final int REQ_FILE_PICK = 9101;
+    private long pendingPickReqId = 0L;
+    private int pendingPickKind = 0;
+    private boolean pendingPickPersist = false;
     private static native void nativeOnMotionScale(float scale);
     private static native void nativeOnSafeInsets(float top, float right, float bottom, float left);
     private static native void nativeOnBackStarted();
@@ -168,6 +174,94 @@ public class ChiibActivity extends Activity {
         String uri = intent.getDataString();
         if (uri != null && !uri.isEmpty()) {
             nativeOnDeepLink(uri);
+        }
+    }
+
+    public boolean launchFilePicker(long reqId, int kind, boolean multi,
+            String[] mimeTypes, String suggestedName, boolean persist) {
+        try {
+            Intent intent;
+            if (kind == 1) {
+                intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+                intent.addCategory(Intent.CATEGORY_OPENABLE);
+                String mime = (mimeTypes != null && mimeTypes.length > 0 && mimeTypes[0] != null && !mimeTypes[0].isEmpty())
+                        ? mimeTypes[0] : "application/octet-stream";
+                intent.setType(mime);
+                if (suggestedName != null && !suggestedName.isEmpty()) {
+                    intent.putExtra(Intent.EXTRA_TITLE, suggestedName);
+                }
+                intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+            } else if (kind == 2) {
+                intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+                intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+            } else {
+                intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                intent.addCategory(Intent.CATEGORY_OPENABLE);
+                if (mimeTypes != null && mimeTypes.length == 1 && mimeTypes[0] != null && !mimeTypes[0].isEmpty()) {
+                    intent.setType(mimeTypes[0]);
+                } else {
+                    intent.setType("*/*");
+                    if (mimeTypes != null && mimeTypes.length > 1) {
+                        intent.putExtra(Intent.EXTRA_MIME_TYPES, mimeTypes);
+                    }
+                }
+                if (multi) {
+                    intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+                }
+                intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            }
+            if (persist) {
+                intent.addFlags(Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+            }
+            pendingPickReqId = reqId;
+            pendingPickKind = kind;
+            pendingPickPersist = persist;
+            runOnUiThread(() -> startActivityForResult(intent, REQ_FILE_PICK));
+            return true;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != REQ_FILE_PICK || pendingPickReqId == 0L) {
+            return;
+        }
+        long reqId = pendingPickReqId;
+        int kind = pendingPickKind;
+        boolean persist = pendingPickPersist;
+        pendingPickReqId = 0L;
+
+        if (resultCode != RESULT_OK || data == null) {
+            nativeOnFilePickResult(reqId, kind, true, null);
+            return;
+        }
+
+        java.util.ArrayList<String> uris = new java.util.ArrayList<>();
+        android.content.ClipData clip = data.getClipData();
+        if (clip != null && clip.getItemCount() > 0) {
+            for (int i = 0; i < clip.getItemCount(); i++) {
+                android.net.Uri u = clip.getItemAt(i).getUri();
+                if (u != null) {
+                    if (persist) {
+                        ChiibBridge.persistUriPermission(this, u.toString(), kind != 0);
+                    }
+                    uris.add(u.toString());
+                }
+            }
+        } else if (data.getData() != null) {
+            android.net.Uri u = data.getData();
+            if (persist) {
+                ChiibBridge.persistUriPermission(this, u.toString(), kind != 0);
+            }
+            uris.add(u.toString());
+        }
+        if (uris.isEmpty()) {
+            nativeOnFilePickResult(reqId, kind, true, null);
+        } else {
+            nativeOnFilePickResult(reqId, kind, false, uris.toArray(new String[0]));
         }
     }
 

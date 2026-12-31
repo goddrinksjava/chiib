@@ -348,6 +348,22 @@ err = luau.reload_namespace(rt, ns, new_files) // atomic whole-namespace reload
   (gated behind `Global.Db` in custom sandboxes): `db.query` and `db.exec`
   yield inside `task.spawn()` and resume when `db.Worker` finishes without
   blocking UI frames.
+- Optional cross-platform async file/folder picker and URI / Android SAF access
+  is provided by `luau_std.files(host, opts)` (gated behind `Global.Files` in
+  custom sandboxes, completely separate from `chiib:storage`). Inside
+  `task.spawn()`, `files.pick`, `files.save`, and `files.pick_dir` yield until
+  the user finishes picking. When `opts.picker_only = true` or
+  `Policy.files_picker_only = true`:
+  - Grants are isolated per `(module_id, generation)` in an exact-match
+    `Uri_Grant_Set` (no string-prefix matching; cleared on reload).
+  - `files.pick` grants **Read-only** (write/delete denied); `files.save` and
+    `files.pick_dir` grant **Read_Write**.
+  - `files.list_dir` inherits the parent directory's grant level onto returned
+    children and omits POSIX symlinks; `files.create_file` / `files.create_dir`
+    require single-segment names (no `/`, `\`, `..`) and grant Read_Write on
+    the created child; `files.delete` revokes the grant.
+  - All POSIX operations reject symlinks so a symlink inside a user-picked
+    directory cannot escape to arbitrary host paths.
 - `mount_namespace` / `reload_namespace` / `unmount_namespace` own the whole
   script set; reload compiles and loads every module in a new generation and
   swaps atomically, preserving app-entry state via `schema`/`migrate` unless

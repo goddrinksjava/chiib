@@ -6,11 +6,13 @@ import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.content.ComponentName;
+import android.content.ContentResolver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.database.Cursor;
 import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
@@ -19,9 +21,12 @@ import android.os.BatteryManager;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.ParcelFileDescriptor;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
 import android.os.VibratorManager;
+import android.provider.DocumentsContract;
+import android.provider.OpenableColumns;
 import android.provider.Settings;
 import android.security.keystore.KeyGenParameterSpec;
 import android.security.keystore.KeyProperties;
@@ -321,5 +326,149 @@ public final class ChiibBridge {
         if (act == null || key == null) return false;
         SharedPreferences sp = act.getSharedPreferences(PREFS_PREFIX + (ns != null ? ns : "default"), Context.MODE_PRIVATE);
         return sp.edit().remove(key).commit();
+    }
+
+    // --- Android SAF (`content://`) document & tree helpers ---
+
+    public static int openContentFd(Activity act, String uriStr, String mode) {
+        if (act == null || uriStr == null || uriStr.isEmpty()) return -1;
+        try {
+            ContentResolver cr = act.getApplicationContext().getContentResolver();
+            ParcelFileDescriptor pfd = cr.openFileDescriptor(Uri.parse(uriStr),
+                    (mode != null && !mode.isEmpty()) ? mode : "r");
+            if (pfd == null) return -1;
+            return pfd.detachFd();
+        } catch (Throwable t) {
+            return -1;
+        }
+    }
+
+    // Returns String[4]: [displayName, mimeType, sizeStr, isDirStr("1"|"0")].
+    public static String[] statUri(Activity act, String uriStr) {
+        if (act == null || uriStr == null || uriStr.isEmpty()) return null;
+        try {
+            ContentResolver cr = act.getApplicationContext().getContentResolver();
+            Uri uri = Uri.parse(uriStr);
+            String name = "";
+            String mime = cr.getType(uri);
+            if (mime == null) mime = "";
+            long size = -1L;
+            boolean isDir = DocumentsContract.Document.MIME_TYPE_DIR.equals(mime);
+
+            String[] proj = new String[] {
+                OpenableColumns.DISPLAY_NAME,
+                OpenableColumns.SIZE,
+                DocumentsContract.Document.COLUMN_MIME_TYPE
+            };
+            try (Cursor c = cr.query(uri, proj, null, null, null)) {
+                if (c != null && c.moveToFirst()) {
+                    int iName = c.getColumnIndex(OpenableColumns.DISPLAY_NAME);
+                    if (iName >= 0 && !c.isNull(iName)) name = c.getString(iName);
+                    int iSize = c.getColumnIndex(OpenableColumns.SIZE);
+                    if (iSize >= 0 && !c.isNull(iSize)) size = c.getLong(iSize);
+                    int iMime = c.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE);
+                    if (iMime >= 0 && !c.isNull(iMime)) {
+                        String m = c.getString(iMime);
+                        if (m != null && !m.isEmpty()) mime = m;
+                    }
+                    isDir = DocumentsContract.Document.MIME_TYPE_DIR.equals(mime);
+                }
+            } catch (Throwable ignored) {}
+            return new String[] { name, mime, Long.toString(size), isDir ? "1" : "0" };
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    private static Uri resolveTreeDocumentUri(Uri treeOrDocUri) {
+        if (DocumentsContract.isDocumentUri(null, treeOrDocUri)) {
+            return treeOrDocUri;
+        }
+        String docId = DocumentsContract.getTreeDocumentId(treeOrDocUri);
+        return DocumentsContract.buildDocumentUriUsingTree(treeOrDocUri, docId);
+    }
+
+    // Returns flat String[5*N]: [childUri, displayName, mimeType, sizeStr, isDirStr].
+    public static String[] listTree(Activity act, String treeUriStr) {
+        if (act == null || treeUriStr == null || treeUriStr.isEmpty()) return null;
+        try {
+            ContentResolver cr = act.getApplicationContext().getContentResolver();
+            Uri treeUri = Uri.parse(treeUriStr);
+            String parentDocId = DocumentsContract.isDocumentUri(act, treeUri)
+                    ? DocumentsContract.getDocumentId(treeUri)
+                    : DocumentsContract.getTreeDocumentId(treeUri);
+            Uri childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentDocId);
+            String[] proj = new String[] {
+                DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                DocumentsContract.Document.COLUMN_MIME_TYPE,
+                DocumentsContract.Document.COLUMN_SIZE
+            };
+            java.util.ArrayList<String> out = new java.util.ArrayList<>();
+            try (Cursor c = cr.query(childrenUri, proj, null, null, null)) {
+                if (c == null) return new String[0];
+                int iId = c.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID);
+                int iName = c.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME);
+                int iMime = c.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE);
+                int iSize = c.getColumnIndex(DocumentsContract.Document.COLUMN_SIZE);
+                while (c.moveToNext()) {
+                    if (iId < 0 || c.isNull(iId)) continue;
+                    String docId = c.getString(iId);
+                    Uri childUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId);
+                    String name = (iName >= 0 && !c.isNull(iName)) ? c.getString(iName) : "";
+                    String mime = (iMime >= 0 && !c.isNull(iMime)) ? c.getString(iMime) : "";
+                    long size = (iSize >= 0 && !c.isNull(iSize)) ? c.getLong(iSize) : -1L;
+                    boolean isDir = DocumentsContract.Document.MIME_TYPE_DIR.equals(mime);
+                    out.add(childUri.toString());
+                    out.add(name);
+                    out.add(mime);
+                    out.add(Long.toString(size));
+                    out.add(isDir ? "1" : "0");
+                }
+            }
+            return out.toArray(new String[0]);
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    public static String createDocument(Activity act, String treeUriStr, String name, String mimeType) {
+        if (act == null || treeUriStr == null || name == null || name.isEmpty()) return null;
+        try {
+            ContentResolver cr = act.getApplicationContext().getContentResolver();
+            Uri treeUri = Uri.parse(treeUriStr);
+            Uri parentDocUri = DocumentsContract.isDocumentUri(act, treeUri)
+                    ? treeUri
+                    : DocumentsContract.buildDocumentUriUsingTree(
+                            treeUri, DocumentsContract.getTreeDocumentId(treeUri));
+            String mime = (mimeType != null && !mimeType.isEmpty()) ? mimeType : "application/octet-stream";
+            Uri created = DocumentsContract.createDocument(cr, parentDocUri, mime, name);
+            return created != null ? created.toString() : null;
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    public static boolean deleteDocument(Activity act, String uriStr) {
+        if (act == null || uriStr == null || uriStr.isEmpty()) return false;
+        try {
+            ContentResolver cr = act.getApplicationContext().getContentResolver();
+            return DocumentsContract.deleteDocument(cr, Uri.parse(uriStr));
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    public static boolean persistUriPermission(Activity act, String uriStr, boolean write) {
+        if (act == null || uriStr == null || uriStr.isEmpty()) return false;
+        try {
+            ContentResolver cr = act.getApplicationContext().getContentResolver();
+            int flags = Intent.FLAG_GRANT_READ_URI_PERMISSION;
+            if (write) flags |= Intent.FLAG_GRANT_WRITE_URI_PERMISSION;
+            cr.takePersistableUriPermission(Uri.parse(uriStr), flags);
+            return true;
+        } catch (Throwable t) {
+            return false;
+        }
     }
 }

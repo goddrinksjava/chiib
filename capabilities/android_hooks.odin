@@ -143,5 +143,83 @@ default_hooks :: proc() -> Host_Hooks {
 				charging    = and.bridge_is_charging(),
 			}
 		},
+		pick_launch = proc(user: rawptr, h: ^Host, id: Pick_Request_Id, kind: Pick_Kind, opts: Pick_Options) -> plug.Error {
+			_ = user
+			and.android_set_file_pick_callback(proc(u: rawptr, req_id: u64, k: i32, cancelled: bool, uris: []string) {
+				pick_complete(cast(^Host)u, Pick_Request_Id(req_id), Pick_Kind(k), cancelled, uris)
+			}, h)
+			if !and.bridge_launch_file_picker(u64(id), i32(kind), opts.multi, opts.mime_types, opts.suggested_name, opts.persist_permission) {
+				return {kind = .Failed, message = "failed to launch Android file picker"}
+			}
+			return {}
+		},
+		uri_open_fd = proc(user: rawptr, uri: string, mode: Uri_Mode) -> (i32, plug.Error) {
+			_ = user
+			m := "r"
+			switch mode {
+			case .Read:       m = "r"
+			case .Write:      m = "wt"
+			case .Read_Write: m = "rw"
+			case .Append:     m = "wa"
+			}
+			fd := and.bridge_open_content_fd(uri, m)
+			if fd < 0 { return -1, {kind = .Failed, message = "openContentFd failed"} }
+			return fd, {}
+		},
+		uri_stat = proc(user: rawptr, uri: string, al: mem.Allocator) -> (Uri_Stat, plug.Error) {
+			_ = user
+			st, ok := and.bridge_stat_uri(uri, al)
+			if !ok { return {}, {kind = .Failed, message = "statUri failed"} }
+			return Uri_Stat{
+				display_name = st.display_name,
+				mime_type    = st.mime_type,
+				size         = st.size,
+				is_dir       = st.is_dir,
+			}, {}
+		},
+		uri_list_dir = proc(user: rawptr, tree_uri: string, al: mem.Allocator) -> ([]Uri_Entry, plug.Error) {
+			_ = user
+			entries, ok := and.bridge_list_tree(tree_uri, al)
+			if !ok { return nil, {kind = .Failed, message = "listTree failed"} }
+			out := make([]Uri_Entry, len(entries), al)
+			for e, i in entries {
+				out[i] = Uri_Entry{
+					uri          = e.uri,
+					display_name = e.display_name,
+					mime_type    = e.mime_type,
+					size         = e.size,
+					is_dir       = e.is_dir,
+				}
+			}
+			delete(entries, al)
+			return out, {}
+		},
+		uri_create_file = proc(user: rawptr, tree_uri, name, mime_type: string, al: mem.Allocator) -> (string, plug.Error) {
+			_ = user
+			uri, ok := and.bridge_create_document(tree_uri, name, mime_type, al)
+			if !ok { return "", {kind = .Failed, message = "createDocument failed"} }
+			return uri, {}
+		},
+		uri_create_dir = proc(user: rawptr, tree_uri, name: string, al: mem.Allocator) -> (string, plug.Error) {
+			_ = user
+			uri, ok := and.bridge_create_document(tree_uri, name, "vnd.android.document/directory", al)
+			if !ok { return "", {kind = .Failed, message = "createDocument(dir) failed"} }
+			return uri, {}
+		},
+		uri_delete = proc(user: rawptr, uri: string) -> plug.Error {
+			_ = user
+			if !and.bridge_delete_document(uri) {
+				return {kind = .Failed, message = "deleteDocument failed"}
+			}
+			return {}
+		},
+		uri_persist_permission = proc(user: rawptr, uri: string, mode: Uri_Mode) -> plug.Error {
+			_ = user
+			write := mode == .Write || mode == .Read_Write || mode == .Append
+			if !and.bridge_persist_uri_permission(uri, write) {
+				return {kind = .Failed, message = "persistUriPermission failed"}
+			}
+			return {}
+		},
 	}
 }

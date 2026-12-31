@@ -7,6 +7,13 @@ import app "chiib:app"
 import plug "chiib:plugin"
 
 @(private = "file")
+wake_app :: proc(user: rawptr) {
+	if a := cast(^app.Context)user; a != nil {
+		app.wake(a)
+	}
+}
+
+@(private = "file")
 destroy_host :: proc(a: ^app.Context, user: rawptr) {
 	_ = user
 	h := app.service_get(a, Host)
@@ -41,6 +48,18 @@ install :: proc(a: ^app.Context, cfg: Host_Config = {}) -> ^Host {
 	if c.hooks.secure_set == nil { c.hooks.secure_set = def.secure_set }
 	if c.hooks.secure_delete == nil { c.hooks.secure_delete = def.secure_delete }
 	if c.hooks.device_info == nil { c.hooks.device_info = def.device_info }
+	if c.hooks.pick_launch == nil { c.hooks.pick_launch = def.pick_launch }
+	if c.hooks.uri_open_fd == nil { c.hooks.uri_open_fd = def.uri_open_fd }
+	if c.hooks.uri_stat == nil { c.hooks.uri_stat = def.uri_stat }
+	if c.hooks.uri_list_dir == nil { c.hooks.uri_list_dir = def.uri_list_dir }
+	if c.hooks.uri_create_file == nil { c.hooks.uri_create_file = def.uri_create_file }
+	if c.hooks.uri_create_dir == nil { c.hooks.uri_create_dir = def.uri_create_dir }
+	if c.hooks.uri_delete == nil { c.hooks.uri_delete = def.uri_delete }
+	if c.hooks.uri_persist_permission == nil { c.hooks.uri_persist_permission = def.uri_persist_permission }
+	if c.on_wake == nil {
+		c.on_wake = wake_app
+		c.wake_user = a
+	}
 	host_init(h, c, a.allocator)
 	app.service_set(a, h)
 	if reg := plug.registry(a); reg != nil {

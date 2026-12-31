@@ -64,6 +64,12 @@ Policy :: struct {
 	// Optional nested directory ACL rules enforced on the `"storage"` channel.
 	// Empty slice allows full read/write within `storage_namespace`.
 	storage_rules:       []Storage_Rule,
+	// When true, `luau_std.files` enforces picker-only URI grants: the module
+	// may only read/write/list/create/delete URIs explicitly returned by the
+	// user's file/folder picker (or children listed/created inside a picked
+	// directory). `pick_files` grants Read-only; `save_file` and `pick_dir`
+	// grant Read_Write. Arbitrary paths and symlinks are denied.
+	files_picker_only:   bool,
 	// Scripting VM limits (0 = runtime default).
 	max_memory_bytes:    u64,
 	frame_cpu_budget_us: u32,

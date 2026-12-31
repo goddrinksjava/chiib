@@ -44,6 +44,7 @@ register_all :: proc(reg: ^plug.Registry, h: ^Host) {
 	register_device(reg, h)
 	register_secure_storage(reg, h)
 	register_file_picker(reg, h)
+	register_uri(reg, h)
 	register_ws(reg, h)
 	register_permissions(reg, h)
 	register_haptics(reg, h)

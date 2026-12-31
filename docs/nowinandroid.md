@@ -274,9 +274,13 @@ the UI/runtime side. The real gaps are below.
     instrumented/screenshot test harness or Baseline Profiles/Macrobenchmark
     setup. Real-world mobile benchmarks are already an explicit roadmap item.
 
-11. **Android `content://` URI / SAF file access** *(future)*
-    App-private directories (`filesDir`, `cacheDir`) work directly with Odin's
-    POSIX `core:os` APIs, but user-selected external files on Android arrive as
-    `content://` URIs (SAF) that cannot be opened via raw POSIX paths. Future
-    support should bridge `ContentResolver.openFileDescriptor` (detached `fd`
-    or streamed bytes) in `ChiibBridge` / `chiib:capabilities` (`file_picker`).
+11. **Android `content://` URI / SAF file access** *(covered)*
+    `capabilities/uri.odin` provides cross-platform `Uri_File` (`^os.File`
+    wrapping POSIX paths or detached Android `ContentResolver` `fd`s),
+    `uri_stat`, `uri_read_all`, `uri_write_all`, `uri_list_dir`,
+    `uri_create_file`, `uri_create_dir`, `uri_delete`, and
+    `uri_persist_permission`, backed by `ChiibBridge` + `platform/android/saf_jni.odin`.
+    `capabilities/file_picker.odin` is async-only (`pick_files_async`,
+    `save_file_async`, `pick_dir_async`, `pick_poll`/`pick_take` → `app.wake`),
+    and `luau_std.files` exposes coroutine-based picking and URI/tree ops with
+    optional tight `picker_only` URI grant isolation.
