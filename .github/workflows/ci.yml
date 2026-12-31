@@ -80,6 +80,17 @@ jobs:
         if: steps.luau-cache.outputs.cache-hit != 'true'
         run: sh scripts/build-luau-shim.sh
 
+      - name: Cache SQLite desktop archive
+        id: sqlite-cache
+        uses: actions/cache@v4
+        with:
+          path: db/sqlite/lib/linux_amd64
+          key: sqlite-linux-${{ hashFiles('scripts/build-sqlite.sh') }}
+
+      - name: Build SQLite desktop archive
+        if: steps.sqlite-cache.outputs.cache-hit != 'true'
+        run: sh scripts/build-sqlite.sh --linux
+
       - name: Install Odin
         run: |
           mkdir -p "$HOME/.local/opt/odin"

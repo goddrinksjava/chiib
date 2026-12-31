@@ -13,7 +13,7 @@
 | `buffer` | Rope `Document` for the editor | Rendering |
 | `images` | Sync image decode (pure-Odin codecs + Android `AImageDecoder` for WebP/HEIF/OS mainline formats), color conversion, mip generation, optional SVG/Lottie (`vector_shim`) | GPU types |
 | `images/loader` | Async image loader & LRU cache over `images` and `ui` (`async_image_scope`) with injected `fetch`/`enqueue`/`upload`/`disk_*` hooks; opt-in `chiib:http` + `chiib:storage` adapters live in `images/loader/std` | `http`, `storage`, concrete GPU backends, `shell` imports |
-| `platform` | Shared vocabulary (`Window_Key`, `Event`, `Capabilities`) | OS calls |
+| `platform` | Shared vocabulary (`Window_Key`, `Event`, `Capabilities`) and cross-platform `app_dirs` helper (`data_dir`, `cache_dir`, `config_dir`) | UI logic, foreign imports |
 | `platform/wayland` | libwayland client, commit-time protocol, CSD/libdecor, DnD, clipboard, IME, tray, AT-SPI2 | UI logic |
 | `platform/dbus` | D-Bus client/server helpers (SNI tray, dbusmenu, portal appearance/shortcuts, AT-SPI2) | UI logic |
 | `platform/android` | Android NDK / NativeActivity / ANativeWindow / Choreographer / IME & JNI bridge (`ChiibBridge`), config-change hooks, and Android Monet `Scheme_Source` backed by system color resources | UI logic |
@@ -22,7 +22,7 @@
 | `shell` | Main loop, multi-window lifecycle, tray/shortcuts/drag/clipboard/IME/SVG cache, `Frame_Hook` | Layout logic |
 | `app` | App-scoped runtime: typed services, state-root registry, shell hook composition, ordered lifecycle hooks, `run` helper | Layout logic, platform calls |
 | `audio` / `video` | Optional PipeWire/AAudio audio & FFmpeg/MediaCodec video playback | UI logic |
-| `http` / `storage` | HTTP/1.1 + WebSockets client (OpenSSL on Linux, JNI `SSLSocket`/Conscrypt on Android), sandboxed atomic KV/file storage | UI logic |
+| `http` / `storage` / `db` | HTTP/1.1 + WebSockets client (OpenSSL on Linux, JNI `SSLSocket`/Conscrypt on Android); sandboxed atomic file storage with nested directory ACLs and quotas; static SQLite3 + FTS5 database with SoA `Result_Set`, `type_info` struct scanning, migrations, and non-blocking `Worker` | UI logic |
 | `plugin` / `capabilities` | Policy-gated `MethodChannel`/`EventChannel` bridge + standard desktop/Android capability modules | Scripting VM internals |
 | `bindings` | Flat C-ABI / language-neutral UI & plugin binding surface | Scripting VM internals |
 | `luau` / `luau/analysis` | Sandboxed Luau 0.660 scripting runtime, state-preserving reload, remote step debugger, optional `--!strict` static analysis | Platform windowing |

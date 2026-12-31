@@ -1,6 +1,5 @@
 package storage
 
-import "core:encoding/json"
 import "core:fmt"
 import "core:mem"
 import "core:os"
@@ -9,26 +8,35 @@ import "core:strings"
 import "core:sync"
 import plug "chiib:plugin"
 
+// Access classifies directory-level filesystem permissions.
+Access :: plug.Storage_Access
+
+// Path_Rule grants or denies access to a relative directory subtree (`""` or
+// `"/"` matches the store root). When multiple rules match a path, the deepest
+// matching directory wins.
+Path_Rule :: plug.Storage_Rule
+
 // Error classifies storage operation failures.
 Error :: enum u8 {
 	None,
 	Invalid_Namespace,
 	Invalid_Path,
+	Access_Denied,
 	Quota_Exceeded,
 	Not_Found,
 	IO_Error,
-	Serialize_Error,
 }
 
 // Config configures a sandboxed `Store`.
 Config :: struct {
-	root_dir:    string, // base directory (e.g. app data dir or temp dir)
-	namespace:   string, // isolated namespace (alphanumeric, '_', '-' only)
-	quota_bytes: u64,    // 0 = unlimited; > 0 enforces strict total byte cap
+	root_dir:    string,      // base directory (e.g. from platform.app_dirs)
+	namespace:   string,      // isolated namespace (alphanumeric, '_', '-' only)
+	quota_bytes: u64,         // 0 = unlimited; > 0 enforces strict total byte cap
+	rules:       []Path_Rule, // optional store-wide directory ACLs (empty = full RW)
 }
 
-// Store owns one isolated namespace's KV table, file sandbox, and byte quota.
-// Safe for concurrent calls across threads.
+// Store owns one isolated namespace's file sandbox, directory ACLs, and byte
+// quota. Safe for concurrent calls across threads.
 Store :: struct {
 	mu:            sync.Mutex,
 	allocator:     mem.Allocator,
@@ -36,12 +44,10 @@ Store :: struct {
 	namespace:     string,
 	ns_dir:        string,
 	files_dir:     string,
-	kv_path:       string,
 	quota_bytes:   u64,
 	used_bytes:    u64,
-	kv_file_sz:    u64,
 	tmp_seq:       u64,
-	kv:            map[string]plug.Value,
+	rules:         []Path_Rule,
 	// Lazily-opened per-policy namespaces under the same root_dir.
 	scope_mu:      sync.Mutex,
 	scoped_stores: map[string]^Store,
@@ -60,7 +66,7 @@ validate_namespace :: proc(ns: string) -> bool {
 }
 
 // validate_rel_path rejects absolute paths, backslashes, NUL bytes, `..`/`.`
-// traversal segments, empty segments, and reserved internal filenames.
+// traversal segments, empty segments, and internal temp filenames.
 validate_rel_path :: proc(rel: string) -> bool {
 	if len(rel) == 0 || len(rel) > 512 { return false }
 	if rel[0] == '/' || rel[0] == '\\' { return false }
@@ -73,8 +79,84 @@ validate_rel_path :: proc(rel: string) -> bool {
 		if len(seg) == 0 || seg == "." || seg == ".." { return false }
 		if strings.has_prefix(seg, ".tmp.") { return false }
 	}
-	if rel == "_kv.json" { return false }
 	return true
+}
+
+// normalize_rule_dir validates a directory path used in a `Path_Rule` and trims
+// optional leading/trailing slashes. `""` or `"/"` normalizes to `""` (root).
+normalize_rule_dir :: proc(dir: string) -> (normalized: string, ok: bool) {
+	trimmed := strings.trim(dir, "/")
+	if len(trimmed) == 0 {
+		for i in 0 ..< len(dir) {
+			if dir[i] != '/' { return "", false }
+		}
+		return "", true
+	}
+	if !validate_rel_path(trimmed) { return "", false }
+	return trimmed, true
+}
+
+@(private = "file")
+path_depth :: proc(norm_dir: string) -> int {
+	if len(norm_dir) == 0 { return 0 }
+	depth := 1
+	for i in 0 ..< len(norm_dir) {
+		if norm_dir[i] == '/' { depth += 1 }
+	}
+	return depth
+}
+
+@(private = "file")
+rule_matches_path :: proc(norm_dir: string, rel_path: string) -> bool {
+	if len(norm_dir) == 0 { return true }
+	if !strings.has_prefix(rel_path, norm_dir) { return false }
+	if len(rel_path) == len(norm_dir) { return true }
+	return rel_path[len(norm_dir)] == '/'
+}
+
+// check_access evaluates nested directory ACL `rules` for `rel_path`.
+// Empty `rules` defaults to `.Read_Write`. Non-empty `rules` is fail-closed
+// (`.Deny` when no rule matches); when multiple rules match on segment
+// boundaries, the deepest directory wins (later rule breaks exact ties).
+check_access :: proc(rules: []Path_Rule, rel_path: string) -> Access {
+	if len(rules) == 0 { return .Read_Write }
+	best_depth := -1
+	best_access := Access.Deny
+	for rule in rules {
+		norm, ok := normalize_rule_dir(rule.dir)
+		if !ok { continue }
+		if !rule_matches_path(norm, rel_path) { continue }
+		d := path_depth(norm)
+		if d >= best_depth {
+			best_depth = d
+			best_access = rule.access
+		}
+	}
+	return best_access
+}
+
+@(private = "file")
+effective_access :: proc(s: ^Store, rel_path: string, extra_rules: []Path_Rule) -> Access {
+	base := check_access(s.rules, rel_path)
+	if base == .Deny { return .Deny }
+	if len(extra_rules) == 0 { return base }
+	extra := check_access(extra_rules, rel_path)
+	return Access(min(u8(base), u8(extra)))
+}
+
+@(private = "file")
+has_symlink_component :: proc(base_dir: string, rel_path: string) -> bool {
+	cur := base_dir
+	rest := rel_path
+	for seg in strings.split_iterator(&rest, "/") {
+		next, jerr := filepath.join({cur, seg}, context.temp_allocator)
+		if jerr != nil { return true }
+		if fi, serr := os.lstat(next, context.temp_allocator); serr == nil {
+			if fi.type == .Symlink { return true }
+		}
+		cur = next
+	}
+	return false
 }
 
 @(private = "file")
@@ -117,7 +199,7 @@ atomic_write :: proc(s: ^Store, target: string, data: []u8) -> Error {
 }
 
 // store_open initializes or reopens a sandboxed namespace store at
-// `<cfg.root_dir>/<cfg.namespace>/`, loading any persisted KV data and
+// `<cfg.root_dir>/<cfg.namespace>/files/`, copying any `cfg.rules` and
 // calculating current disk usage against `cfg.quota_bytes`.
 store_open :: proc(s: ^Store, cfg: Config, allocator := context.allocator) -> Error {
 	s^ = {}
@@ -131,31 +213,32 @@ store_open :: proc(s: ^Store, cfg: Config, allocator := context.allocator) -> Er
 	s.scoped_stores = make(map[string]^Store, 2, allocator)
 	s.ns_dir, _ = filepath.join({cfg.root_dir, cfg.namespace}, allocator)
 	s.files_dir, _ = filepath.join({s.ns_dir, "files"}, allocator)
-	s.kv_path, _ = filepath.join({s.ns_dir, "_kv.json"}, allocator)
-	s.kv = make(map[string]plug.Value, 16, allocator)
+
+	if len(cfg.rules) > 0 {
+		s.rules = make([]Path_Rule, len(cfg.rules), allocator)
+		for r, i in cfg.rules {
+			norm, ok := normalize_rule_dir(r.dir)
+			if !ok {
+				store_close(s)
+				return .Invalid_Path
+			}
+			s.rules[i] = Path_Rule{
+				dir    = strings.clone(norm, allocator),
+				access = r.access,
+			}
+		}
+	}
 
 	if err := os.make_directory_all(s.files_dir); err != nil && err != .Exist {
 		store_close(s)
 		return .IO_Error
 	}
 
-	// Load existing KV file if present.
-	if raw, rerr := os.read_entire_file_from_path(s.kv_path, context.temp_allocator); rerr == nil {
-		s.kv_file_sz = u64(len(raw))
-		if v, ok := plug.value_from_json(raw, allocator); ok {
-			if m, is_map := v.(map[string]plug.Value); is_map {
-				delete(s.kv)
-				s.kv = m
-			} else {
-				plug.value_destroy(v, allocator)
-			}
-		}
-	}
-	s.used_bytes = s.kv_file_sz + dir_bytes_recursive(s.files_dir)
+	s.used_bytes = dir_bytes_recursive(s.files_dir)
 	return .None
 }
 
-// store_close frees all in-memory KV entries, scoped stores, and path strings.
+// store_close frees all scoped stores, ACL rules, and path strings.
 store_close :: proc(s: ^Store) {
 	if s == nil { return }
 	al := s.allocator.procedure != nil ? s.allocator : context.allocator
@@ -172,16 +255,14 @@ store_close :: proc(s: ^Store) {
 	}
 	delete(scoped)
 	sync.mutex_lock(&s.mu)
-	for k, v in s.kv {
-		delete(k, al)
-		plug.value_destroy(v, al)
+	for r in s.rules {
+		delete(r.dir, al)
 	}
-	delete(s.kv)
+	delete(s.rules, al)
 	delete(s.root_dir, al)
 	delete(s.namespace, al)
 	delete(s.ns_dir, al)
 	delete(s.files_dir, al)
-	delete(s.kv_path, al)
 	sync.mutex_unlock(&s.mu)
 	s^ = {}
 }
@@ -194,101 +275,20 @@ store_usage :: proc(s: ^Store) -> (used: u64, quota: u64) {
 	return s.used_bytes, s.quota_bytes
 }
 
-@(private = "file")
-persist_kv_locked :: proc(s: ^Store) -> Error {
-	js, ok := plug.value_to_json(s.kv, context.temp_allocator)
-	if !ok { return .Serialize_Error }
-	new_sz := u64(len(js))
-	next_total := (s.used_bytes >= s.kv_file_sz ? s.used_bytes - s.kv_file_sz : 0) + new_sz
-	if s.quota_bytes > 0 && next_total > s.quota_bytes {
-		return .Quota_Exceeded
-	}
-	if err := atomic_write(s, s.kv_path, transmute([]u8)js); err != .None {
-		return err
-	}
-	s.used_bytes = next_total
-	s.kv_file_sz = new_sz
-	return .None
-}
-
-// kv_set stores a deep copy of `val` under `key` and atomically persists the
-// KV file, rolling back in-memory state if `quota_bytes` would be exceeded.
-kv_set :: proc(s: ^Store, key: string, val: plug.Value) -> Error {
-	if s == nil || len(key) == 0 { return .Invalid_Path }
-	sync.mutex_lock(&s.mu)
-	defer sync.mutex_unlock(&s.mu)
-
-	had_old := false
-	old_val: plug.Value
-	if existing, ok := s.kv[key]; ok {
-		had_old = true
-		old_val = existing
-		s.kv[key] = plug.value_clone(val, s.allocator)
-	} else {
-		s.kv[strings.clone(key, s.allocator)] = plug.value_clone(val, s.allocator)
-	}
-
-	err := persist_kv_locked(s)
-	if err != .None {
-		// Roll back in-memory change on quota/IO failure.
-		if cur, ok := s.kv[key]; ok { plug.value_destroy(cur, s.allocator) }
-		if had_old {
-			s.kv[key] = old_val
-		} else {
-			if key in s.kv {
-				k, _ := delete_key(&s.kv, key)
-				delete(k, s.allocator)
-			}
-		}
-		return err
-	}
-	if had_old { plug.value_destroy(old_val, s.allocator) }
-	return .None
-}
-
-// kv_get returns a deep-cloned `plug.Value` for `key` allocated with
-// `allocator`, or `(nil, false)` if absent.
-kv_get :: proc(s: ^Store, key: string, allocator := context.allocator) -> (plug.Value, bool) {
-	if s == nil { return nil, false }
-	sync.mutex_lock(&s.mu)
-	defer sync.mutex_unlock(&s.mu)
-	v, ok := s.kv[key]
-	if !ok { return nil, false }
-	return plug.value_clone(v, allocator), true
-}
-
-// kv_delete removes `key` from the KV store and persists the update.
-kv_delete :: proc(s: ^Store, key: string) -> Error {
-	if s == nil { return .Invalid_Path }
-	sync.mutex_lock(&s.mu)
-	defer sync.mutex_unlock(&s.mu)
-	if key not_in s.kv { return .None }
-	k, v := delete_key(&s.kv, key)
-	delete(k, s.allocator)
-	plug.value_destroy(v, s.allocator)
-	return persist_kv_locked(s)
-}
-
-// kv_keys returns all keys currently in the KV store, owned by `allocator`.
-kv_keys :: proc(s: ^Store, allocator := context.allocator) -> []string {
-	if s == nil { return nil }
-	sync.mutex_lock(&s.mu)
-	defer sync.mutex_unlock(&s.mu)
-	out := make([]string, len(s.kv), allocator)
-	i := 0
-	for k in s.kv {
-		out[i] = strings.clone(k, allocator)
-		i += 1
-	}
-	return out
-}
-
 // file_write atomically writes `data` to `<files_dir>/<rel_path>` after
-// validating `rel_path` and enforcing `quota_bytes`.
-file_write :: proc(s: ^Store, rel_path: string, data: []u8) -> Error {
+// validating `rel_path`, checking store + optional `rules` for `.Read_Write`,
+// rejecting symlink components, and enforcing `quota_bytes`.
+file_write :: proc(s: ^Store, rel_path: string, data: []u8, rules: []Path_Rule = nil) -> Error {
 	if s == nil || !validate_rel_path(rel_path) { return .Invalid_Path }
 	sync.mutex_lock(&s.mu)
 	defer sync.mutex_unlock(&s.mu)
+
+	if effective_access(s, rel_path, rules) != .Read_Write {
+		return .Access_Denied
+	}
+	if has_symlink_component(s.files_dir, rel_path) {
+		return .Invalid_Path
+	}
 
 	full, _ := filepath.join({s.files_dir, rel_path}, context.temp_allocator)
 	old_sz: u64 = 0
@@ -307,11 +307,19 @@ file_write :: proc(s: ^Store, rel_path: string, data: []u8) -> Error {
 	return .None
 }
 
-// file_read reads `<files_dir>/<rel_path>` into bytes owned by `allocator`.
-file_read :: proc(s: ^Store, rel_path: string, allocator := context.allocator) -> ([]u8, Error) {
+// file_read reads `<files_dir>/<rel_path>` into bytes owned by `allocator`
+// after checking store + optional `rules` for at least `.Read`.
+file_read :: proc(s: ^Store, rel_path: string, allocator := context.allocator, rules: []Path_Rule = nil) -> ([]u8, Error) {
 	if s == nil || !validate_rel_path(rel_path) { return nil, .Invalid_Path }
 	sync.mutex_lock(&s.mu)
 	defer sync.mutex_unlock(&s.mu)
+
+	if effective_access(s, rel_path, rules) == .Deny {
+		return nil, .Access_Denied
+	}
+	if has_symlink_component(s.files_dir, rel_path) {
+		return nil, .Invalid_Path
+	}
 
 	full, _ := filepath.join({s.files_dir, rel_path}, context.temp_allocator)
 	data, err := os.read_entire_file_from_path(full, allocator)
@@ -322,11 +330,33 @@ file_read :: proc(s: ^Store, rel_path: string, allocator := context.allocator) -
 	return data, .None
 }
 
-// file_delete removes `<files_dir>/<rel_path>` and reclaims its quota bytes.
-file_delete :: proc(s: ^Store, rel_path: string) -> Error {
+// file_exists reports whether `<files_dir>/<rel_path>` exists as a regular file
+// and is readable under store + optional `rules`.
+file_exists :: proc(s: ^Store, rel_path: string, rules: []Path_Rule = nil) -> bool {
+	if s == nil || !validate_rel_path(rel_path) { return false }
+	sync.mutex_lock(&s.mu)
+	defer sync.mutex_unlock(&s.mu)
+
+	if effective_access(s, rel_path, rules) == .Deny { return false }
+	if has_symlink_component(s.files_dir, rel_path) { return false }
+	full, _ := filepath.join({s.files_dir, rel_path}, context.temp_allocator)
+	fi, err := os.lstat(full, context.temp_allocator)
+	return err == nil && fi.type == .Regular
+}
+
+// file_delete removes `<files_dir>/<rel_path>` and reclaims its quota bytes
+// after checking store + optional `rules` for `.Read_Write`.
+file_delete :: proc(s: ^Store, rel_path: string, rules: []Path_Rule = nil) -> Error {
 	if s == nil || !validate_rel_path(rel_path) { return .Invalid_Path }
 	sync.mutex_lock(&s.mu)
 	defer sync.mutex_unlock(&s.mu)
+
+	if effective_access(s, rel_path, rules) != .Read_Write {
+		return .Access_Denied
+	}
+	if has_symlink_component(s.files_dir, rel_path) {
+		return .Invalid_Path
+	}
 
 	full, _ := filepath.join({s.files_dir, rel_path}, context.temp_allocator)
 	old_sz: u64 = 0
@@ -341,7 +371,7 @@ file_delete :: proc(s: ^Store, rel_path: string) -> Error {
 }
 
 @(private = "file")
-list_files_rec :: proc(base_dir, cur_dir: string, out: ^[dynamic]string, allocator: mem.Allocator) {
+list_files_rec :: proc(s: ^Store, base_dir, cur_dir: string, rules: []Path_Rule, out: ^[dynamic]string, allocator: mem.Allocator) {
 	f, err := os.open(cur_dir)
 	if err != nil { return }
 	defer os.close(f)
@@ -349,23 +379,26 @@ list_files_rec :: proc(base_dir, cur_dir: string, out: ^[dynamic]string, allocat
 	if rerr != nil { return }
 	for e in entries {
 		if e.type == .Directory {
-			list_files_rec(base_dir, e.fullpath, out, allocator)
+			list_files_rec(s, base_dir, e.fullpath, rules, out, allocator)
 		} else if e.type == .Regular {
 			if strings.has_prefix(e.fullpath, base_dir) {
 				rel := e.fullpath[len(base_dir):]
 				trimmed := strings.trim_left(rel, "/\\")
-				append(out, strings.clone(trimmed, allocator))
+				if effective_access(s, trimmed, rules) != .Deny {
+					append(out, strings.clone(trimmed, allocator))
+				}
 			}
 		}
 	}
 }
 
-// file_list returns relative paths of all files stored in `s`, owned by `allocator`.
-file_list :: proc(s: ^Store, allocator := context.allocator) -> []string {
+// file_list returns relative paths of all readable files stored in `s` under
+// store + optional `rules`, owned by `allocator`.
+file_list :: proc(s: ^Store, allocator := context.allocator, rules: []Path_Rule = nil) -> []string {
 	if s == nil { return nil }
 	sync.mutex_lock(&s.mu)
 	defer sync.mutex_unlock(&s.mu)
 	out := make([dynamic]string, 0, 8, allocator)
-	list_files_rec(s.files_dir, s.files_dir, &out, allocator)
+	list_files_rec(s, s.files_dir, s.files_dir, rules, &out, allocator)
 	return out[:]
 }

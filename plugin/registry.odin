@@ -35,6 +35,21 @@ Approval_Decision :: enum u8 {
 // module invokes a channel/method not already granted by `Policy`.
 Approval_Proc :: proc(channel, method: string, args: Value, user: rawptr) -> Approval_Decision
 
+// Storage_Access classifies directory-level filesystem permissions for a module.
+Storage_Access :: enum u8 {
+	Deny,
+	Read,
+	Read_Write,
+}
+
+// Storage_Rule grants or denies access to a relative directory subtree inside a
+// sandboxed storage store (`""` or `"/"` matches the store root; nested rules
+// resolve by deepest matching directory).
+Storage_Rule :: struct {
+	dir:    string,
+	access: Storage_Access,
+}
+
 // Policy defines the capability grants and resource limits for a module.
 // Zero value denies all plugin and network capabilities (safe default).
 Policy :: struct {
@@ -46,6 +61,9 @@ Policy :: struct {
 	allowed_http_hosts:  []string,
 	storage_namespace:   string,
 	storage_quota_bytes: u64,
+	// Optional nested directory ACL rules enforced on the `"storage"` channel.
+	// Empty slice allows full read/write within `storage_namespace`.
+	storage_rules:       []Storage_Rule,
 	// Scripting VM limits (0 = runtime default).
 	max_memory_bytes:    u64,
 	frame_cpu_budget_us: u32,

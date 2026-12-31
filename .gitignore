@@ -26,6 +26,11 @@ luau/shim/luau/
 luau/shim/build/
 luau/shim/lib/
 
+# SQLite3 static amalgamation build output (built by scripts/build-sqlite.sh)
+db/sqlite/src/
+db/sqlite/build/
+db/sqlite/lib/
+
 # Pinned build-time toolchains (fetched by scripts/fetch-glslc.sh)
 .tools/
 

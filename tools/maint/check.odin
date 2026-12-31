@@ -457,6 +457,10 @@ cmd_check :: proc(root: string, args: []string) -> int {
 			fmt.eprintln("missing images/vector_shim/lib/linux_amd64/libchiib_vector.a; run: sh scripts/build-vector-shim.sh")
 			return 1
 		}
+		if !os.exists("db/sqlite/lib/linux_amd64/libchiib_sqlite.a") {
+			fmt.eprintln("missing db/sqlite/lib/linux_amd64/libchiib_sqlite.a; run: sh scripts/build-sqlite.sh --linux")
+			return 1
+		}
 	}
 
 	tmpdir := fmt.tprintf("/tmp/chiib-maint-check-%d", os.get_pid())
@@ -471,7 +475,7 @@ cmd_check :: proc(root: string, args: []string) -> int {
 	test_tasks := make([dynamic]Test_Pkg_Task, 0, 48)
 	defer delete(test_tasks)
 
-	check_pkgs := []string{"platform", "icons", "platform/mobile", "bindings/widgets", "bindings/material3"}
+	check_pkgs := []string{"icons", "platform/mobile", "bindings/widgets", "bindings/material3"}
 	for pkg in check_pkgs {
 		full_argv := make([]string, 5, context.temp_allocator)
 		full_argv[0] = "odin"; full_argv[1] = "check"; full_argv[2] = pkg
@@ -510,8 +514,8 @@ cmd_check :: proc(root: string, args: []string) -> int {
 	base_tests := []string{
 		"app", "logging", "ui", "widgets", "widgets/material3", "hot", "render",
 		"text", "buffer", "images", "images/loader", "images/loader/std", "video", "audio", "audio/aaudio", "video/android",
-		"platform/android", "backends/software", "http", "http/inspect",
-		"icons/compiler", "plugin", "capabilities", "bindings", "storage", "luau", "luau/std",
+		"platform", "platform/android", "backends/software", "http", "http/inspect",
+		"icons/compiler", "plugin", "capabilities", "bindings", "storage", "db", "luau", "luau/std",
 	}
 	for pkg in base_tests {
 		append(&test_tasks, Test_Pkg_Task{pkg = pkg, tmpdir = tmpdir})

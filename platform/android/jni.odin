@@ -19,6 +19,7 @@ import "core:sys/linux"
 import "core:strings"
 import "core:unicode/utf8"
 import sysa "core:sys/android"
+import plat "chiib:platform"
 import ui "chiib:ui"
 
 @(private = "file")
@@ -213,6 +214,62 @@ jni_init_methods :: proc(env: ^sysa.JNIEnv, activity: sysa.jobject) -> bool {
 }
 
 @(private = "file")
+jni_file_dir_path :: proc(env: ^sysa.JNIEnv, activity: sysa.jobject, activity_cls: sysa.jclass, file_cls: sysa.jclass, get_abs_mid: sysa.jmethodID, method_name: cstring, allocator := context.temp_allocator) -> string {
+	mid := env->GetMethodID(activity_cls, method_name, "()Ljava/io/File;")
+	if mid == nil || env->ExceptionCheck() != sysa.JNI_FALSE {
+		jni_clear_exception(env, "GetMethodID(dir)")
+		return ""
+	}
+	file_obj := env->CallObjectMethodA(activity, mid, nil)
+	if file_obj == nil || env->ExceptionCheck() != sysa.JNI_FALSE {
+		jni_clear_exception(env, "CallObjectMethodA(dir)")
+		if file_obj != nil { env->DeleteLocalRef(file_obj) }
+		return ""
+	}
+	defer env->DeleteLocalRef(file_obj)
+	_ = file_cls
+	js := cast(sysa.jstring)env->CallObjectMethodA(file_obj, get_abs_mid, nil)
+	if js == nil || env->ExceptionCheck() != sysa.JNI_FALSE {
+		jni_clear_exception(env, "File.getAbsolutePath")
+		if js != nil { env->DeleteLocalRef(js) }
+		return ""
+	}
+	defer env->DeleteLocalRef(js)
+	s, ok := jni_get_string_alloc(env, js, allocator)
+	if !ok { return "" }
+	return s
+}
+
+@(private = "file")
+jni_init_app_dirs :: proc(env: ^sysa.JNIEnv, activity: sysa.jobject) {
+	if env == nil || activity == nil { return }
+	cls := env->GetObjectClass(activity)
+	if cls == nil {
+		jni_clear_exception(env, "GetObjectClass(app_dirs)")
+		return
+	}
+	defer env->DeleteLocalRef(cls)
+	file_cls := env->FindClass("java/io/File")
+	if file_cls == nil {
+		jni_clear_exception(env, "FindClass(java/io/File)")
+		return
+	}
+	defer env->DeleteLocalRef(file_cls)
+	get_abs_mid := env->GetMethodID(file_cls, "getAbsolutePath", "()Ljava/lang/String;")
+	if get_abs_mid == nil {
+		jni_clear_exception(env, "GetMethodID(getAbsolutePath)")
+		return
+	}
+	data_dir := jni_file_dir_path(env, activity, cls, file_cls, get_abs_mid, "getFilesDir")
+	cache_dir := jni_file_dir_path(env, activity, cls, file_cls, get_abs_mid, "getCacheDir")
+	cfg_dir := jni_file_dir_path(env, activity, cls, file_cls, get_abs_mid, "getNoBackupFilesDir")
+	if len(cfg_dir) == 0 { cfg_dir = data_dir }
+	if len(data_dir) > 0 || len(cache_dir) > 0 || len(cfg_dir) > 0 {
+		plat.set_app_dirs_override(data_dir, cache_dir, cfg_dir)
+	}
+}
+
+@(private = "file")
 jni_emit_event :: proc(ev: ui.Event, history: []ui.Pointer_Sample = nil) {
 	hooks := android_hooks()
 	if hooks.event != nil {
@@ -398,6 +455,7 @@ jni_on_create :: proc "c" (env: ^sysa.JNIEnv, activity: sysa.jobject, assets: sy
 		env->DeleteLocalRef(activity_cls)
 	}
 	ok := jni_init_methods(env, activity)
+	jni_init_app_dirs(env, activity)
 	hooks := android_hooks()
 	if hooks.create != nil {
 		if !hooks.create(hooks.user) {

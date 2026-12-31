@@ -189,9 +189,7 @@ the UI/runtime side. The real gaps are below.
 - **Lists/scroll**: `ui.vlist` (vertical, measured heights), `ui.hlist`
   (horizontal, measured widths + `hlist_snap_step` snap/pager helper),
   `ui.vgrid`, touch fling/overscroll, `wrap_row`.
-- **Data plumbing**: `storage` sandboxed KV + files (atomic writes, quotas);
-  `http` async calls, JSON codecs, interceptors, retry, cookies, TLS,
-  WebSockets, bounded dispatcher + wake hook.
+- **Data plumbing**: `platform.app_dirs` cross-platform app directories; `storage` sandboxed atomic files with quotas and nested directory ACLs; `db` static SQLite3 + FTS5 (SoA `Result_Set`, `type_info` struct scanning, `user_version` migrations, `fts_escape`, single-thread `Worker` with `run_async_poly`, latest-wins slot cancellation, `write_gen`, `app.wake`, and Luau coroutine `luau_std.db`); `http` async calls, JSON codecs, interceptors, retry, cookies, TLS, WebSockets, bounded dispatcher + wake hook.
 - **Images/text**: PNG/JPEG + Android `AImageDecoder` (WebP/HEIF), SVG/Lottie,
   mip/color pipeline, `chiib:images/loader` (async HTTP fetch + off-thread
   decode + memory LRU + optional `storage` disk cache + `async_image_scope`);
@@ -203,12 +201,15 @@ the UI/runtime side. The real gaps are below.
 
 ### What's missing
 
-1. **Structured data layer + search**
-   `chiib:storage` is KV + files only. There is no relational DB, query/index
-   layer, transactions, migrations, or full-text search. NiA's Room model (news,
-   topics, cross-refs, bookmarks, FTS search) needs either an embedded SQLite
-   binding or a purpose-built store/index on top of `storage` (plus a typed
-   preferences/migration wrapper over KV for DataStore equivalents).
+1. **Structured data layer + search** *(covered)*
+   `chiib:db` provides static SQLite3 3.55.0 + FTS5 + JSON1 on Linux and Android
+   with columnar (SoA) `Result_Set`, `type_info` struct scanning (`scan_result`,
+   `query_all`, `query_one`), transactional `user_version` migrations, safe
+   `fts_escape`, non-blocking `db.Worker` (`query_async`, `exec_async`,
+   `batch_async`, `run_async`, `run_async_poly`, latest-wins slot cancellation,
+   atomic `write_gen`, `db.install` → `app.wake`), and Luau coroutine support
+   (`luau_std.db`). `chiib:platform` provides `app_dirs`, and `chiib:storage`
+   is refocused as a sandboxed atomic FS with nested directory ACLs.
 
 2. **Background sync / scheduling**
    HTTP is async while the process is alive, but there is no
@@ -272,3 +273,10 @@ the UI/runtime side. The real gaps are below.
     Headless unit/semantic tests and inspector exist, but there is no Android
     instrumented/screenshot test harness or Baseline Profiles/Macrobenchmark
     setup. Real-world mobile benchmarks are already an explicit roadmap item.
+
+11. **Android `content://` URI / SAF file access** *(future)*
+    App-private directories (`filesDir`, `cacheDir`) work directly with Odin's
+    POSIX `core:os` APIs, but user-selected external files on Android arrive as
+    `content://` URIs (SAF) that cannot be opened via raw POSIX paths. Future
+    support should bridge `ContentResolver.openFileDescriptor` (detached `fd`
+    or streamed bytes) in `ChiibBridge` / `chiib:capabilities` (`file_picker`).

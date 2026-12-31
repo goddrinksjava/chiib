@@ -24,7 +24,7 @@ if [ -z "${ODIN_ANDROID_NDK:-}" ]; then
 fi
 export ODIN_ANDROID_NDK
 
-pkgs="platform platform/mobile platform/android render ui widgets widgets/material3 buffer images text http backends/software backends/vulkan shell video audio audio/aaudio video/android"
+pkgs="platform platform/mobile platform/android render ui widgets widgets/material3 buffer images text http storage db backends/software backends/vulkan shell video audio audio/aaudio video/android"
 for pair in x86_64:linux_amd64 arm64:linux_arm64; do
 	target=${pair#*:}
 	abi=${pair%%:*}

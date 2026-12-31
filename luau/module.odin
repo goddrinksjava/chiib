@@ -33,6 +33,7 @@ Global :: enum u8 {
 	Task,
 	Plugin,
 	Http,
+	Db,
 	Require,
 	Chiib_Call,
 }
@@ -336,7 +337,7 @@ copy_table_field :: proc(L: ^Lua_State, src_idx, dst_idx: c.int, name: string) {
 @(private = "file")
 is_gated_global :: proc(k: string) -> bool {
 	switch k {
-	case "_G", "require", "ui", "wdg", "material3", "platform", "plugin", "json", "task", "http", "ws", "chiib":
+	case "_G", "require", "ui", "wdg", "material3", "platform", "plugin", "json", "task", "http", "ws", "db", "chiib":
 		return true
 	}
 	return false
@@ -386,6 +387,7 @@ push_filtered_globals :: proc(rt: ^Runtime, sandbox: Sandbox) {
 		getglobal(L, "http"); if type(L, -1) != LUA_TNIL { setfield(L, base_idx, "http") } else { lua_pop(L, 1) }
 		getglobal(L, "ws");   if type(L, -1) != LUA_TNIL { setfield(L, base_idx, "ws") }   else { lua_pop(L, 1) }
 	}
+	if .Db in sandbox.globals { getglobal(L, "db"); if type(L, -1) != LUA_TNIL { setfield(L, base_idx, "db") } else { lua_pop(L, 1) } }
 
 	// Third-party registry modules: exposed only when explicitly allowed by
 	// the sandbox (or "*"). App-mode modules see the whole _G via __index.

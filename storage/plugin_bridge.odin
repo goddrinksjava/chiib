@@ -1,6 +1,5 @@
 package storage
 
-import "core:fmt"
 import "core:mem"
 import "core:strings"
 import "core:sync"
@@ -13,10 +12,10 @@ to_plugin_err :: proc(e: Error) -> plug.Error {
 	case .None:              return {}
 	case .Invalid_Namespace: return {kind = .Invalid_Args, message = "invalid storage namespace"}
 	case .Invalid_Path:      return {kind = .Invalid_Args, message = "invalid or unsafe storage path"}
+	case .Access_Denied:     return {kind = .Policy_Denied, message = "storage path denied by policy"}
 	case .Quota_Exceeded:    return {kind = .Failed, message = "storage quota exceeded"}
 	case .Not_Found:         return {kind = .Failed, message = "storage file not found"}
 	case .IO_Error:          return {kind = .Failed, message = "storage IO error"}
-	case .Serialize_Error:   return {kind = .Failed, message = "storage serialization error"}
 	}
 	return {kind = .Failed, message = "storage error"}
 }
@@ -54,52 +53,17 @@ resolve_store :: proc(base: ^Store, policy: ^plug.Policy) -> (^Store, plug.Error
 	return scoped, {}
 }
 
+@(private = "file")
+policy_rules :: proc(policy: ^plug.Policy) -> []Path_Rule {
+	if policy == nil { return nil }
+	return policy.storage_rules
+}
+
 // register_plugin_methods registers the `"storage"` channel on `reg` backed by
-// `store`, exposing `kv_get`, `kv_set`, `kv_delete`, `kv_keys`, `file_read`,
-// `file_write`, `file_delete`, `file_list`, and `usage` to Luau, JS, and any
-// other `chiib:plugin` consumer under `Policy` enforcement. A non-empty
-// `Policy.storage_namespace` routes operations to an isolated Store under the
-// same root with `Policy.storage_quota_bytes` when set.
+// `store`, exposing `file_read`, `file_write`, `file_delete`, `file_exists`,
+// `file_list`, and `usage` to Luau, JS, and any other `chiib:plugin` consumer
+// under `Policy` enforcement (namespace, quota, and nested directory ACLs).
 register_plugin_methods :: proc(reg: ^plug.Registry, store: ^Store, channel := "storage") {
-	plug.register_method_policy(reg, channel, "kv_get", proc(policy: ^plug.Policy, args: plug.Value, u: rawptr, al: mem.Allocator) -> (plug.Value, plug.Error) {
-		s, perr := resolve_store((^Store)(u), policy)
-		if perr.kind != .None { return nil, perr }
-		k, ok := plug.value_as_string(args)
-		if !ok { return nil, {kind = .Invalid_Args, message = "kv_get expects string key"} }
-		v, found := kv_get(s, k, al)
-		if !found { return nil, {} }
-		return v, {}
-	}, store)
-
-	plug.register_method_policy(reg, channel, "kv_set", proc(policy: ^plug.Policy, args: plug.Value, u: rawptr, al: mem.Allocator) -> (plug.Value, plug.Error) {
-		s, perr := resolve_store((^Store)(u), policy)
-		if perr.kind != .None { return nil, perr }
-		kv_k, ok_k := plug.value_map_get(args, "key")
-		k, is_str := plug.value_as_string(kv_k)
-		if !ok_k || !is_str { return nil, {kind = .Invalid_Args, message = "kv_set expects {key, value}"} }
-		val, _ := plug.value_map_get(args, "value")
-		if err := kv_set(s, k, val); err != .None { return nil, to_plugin_err(err) }
-		return true, {}
-	}, store)
-
-	plug.register_method_policy(reg, channel, "kv_delete", proc(policy: ^plug.Policy, args: plug.Value, u: rawptr, al: mem.Allocator) -> (plug.Value, plug.Error) {
-		s, perr := resolve_store((^Store)(u), policy)
-		if perr.kind != .None { return nil, perr }
-		k, ok := plug.value_as_string(args)
-		if !ok { return nil, {kind = .Invalid_Args, message = "kv_delete expects string key"} }
-		if err := kv_delete(s, k); err != .None { return nil, to_plugin_err(err) }
-		return true, {}
-	}, store)
-
-	plug.register_method_policy(reg, channel, "kv_keys", proc(policy: ^plug.Policy, args: plug.Value, u: rawptr, al: mem.Allocator) -> (plug.Value, plug.Error) {
-		s, perr := resolve_store((^Store)(u), policy)
-		if perr.kind != .None { return nil, perr }
-		ks := kv_keys(s, context.temp_allocator)
-		out := make([]plug.Value, len(ks), al)
-		for k, i in ks { out[i] = strings.clone(k, al) }
-		return out, {}
-	}, store)
-
 	plug.register_method_policy(reg, channel, "file_write", proc(policy: ^plug.Policy, args: plug.Value, u: rawptr, al: mem.Allocator) -> (plug.Value, plug.Error) {
 		s, perr := resolve_store((^Store)(u), policy)
 		if perr.kind != .None { return nil, perr }
@@ -110,7 +74,7 @@ register_plugin_methods :: proc(reg: ^plug.Registry, store: ^Store, channel := "
 		if !ok_p || !is_p || !ok_d || !is_d {
 			return nil, {kind = .Invalid_Args, message = "file_write expects {path, data}"}
 		}
-		if err := file_write(s, path, transmute([]u8)data); err != .None {
+		if err := file_write(s, path, transmute([]u8)data, policy_rules(policy)); err != .None {
 			return nil, to_plugin_err(err)
 		}
 		return true, {}
@@ -121,9 +85,17 @@ register_plugin_methods :: proc(reg: ^plug.Registry, store: ^Store, channel := "
 		if perr.kind != .None { return nil, perr }
 		path, ok := plug.value_as_string(args)
 		if !ok { return nil, {kind = .Invalid_Args, message = "file_read expects string path"} }
-		bytes, err := file_read(s, path, al)
+		bytes, err := file_read(s, path, al, policy_rules(policy))
 		if err != .None { return nil, to_plugin_err(err) }
 		return string(bytes), {}
+	}, store)
+
+	plug.register_method_policy(reg, channel, "file_exists", proc(policy: ^plug.Policy, args: plug.Value, u: rawptr, al: mem.Allocator) -> (plug.Value, plug.Error) {
+		s, perr := resolve_store((^Store)(u), policy)
+		if perr.kind != .None { return nil, perr }
+		path, ok := plug.value_as_string(args)
+		if !ok { return nil, {kind = .Invalid_Args, message = "file_exists expects string path"} }
+		return file_exists(s, path, policy_rules(policy)), {}
 	}, store)
 
 	plug.register_method_policy(reg, channel, "file_delete", proc(policy: ^plug.Policy, args: plug.Value, u: rawptr, al: mem.Allocator) -> (plug.Value, plug.Error) {
@@ -131,14 +103,14 @@ register_plugin_methods :: proc(reg: ^plug.Registry, store: ^Store, channel := "
 		if perr.kind != .None { return nil, perr }
 		path, ok := plug.value_as_string(args)
 		if !ok { return nil, {kind = .Invalid_Args, message = "file_delete expects string path"} }
-		if err := file_delete(s, path); err != .None { return nil, to_plugin_err(err) }
+		if err := file_delete(s, path, policy_rules(policy)); err != .None { return nil, to_plugin_err(err) }
 		return true, {}
 	}, store)
 
 	plug.register_method_policy(reg, channel, "file_list", proc(policy: ^plug.Policy, args: plug.Value, u: rawptr, al: mem.Allocator) -> (plug.Value, plug.Error) {
 		s, perr := resolve_store((^Store)(u), policy)
 		if perr.kind != .None { return nil, perr }
-		files := file_list(s, context.temp_allocator)
+		files := file_list(s, context.temp_allocator, policy_rules(policy))
 		out := make([]plug.Value, len(files), al)
 		for f, i in files { out[i] = strings.clone(f, al) }
 		return out, {}
@@ -153,5 +125,4 @@ register_plugin_methods :: proc(reg: ^plug.Registry, store: ^Store, channel := "
 		m[strings.clone("quota", al)] = i64(quota)
 		return m, {}
 	}, store)
-	_ = fmt.tprintf
 }

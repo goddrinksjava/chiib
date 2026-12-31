@@ -15,42 +15,6 @@ make_temp_root :: proc(tag: string) -> string {
 }
 
 @(test)
-test_kv_persistence_and_reopen :: proc(t: ^testing.T) {
-	root := make_temp_root("kv")
-	defer {
-		_ = os.remove_all(root)
-		delete(root)
-	}
-
-	s: Store
-	testing.expect_value(t, store_open(&s, {root_dir = root, namespace = "app_one", quota_bytes = 4096}), Error.None)
-	testing.expect_value(t, kv_set(&s, "theme", string("dark")), Error.None)
-	testing.expect_value(t, kv_set(&s, "count", i64(99)), Error.None)
-	store_close(&s)
-
-	// Reopen and verify persisted data survived.
-	s2: Store
-	testing.expect_value(t, store_open(&s2, {root_dir = root, namespace = "app_one", quota_bytes = 4096}), Error.None)
-	defer store_close(&s2)
-
-	v1, ok1 := kv_get(&s2, "theme")
-	defer plug.value_destroy(v1)
-	testing.expect(t, ok1)
-	str1, _ := plug.value_as_string(v1)
-	testing.expect_value(t, str1, "dark")
-
-	v2, ok2 := kv_get(&s2, "count")
-	defer plug.value_destroy(v2)
-	testing.expect(t, ok2)
-	iv2, _ := plug.value_as_i64(v2)
-	testing.expect_value(t, iv2, i64(99))
-
-	testing.expect_value(t, kv_delete(&s2, "theme"), Error.None)
-	_, ok3 := kv_get(&s2, "theme")
-	testing.expect(t, !ok3)
-}
-
-@(test)
 test_sandbox_path_traversal_and_quota :: proc(t: ^testing.T) {
 	root := make_temp_root("sec")
 	defer {
@@ -70,10 +34,10 @@ test_sandbox_path_traversal_and_quota :: proc(t: ^testing.T) {
 	testing.expect_value(t, file_write(&s, "../escape.txt", transmute([]u8)string("x")), Error.Invalid_Path)
 	testing.expect_value(t, file_write(&s, "/etc/passwd", transmute([]u8)string("x")), Error.Invalid_Path)
 	testing.expect_value(t, file_write(&s, "a/../../b", transmute([]u8)string("x")), Error.Invalid_Path)
-	testing.expect_value(t, file_write(&s, "_kv.json", transmute([]u8)string("x")), Error.Invalid_Path)
 
 	// Valid nested file succeeds.
 	testing.expect_value(t, file_write(&s, "notes/day1.txt", transmute([]u8)string("hello world")), Error.None)
+	testing.expect(t, file_exists(&s, "notes/day1.txt"))
 	got, rerr := file_read(&s, "notes/day1.txt")
 	defer delete(got)
 	testing.expect_value(t, rerr, Error.None)
@@ -86,13 +50,83 @@ test_sandbox_path_traversal_and_quota :: proc(t: ^testing.T) {
 
 	// Deleting frees quota.
 	testing.expect_value(t, file_delete(&s, "notes/day1.txt"), Error.None)
+	testing.expect(t, !file_exists(&s, "notes/day1.txt"))
 	used, quota := store_usage(&s)
 	testing.expect_value(t, used, u64(0))
 	testing.expect_value(t, quota, u64(64))
 }
 
 @(test)
-test_storage_plugin_bridge :: proc(t: ^testing.T) {
+test_nested_directory_acl_rules :: proc(t: ^testing.T) {
+	// 1. /foo allowed RW, /foo/bar denied; segment boundary respected.
+	rules_deny_nested := []Path_Rule{
+		{dir = "/foo", access = .Read_Write},
+		{dir = "/foo/bar", access = .Deny},
+	}
+	testing.expect_value(t, check_access(rules_deny_nested, "foo/a.txt"), Access.Read_Write)
+	testing.expect_value(t, check_access(rules_deny_nested, "foo/sub/a.txt"), Access.Read_Write)
+	testing.expect_value(t, check_access(rules_deny_nested, "foo/bar/secret.txt"), Access.Deny)
+	testing.expect_value(t, check_access(rules_deny_nested, "foo/bar/deep/x.txt"), Access.Deny)
+	testing.expect_value(t, check_access(rules_deny_nested, "foobar/a.txt"), Access.Deny)
+	testing.expect_value(t, check_access(rules_deny_nested, "other.txt"), Access.Deny)
+
+	// 2. Inverse: /foo denied, /foo/bar allowed Read (and /foo/bar/out RW).
+	rules_allow_nested := []Path_Rule{
+		{dir = "foo", access = .Deny},
+		{dir = "foo/bar", access = .Read},
+		{dir = "foo/bar/out", access = .Read_Write},
+	}
+	testing.expect_value(t, check_access(rules_allow_nested, "foo/a.txt"), Access.Deny)
+	testing.expect_value(t, check_access(rules_allow_nested, "foo/bar/in.txt"), Access.Read)
+	testing.expect_value(t, check_access(rules_allow_nested, "foo/bar/out/res.txt"), Access.Read_Write)
+
+	// 3. Enforce on real Store + file_list filtering.
+	root := make_temp_root("acl")
+	defer {
+		_ = os.remove_all(root)
+		delete(root)
+	}
+	s: Store
+	testing.expect_value(t, store_open(&s, {root_dir = root, namespace = "app"}), Error.None)
+	defer store_close(&s)
+
+	testing.expect_value(t, file_write(&s, "foo/public.txt", transmute([]u8)string("ok")), Error.None)
+	testing.expect_value(t, file_write(&s, "foo/bar/secret.txt", transmute([]u8)string("nope")), Error.None)
+	testing.expect_value(t, file_write(&s, "other/x.txt", transmute([]u8)string("x")), Error.None)
+
+	// Under rules_deny_nested: foo/public.txt RW, foo/bar/secret.txt denied.
+	data, rerr := file_read(&s, "foo/public.txt", context.allocator, rules_deny_nested)
+	defer delete(data)
+	testing.expect_value(t, rerr, Error.None)
+	testing.expect_value(t, string(data), "ok")
+
+	_, derr := file_read(&s, "foo/bar/secret.txt", context.allocator, rules_deny_nested)
+	testing.expect_value(t, derr, Error.Access_Denied)
+	testing.expect_value(t, file_write(&s, "foo/bar/new.txt", transmute([]u8)string("z"), rules_deny_nested), Error.Access_Denied)
+	testing.expect(t, !file_exists(&s, "foo/bar/secret.txt", rules_deny_nested))
+
+	// file_list hides denied subtrees.
+	listed := file_list(&s, context.allocator, rules_deny_nested)
+	defer {
+		for p in listed { delete(p) }
+		delete(listed)
+	}
+	testing.expect_value(t, len(listed), 1)
+	if len(listed) == 1 {
+		testing.expect_value(t, listed[0], "foo/public.txt")
+	}
+
+	// Read-only rule allows read, blocks write and delete.
+	testing.expect_value(t, file_write(&s, "foo/bar/in.txt", transmute([]u8)string("ro"), rules_allow_nested), Error.Access_Denied)
+	testing.expect_value(t, file_delete(&s, "foo/bar/secret.txt", rules_allow_nested), Error.Access_Denied)
+	ro_data, ro_err := file_read(&s, "foo/bar/secret.txt", context.allocator, rules_allow_nested)
+	defer delete(ro_data)
+	testing.expect_value(t, ro_err, Error.None)
+	testing.expect_value(t, string(ro_data), "nope")
+}
+
+@(test)
+test_storage_plugin_bridge_and_policy_acls :: proc(t: ^testing.T) {
 	root := make_temp_root("plug")
 	defer {
 		_ = os.remove_all(root)
@@ -108,21 +142,36 @@ test_storage_plugin_bridge :: proc(t: ^testing.T) {
 	defer plug.registry_destroy(&reg)
 	register_plugin_methods(&reg, &s)
 
-	pol := plug.Policy{allowed_channels = {"storage"}}
+	pol := plug.Policy{
+		allowed_channels = {"storage"},
+		storage_rules = {
+			{dir = "mod_a", access = .Read_Write},
+			{dir = "mod_a/private", access = .Deny},
+		},
+	}
 	defer plug.policy_destroy(&pol)
 
 	args := make(map[string]plug.Value)
-	args[strings.clone("key")] = strings.clone("greeting")
-	args[strings.clone("value")] = strings.clone("hi from plugin")
+	args[strings.clone("path")] = strings.clone("mod_a/hello.txt")
+	args[strings.clone("data")] = strings.clone("hi from plugin")
 	defer plug.value_destroy(args)
 
-	r1, e1 := plug.call(&reg, &pol, "storage", "kv_set", args)
+	r1, e1 := plug.call(&reg, &pol, "storage", "file_write", args)
 	defer plug.value_destroy(r1)
 	testing.expect_value(t, e1.kind, plug.Error_Kind.None)
 
-	r2, e2 := plug.call(&reg, &pol, "storage", "kv_get", string("greeting"))
+	r2, e2 := plug.call(&reg, &pol, "storage", "file_read", string("mod_a/hello.txt"))
 	defer plug.value_destroy(r2)
 	testing.expect_value(t, e2.kind, plug.Error_Kind.None)
 	gs, _ := plug.value_as_string(r2)
 	testing.expect_value(t, gs, "hi from plugin")
+
+	// Denied nested dir fails with Policy_Denied.
+	denied_args := make(map[string]plug.Value)
+	denied_args[strings.clone("path")] = strings.clone("mod_a/private/key.txt")
+	denied_args[strings.clone("data")] = strings.clone("nope")
+	defer plug.value_destroy(denied_args)
+
+	_, e3 := plug.call(&reg, &pol, "storage", "file_write", denied_args)
+	testing.expect_value(t, e3.kind, plug.Error_Kind.Policy_Denied)
 }

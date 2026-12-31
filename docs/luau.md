@@ -338,11 +338,16 @@ err = luau.reload_namespace(rt, ns, new_files) // atomic whole-namespace reload
   `require` via `Require_Rules`, and applies `policy` to plugin/HTTP/task
   capabilities.
 - The storage plugin channel enforces `Policy.storage_namespace` (creating an
-  isolated scoped store under the app storage root) and `storage_quota_bytes`;
-  invalid namespace names are denied. `Policy.max_memory_bytes` is currently
-  VM-wide only (`luau.install(..., {max_memory_bytes = ...})`); use a separate
-  `Runtime` per untrusted namespace if hard per-module memory isolation is
-  required.
+  isolated scoped store under the app storage root), `storage_quota_bytes`, and
+  nested directory ACLs (`Policy.storage_rules`, deepest matching directory wins,
+  fail-closed when non-empty); invalid namespace names are denied.
+  `Policy.max_memory_bytes` is currently VM-wide only
+  (`luau.install(..., {max_memory_bytes = ...})`); use a separate `Runtime` per
+  untrusted namespace if hard per-module memory isolation is required.
+- Optional SQLite + FTS5 coroutine access is provided by `luau_std.db(worker)`
+  (gated behind `Global.Db` in custom sandboxes): `db.query` and `db.exec`
+  yield inside `task.spawn()` and resume when `db.Worker` finishes without
+  blocking UI frames.
 - `mount_namespace` / `reload_namespace` / `unmount_namespace` own the whole
   script set; reload compiles and loads every module in a new generation and
   swaps atomically, preserving app-entry state via `schema`/`migrate` unless

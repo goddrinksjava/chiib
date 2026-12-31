@@ -3,17 +3,18 @@ package main
 // mobile_demo — interactive Material 3 mobile widget showcase wired with:
 //   - `chiib:widgets/material3` (Material 3 theme/schemes, widgets, transitions)
 //     and `chiib:platform/mobile` (safe_area) + direct `ui.back_*` / `ui.transition_*`
-//   - `chiib:storage` (sandboxed atomic KV persistence across runs)
+//   - `chiib:storage` (sandboxed atomic file persistence across runs)
 //   - `chiib:inspect/remote` (live TCP JSON-RPC server inspectable from
 //     `tools/chiib-inspect --port <port> --token <token>`)
 
+import "core:encoding/json"
 import "core:fmt"
 import "core:os"
 import app "chiib:app"
 import inspect "chiib:inspect"
 import logging "chiib:logging"
 import remote "chiib:inspect/remote"
-import plug "chiib:plugin"
+import plat "chiib:platform"
 import sh "chiib:shell"
 import stor "chiib:storage"
 import ui "chiib:ui"
@@ -57,12 +58,19 @@ navigate_to :: proc(st: ^State, next: View, forward: bool) {
 	ui.tween_start(&st.nav_tween, m3.DURATION_MEDIUM_1)
 }
 
+Demo_Prefs :: struct {
+	dark_mode:   bool,
+	saved_count: i64,
+}
+
 persist_prefs :: proc(a: ^app.Context) {
 	st := app.state(a, State)
 	store := stor.store(a)
 	if store == nil { return }
-	_ = stor.kv_set(store, "dark_mode", st.dark_mode)
-	_ = stor.kv_set(store, "saved_count", st.saved_count)
+	raw, err := json.marshal(Demo_Prefs{dark_mode = st.dark_mode, saved_count = st.saved_count}, allocator = context.temp_allocator)
+	if err == nil {
+		_ = stor.file_write(store, "prefs.json", raw)
+	}
 }
 
 draw_view :: proc(a: ^app.Context, ctx: ^ui.Context, st: ^State, v: View) {
@@ -241,20 +249,25 @@ setup :: proc(a: ^app.Context) {
 	})
 
 	st := app.state(a, State)
+	root_dir := "/tmp/chiib-mobile-demo"
+	dirs, dirs_ok := plat.app_dirs("chiib-mobile-demo")
+	defer plat.app_dirs_destroy(&dirs)
+	if dirs_ok && len(dirs.data_dir) > 0 {
+		root_dir = dirs.data_dir
+	}
 	if _, err := stor.install(a, {
-		root_dir    = "/tmp/chiib-mobile-demo",
+		root_dir    = root_dir,
 		namespace   = "demo",
 		quota_bytes = 1024 * 1024,
 	}); err != .None {
 		fmt.eprintf("mobile_demo: storage open failed (%v)\n", err)
 	} else if store := stor.store(a); store != nil {
-		if v, ok := stor.kv_get(store, "dark_mode"); ok {
-			if b, bok := plug.value_as_bool(v); bok { st.dark_mode = b }
-			plug.value_destroy(v)
-		}
-		if v, ok := stor.kv_get(store, "saved_count"); ok {
-			if iv, iok := plug.value_as_i64(v); iok { st.saved_count = iv }
-			plug.value_destroy(v)
+		if raw, rerr := stor.file_read(store, "prefs.json", context.temp_allocator); rerr == .None {
+			prefs: Demo_Prefs
+			if json.unmarshal(raw, &prefs, allocator = context.temp_allocator) == nil {
+				st.dark_mode = prefs.dark_mode
+				st.saved_count = prefs.saved_count
+			}
 		}
 	}
 

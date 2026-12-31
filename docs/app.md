@@ -128,7 +128,8 @@ custom embedding.
 | `chiib:plugin` | `plugin.install(a)` | Provides `Registry`. |
 | `chiib:bindings` | `bindings.install(a)` | Provides the VM-neutral `Registry` for third-party binding modules and generated definitions; `luau.install` consumes it automatically. |
 | `chiib:capabilities` | `capabilities.install(a, cfg)` | Provides `Host`; registers all capability channels on the plugin registry. Requires `plugin.install` first. |
-| `chiib:storage` | `storage.install(a, cfg)` | Provides `Store`; binds the `"storage"` plugin channel when a plugin registry exists. Requires `plugin.install` first. |
+| `chiib:storage` | `storage.install(a, cfg)` | Provides `Store`; binds the `"storage"` sandboxed FS plugin channel (with nested directory ACLs) when a plugin registry exists. Requires `plugin.install` first. |
+| `chiib:db` | `db.install(a, cfg)` | Provides background SQLite3 + FTS5 `Worker` wired to `app.wake`, with clean teardown on app shutdown. |
 | `chiib:inspect` | `inspect.install(a, opts)` | Provides `Controller`; mirrors state roots, shares the logging ring, and composes overlay/hotkey/frame hooks. Call inside `when ui.CHIIB_INSPECT`. |
 | `chiib:inspect/remote` | `remote.install(a, opts)` | Provides `Server`; polls on app tick and wakes through `app.wake`. Android dev builds also announce the bound port/token via logcat tag `Chiib` (`CHIIB_INSPECT {json}`). Requires `inspect.install` first. Call inside `when ui.CHIIB_INSPECT`. |
 | `chiib:luau` | `luau.install(a, opts)` | Provides `Runtime` and mounts the default `"app"` namespace from `scripts`/`entry`; callbacks receive `^app.Context`. Helpers: `primary_module`, `render_primary`, `reload_scripts`, `reload_entry_source`. Use `mount_namespace`/`reload_namespace` with `Sandbox` for runtime-mounted modules. |
