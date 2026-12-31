@@ -49,6 +49,11 @@ Opts :: struct {
 	inspect_def:   bool,
 	watch:         bool,
 	fresh:         bool,
+	bench_runs:    int,
+	apk_only:      bool,
+	apk_path:      string,
+	perfetto_out:  string,
+	perfetto_ms:   int,
 	app_arg:       string,
 	cmd:           string,
 	pos:           [dynamic]string,
@@ -96,6 +101,8 @@ Targets & devices:
                                     Forward Android remote inspector (discovers device port from logcat if omitted)
   android qr-start                  Generate ADB QR pairing credentials/payload
   android mdns-find --service NAME  Find the pairing endpoint for a QR service name
+  android bench [app_dir] [--target ID] [--runs N] [--apk-only] [--apk P] [--perfetto F]
+                                    Benchmark APK size, cold start, frame/jank, memory, Perfetto
 
 Live protocol control is in chiib-rpc:
   chiib-rpc hot reload              Low-level Odin chiib-hot DLL reload (use 'chiib reload' for projects)
@@ -852,6 +859,59 @@ cmd_android :: proc(o: ^Opts) -> int {
 			return 0
 		}
 		return 1
+	case "bench":
+		app_dir := len(args) > 0 ? args[0] : o.app_arg
+		if len(app_dir) == 0 { app_dir = "." }
+		abis: []string
+		if len(o.abi) > 0 { abis = {o.abi} }
+		rep, ok, err_msg := dev.run_android_bench(dev.Android_Bench_Opts{
+			app_dir       = app_dir,
+			apk_path      = o.apk_path,
+			pkg           = o.android_pkg,
+			serial        = o.target,
+			runs          = o.bench_runs,
+			apk_only      = o.apk_only,
+			perfetto_out  = o.perfetto_out,
+			perfetto_ms   = o.perfetto_ms,
+			abis          = abis,
+			manifest_path = o.android_manifest,
+		}, context.temp_allocator)
+		if !ok { return fail(o, fmt.tprintf("android bench: %s", err_msg)) }
+		if o.as_json {
+			print_json(rep)
+			return 0
+		}
+		fmt.printf("APK size (%s): %.2f MiB (native %.2f MiB, dex %.1f KiB, assets %.1f KiB, res %.1f KiB, entries %d)\n",
+			rep.apk.apk_path,
+			f64(rep.apk.total_bytes) / (1024.0 * 1024.0),
+			f64(rep.apk.native_lib_bytes) / (1024.0 * 1024.0),
+			f64(rep.apk.dex_bytes) / 1024.0,
+			f64(rep.apk.assets_bytes) / 1024.0,
+			f64(rep.apk.res_bytes + rep.apk.arsc_bytes) / 1024.0,
+			rep.apk.entry_count)
+		if rep.ttid_ms.count > 0 {
+			fmt.printf("Cold start TTID (%d runs): min=%.1fms p50=%.1fms p90=%.1fms max=%.1fms iqr=%.1fms\n",
+				rep.ttid_ms.count, rep.ttid_ms.min, rep.ttid_ms.p50, rep.ttid_ms.p90, rep.ttid_ms.max, rep.ttid_ms.iqr)
+		}
+		if rep.ttfd_ms.count > 0 {
+			fmt.printf("Cold start TTFD (%d runs): min=%.1fms p50=%.1fms p90=%.1fms max=%.1fms iqr=%.1fms\n",
+				rep.ttfd_ms.count, rep.ttfd_ms.min, rep.ttfd_ms.p50, rep.ttfd_ms.p90, rep.ttfd_ms.max, rep.ttfd_ms.iqr)
+		}
+		if rep.gfxinfo.total_frames > 0 || rep.gfxinfo.frame_ms.count > 0 {
+			fmt.printf("Frames: total=%d janky=%d (%.1f%%) p50=%.2fms p90=%.2fms p99=%.2fms\n",
+				rep.gfxinfo.total_frames, rep.gfxinfo.janky_frames, rep.gfxinfo.jank_pct,
+				rep.gfxinfo.frame_ms.p50, rep.gfxinfo.frame_ms.p90, rep.gfxinfo.frame_ms.p99)
+		}
+		if rep.meminfo.total_pss_kb > 0 {
+			fmt.printf("Memory: total_pss=%.1f MiB native_heap=%.1f MiB graphics=%.1f MiB\n",
+				f64(rep.meminfo.total_pss_kb) / 1024.0,
+				f64(rep.meminfo.native_heap_kb) / 1024.0,
+				f64(rep.meminfo.graphics_kb) / 1024.0)
+		}
+		if len(rep.perfetto_trace) > 0 {
+			fmt.printf("Perfetto trace: %s\n", rep.perfetto_trace)
+		}
+		return 0
 	case:
 		return fail(o, fmt.tprintf("android: unknown subcommand '%s'", sub), 2)
 	}
@@ -1118,6 +1178,18 @@ run :: proc() -> int {
 			o.watch = true; i += 1
 		case a == "--fresh":
 			o.fresh = true; i += 1
+		case a == "--apk-only":
+			o.apk_only = true; i += 1
+		case a == "--runs" && i + 1 < len(args):
+			if n, ok := strconv.parse_int(args[i + 1]); ok { o.bench_runs = n }
+			i += 2
+		case a == "--apk" && i + 1 < len(args):
+			o.apk_path = args[i + 1]; i += 2
+		case a == "--perfetto" && i + 1 < len(args):
+			o.perfetto_out = args[i + 1]; i += 2
+		case a == "--perfetto-ms" && i + 1 < len(args):
+			if n, ok := strconv.parse_int(args[i + 1]); ok { o.perfetto_ms = n }
+			i += 2
 		case a == "--pid" && i + 1 < len(args):
 			if n, ok := strconv.parse_int(args[i + 1]); ok { o.pid = n }
 			i += 2

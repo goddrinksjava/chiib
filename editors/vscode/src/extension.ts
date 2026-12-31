@@ -318,6 +318,33 @@ async function cmdBuildApk(): Promise<void> {
   await runTask('Build Android APK', 'chiib', args);
 }
 
+async function cmdBenchAndroid(): Promise<void> {
+  const mode = await vscode.window.showQuickPick(
+    [
+      { label: 'Full device benchmark', description: 'APK size, 5x cold start (TTID/TTFD), gfxinfo, meminfo', id: 'full' },
+      { label: 'Full + Perfetto trace', description: 'Includes ATrace Perfetto capture to build/chiib.perfetto-trace', id: 'perfetto' },
+      { label: 'APK size only', description: 'Offline APK zip breakdown (no device required)', id: 'apk' },
+    ],
+    { placeHolder: 'Select Android benchmark mode' }
+  );
+  if (!mode) return;
+  const appDir = resolveAppDir();
+  const args = ['android', 'bench'];
+  if (appDir) args.push(appDir);
+  if (mode.id === 'apk') {
+    args.push('--apk-only');
+  } else {
+    if (selectedTarget.id && selectedTarget.id !== 'desktop') {
+      args.push('--target', selectedTarget.id);
+    }
+    if (mode.id === 'perfetto') {
+      const root = projectRoot();
+      args.push('--perfetto', path.join(root, 'build', 'chiib.perfetto-trace'));
+    }
+  }
+  await runTask('Benchmark Android App', 'chiib', args);
+}
+
 async function cmdRun(): Promise<void> {
   if (activeRunExecution) {
     vscode.window.showInformationMessage('A chiib app is already running. Stop it first.');
@@ -899,6 +926,7 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.commands.registerCommand('chiib.connectAndroidWifi', cmdConnectAndroidWifi),
     vscode.commands.registerCommand('chiib.launchEmulator', cmdLaunchEmulator),
     vscode.commands.registerCommand('chiib.buildApk', cmdBuildApk),
+    vscode.commands.registerCommand('chiib.benchAndroid', cmdBenchAndroid),
     vscode.commands.registerCommand('chiib.reload', cmdReload),
     vscode.commands.registerCommand('chiib.pushLuau', () => cmdPushLuau()),
     vscode.commands.registerCommand('chiib.selectTarget', cmdSelectTarget),

@@ -86,6 +86,11 @@
         "icon": "$(package)"
       },
       {
+        "command": "chiib.benchAndroid",
+        "title": "chiib: Benchmark Android App",
+        "icon": "$(dashboard)"
+      },
+      {
         "command": "chiib.reload",
         "title": "chiib: Reload App (Odin Hot / Luau Push)",
         "icon": "$(debug-restart)"

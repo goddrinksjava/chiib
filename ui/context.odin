@@ -281,6 +281,12 @@ Context :: struct {
 	profile_stack:      [dynamic]i32,
 	pass_timings:       Pass_Timings_Us,
 	last_pass_timings:  Pass_Timings_Us, // completed previous frame (for remote/paused readers)
+
+	// Optional OS-agnostic external trace sink (e.g. Android ATrace / Perfetto).
+	// Active even when CHIIB_INSPECT is false; single nil-pointer check when unset.
+	trace_begin: proc(name: string, user: rawptr),
+	trace_end:   proc(user: rawptr),
+	trace_user:  rawptr,
 }
 
 Open_Frame :: struct {

@@ -281,10 +281,18 @@ the UI/runtime side. The real gaps are below.
    date/time, decimal, and CLDR plural formatting paired with OS-resolved live
    timezone/DST (`platform.local_time`).
 
-10. **Mobile test/benchmark infrastructure**
-    Headless unit/semantic tests and inspector exist, but there is no Android
-    instrumented/screenshot test harness or Baseline Profiles/Macrobenchmark
-    setup. Real-world mobile benchmarks are already an explicit roadmap item.
+10. **Mobile test/benchmark infrastructure** *(covered)*
+    `dev/android_test_harness.odin` provides a host-driven Android E2E test
+    harness (`dev.Android_Test_Session`) over ADB + `inspect/remote` RPC
+    (install, launch, `adb forward`, live UI tree/semantic queries, synthetic
+    input, `adb shell input swipe`, `KEYCODE_BACK`, deep-link intents, and
+    logcat crash/ANR checks). `dev/android_bench.odin` + `chiib android bench`
+    (and VS Code `chiib.benchAndroid`) measure APK size breakdown, multi-run
+    cold-start TTID/TTFD distributions, `dumpsys gfxinfo framestats` frame/jank
+    distributions, `dumpsys meminfo` PSS/native/graphics memory, and optional
+    Perfetto traces (`--perfetto`) backed by OS-agnostic `ui.Context`
+    `trace_begin`/`trace_end` hooks wired to Android `ATrace` in
+    `platform/android/trace.odin` and `shell/android.odin`.
 
 11. **Android `content://` URI / SAF file access** *(covered)*
     `capabilities/uri.odin` provides cross-platform `Uri_File` (`^os.File`

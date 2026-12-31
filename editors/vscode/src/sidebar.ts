@@ -94,6 +94,7 @@ export class ProjectActionsProvider implements vscode.TreeDataProvider<SidebarIt
     }
     if (projectHasAndroid()) {
       items.push(new SidebarItem('Build Android APK', 'native Odin', 'package', { command: 'chiib.buildApk', title: 'Build APK' }));
+      items.push(new SidebarItem('Benchmark Android App', 'size / startup / jank / Perfetto', 'dashboard', { command: 'chiib.benchAndroid', title: 'Benchmark Android App' }));
     }
     items.push(
       new SidebarItem('Open DevTools Companion', 'inspector', 'inspect', { command: 'chiib.openInspector', title: 'Inspector' }),

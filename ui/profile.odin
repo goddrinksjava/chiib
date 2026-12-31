@@ -68,7 +68,8 @@ Profile_Span :: struct {
 
 // Profile_Span_Token identifies an open profile span; span == -1 when not recording.
 Profile_Span_Token :: struct {
-	span: i32,
+	span:   i32,
+	traced: bool,
 }
 
 // profile_span_name resolves a span's name from its owning Frame_Tree.
@@ -82,13 +83,18 @@ profile_span_name :: proc(tree: ^Frame_Tree, span: ^Profile_Span) -> string {
 // profile_pass_begin opens a profile span tagged with `pass` (used by ui and
 // shell for automatic top-level pass spans). Pair with profile_span_end.
 profile_pass_begin :: proc(ctx: ^Context, pass: Profile_Pass, name: string, loc := #caller_location) -> Profile_Span_Token {
+	traced := false
+	if ctx != nil && ctx.trace_begin != nil {
+		ctx.trace_begin(name, ctx.trace_user)
+		traced = true
+	}
 	when CHIIB_INSPECT {
-		if ctx == nil || !ctx.profile_enabled { return Profile_Span_Token{span = -1} }
+		if ctx == nil || !ctx.profile_enabled { return Profile_Span_Token{span = -1, traced = traced} }
 		t := cur_tree(ctx)
 		depth := len(ctx.profile_stack)
 		if depth >= PROFILE_MAX_DEPTH || len(t.profile_spans) >= PROFILE_MAX_SPANS {
 			t.profile_overflow += 1
-			return Profile_Span_Token{span = -1}
+			return Profile_Span_Token{span = -1, traced = traced}
 		}
 		parent: i32 = -1
 		if depth > 0 { parent = ctx.profile_stack[depth-1] }
@@ -114,9 +120,9 @@ profile_pass_begin :: proc(ctx: ^Context, pass: Profile_Pass, name: string, loc 
 			loc      = loc,
 		})
 		append(&ctx.profile_stack, idx)
-		return Profile_Span_Token{span = idx}
+		return Profile_Span_Token{span = idx, traced = traced}
 	} else {
-		return Profile_Span_Token{span = -1}
+		return Profile_Span_Token{span = -1, traced = traced}
 	}
 }
 
@@ -130,6 +136,9 @@ profile_span_begin :: proc(ctx: ^Context, name: string, loc := #caller_location)
 // Safe no-op when tok.span < 0 or ctx == nil; unmatched/out-of-order ends assert
 // in dev and degrade safely without corrupting the parent chain in release.
 profile_span_end :: proc(ctx: ^Context, tok: Profile_Span_Token) {
+	if tok.traced && ctx != nil && ctx.trace_end != nil {
+		ctx.trace_end(ctx.trace_user)
+	}
 	when CHIIB_INSPECT {
 		if ctx == nil || tok.span < 0 { return }
 		t := cur_tree(ctx)

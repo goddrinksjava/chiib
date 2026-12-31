@@ -10,6 +10,7 @@ package shell
 import "core:log"
 import "core:mem"
 import "core:sync"
+import "core:time"
 import ui "chiib:ui"
 import vk_backend "chiib:backends/vulkan"
 import plat "chiib:platform"
@@ -93,6 +94,7 @@ Android_Host_State :: struct {
 	idle_logged:          bool,
 	frames_since_idle:    u64,
 	total_frames:         u64,
+	create_tick:          time.Tick,
 	logged_swap:          bool,
 	logged_target:        vk_backend.Target_Handle,
 	logged_pre_transform: u32,
@@ -351,6 +353,17 @@ host_create :: proc(user: rawptr) -> bool {
 	host.idle_logged = false
 	host.prev_ime_key = 0
 	host.total_frames = 0
+	host.create_tick = time.tick_now()
+	if host.entry != nil {
+		host.entry.ctx.trace_begin = proc(name: string, user: rawptr) {
+			_ = user
+			and.trace_begin(name)
+		}
+		host.entry.ctx.trace_end = proc(user: rawptr) {
+			_ = user
+			and.trace_end()
+		}
+	}
 	host.frames_since_idle = 0
 	host.logged_swap = false
 	host.logged_target = vk_backend.INVALID_TARGET
@@ -617,8 +630,10 @@ host_frame :: proc(user: rawptr, now_ms: i64) {
 		host.total_frames += 1
 		host.frames_since_idle += 1
 		if host.total_frames == 1 {
+			ttfd_ms := f64(time.tick_since(host.create_tick)) / f64(time.Millisecond)
 			log.infof("[chiib/shell] first frame rendered (total logical %dx%d)",
 				entry.surface_w, entry.surface_h)
+			log.infof("[chiib/bench] ttfd_ms=%.2f", ttfd_ms)
 		}
 		if !host.logged_color_emoji {
 			color_count := 0
