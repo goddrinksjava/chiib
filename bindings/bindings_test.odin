@@ -458,3 +458,58 @@ test_api_json_ir_roundtrip_and_projection :: proc(t: ^testing.T) {
 	testing.expect(t, strings.contains(ts_out, "export declare namespace demo {"))
 	testing.expect(t, strings.contains(ts_out, "function select(idx: number): [number, boolean];"))
 }
+
+@(test)
+test_reflect_cache_nested_rehash_pointer_stability :: proc(t: ^testing.T) {
+	// 18 distinct nested struct types force `Reflect_Cache.descs` (initial cap 16)
+	// to rehash mid-`fill_struct` while the outer struct's `Struct_Desc` is live.
+	S01 :: struct { v: i32 }
+	S02 :: struct { v: i32 }
+	S03 :: struct { v: i32 }
+	S04 :: struct { v: i32 }
+	S05 :: struct { v: i32 }
+	S06 :: struct { v: i32 }
+	S07 :: struct { v: i32 }
+	S08 :: struct { v: i32 }
+	S09 :: struct { v: i32 }
+	S10 :: struct { v: i32 }
+	S11 :: struct { v: i32 }
+	S12 :: struct { v: i32 }
+	S13 :: struct { v: i32 }
+	S14 :: struct { v: i32 }
+	S15 :: struct { v: i32 }
+	S16 :: struct { v: i32 }
+	S17 :: struct { v: i32 }
+	S18 :: struct { v: i32 }
+	Outer :: struct {
+		s01: S01, s02: S02, s03: S03, s04: S04, s05: S05, s06: S06,
+		s07: S07, s08: S08, s09: S09, s10: S10, s11: S11, s12: S12,
+		s13: S13, s14: S14, s15: S15, s16: S16, s17: S17, s18: S18,
+	}
+
+	cache: Reflect_Cache
+	reflect_cache_init(&cache)
+	defer reflect_cache_destroy(&cache)
+
+	ctx: ui.Context
+	ui.keymap_init(&ctx)
+	defer ui.destroy_context(&ctx)
+
+	m := make(map[string]plug.Value, 18, context.temp_allocator)
+	names := [18]string{
+		"s01", "s02", "s03", "s04", "s05", "s06",
+		"s07", "s08", "s09", "s10", "s11", "s12",
+		"s13", "s14", "s15", "s16", "s17", "s18",
+	}
+	for name, i in names {
+		sub := make(map[string]plug.Value, 1, context.temp_allocator)
+		sub["v"] = i64(i + 1)
+		m[name] = sub
+	}
+
+	out: Outer
+	fill_from_value(&cache, m, &ctx, &out)
+	testing.expect_value(t, out.s01.v, i32(1))
+	testing.expect_value(t, out.s09.v, i32(9))
+	testing.expect_value(t, out.s18.v, i32(18))
+}

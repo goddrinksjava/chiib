@@ -49,23 +49,28 @@ Struct_Desc :: struct {
 }
 
 // Reflect_Cache caches O(1) field-lookup descriptors per Odin struct type so
-// `fill_struct` does zero reflection walking in steady state.
+// `fill_struct` does zero reflection walking in steady state. Descriptors are
+// heap-allocated (`^Struct_Desc`) so recursive nested-struct fills that trigger
+// map rehashes never invalidate an outer frame's descriptor pointer.
 Reflect_Cache :: struct {
 	allocator: runtime.Allocator,
-	descs:     map[^runtime.Type_Info]Struct_Desc,
+	descs:     map[^runtime.Type_Info]^Struct_Desc,
 }
 
 // reflect_cache_init initializes `c` with `allocator`.
 reflect_cache_init :: proc(c: ^Reflect_Cache, allocator := context.allocator) {
 	c.allocator = allocator
-	c.descs = make(map[^runtime.Type_Info]Struct_Desc, 16, allocator)
+	c.descs = make(map[^runtime.Type_Info]^Struct_Desc, 16, allocator)
 }
 
 // reflect_cache_destroy frees all cached struct descriptors.
 reflect_cache_destroy :: proc(c: ^Reflect_Cache) {
 	if c == nil { return }
-	for _, &d in c.descs {
-		delete(d.fields)
+	for _, d in c.descs {
+		if d != nil {
+			delete(d.fields)
+			free(d, c.allocator)
+		}
 	}
 	delete(c.descs)
 	c.descs = nil
@@ -124,7 +129,7 @@ get_struct_desc :: proc(c: ^Reflect_Cache, ti: ^runtime.Type_Info) -> (^Struct_D
 	if c.descs == nil {
 		reflect_cache_init(c, c.allocator.procedure != nil ? c.allocator : context.allocator)
 	}
-	if d, ok := &c.descs[ti]; ok { return d, true }
+	if d, ok := c.descs[ti]; ok { return d, true }
 
 	base := runtime.type_info_base(ti)
 	s, ok := base.variant.(^runtime.Type_Info_Struct)
@@ -143,8 +148,10 @@ get_struct_desc :: proc(c: ^Reflect_Cache, ti: ^runtime.Type_Info) -> (^Struct_D
 		if len(fname) == 0 || fname == "_" { continue }
 		fields[fname] = Field_Desc{offset = s.offsets[i], ti = s.types[i]}
 	}
-	c.descs[ti] = Struct_Desc{name = name, fields = fields}
-	return &c.descs[ti], true
+	d := new(Struct_Desc, c.allocator)
+	d^ = Struct_Desc{name = name, fields = fields}
+	c.descs[ti] = d
+	return d, true
 }
 
 @(private = "file")
