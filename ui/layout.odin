@@ -685,7 +685,7 @@ assign_widths :: proc(s: ^Layout_Ctx, idx: i32) {
 			if is_float_node(t, k) { continue }
 			kd := t.decl[k]
 			kind := decl_w_kind(kd)
-			if kind == .Fill {
+			if kind == .Fill || kind == .Grow {
 				t.sizes[k].x = clamp_px(inner, kd.w_min, kd.w_max)
 			} else if kind == .Fit && effective_cross(t, k, cp.cross) == .Stretch {
 				t.sizes[k].x = clamp_px(inner, kd.w_min, kd.w_max)
@@ -702,7 +702,7 @@ assign_widths :: proc(s: ^Layout_Ctx, idx: i32) {
 			if is_float_node(t, k) { continue }
 			kd := t.decl[k]
 			kind := decl_w_kind(kd)
-			if kind == .Fill {
+			if kind == .Fill || kind == .Grow {
 				t.sizes[k].x = clamp_px(inner, kd.w_min, kd.w_max)
 			} else if kind == .Fit && t.sizes[k].x > inner {
 				if te := text_extra_of(s.ctx, k); te != nil && te.wrap_mode != .None {
@@ -723,7 +723,7 @@ assign_widths :: proc(s: ^Layout_Ctx, idx: i32) {
 				}
 			}
 			kind := decl_w_kind(kd)
-			if kind == .Fill {
+			if kind == .Fill || kind == .Grow {
 				t.sizes[k].x = clamp_px(inner, kd.w_min, kd.w_max)
 			} else if decl_layout(d) == .Overlay && kind == .Fit && t.sizes[k].x > inner {
 				if te := text_extra_of(s.ctx, k); te != nil && te.wrap_mode != .None {
@@ -1029,7 +1029,8 @@ assign_heights :: proc(s: ^Layout_Ctx, idx: i32) {
 		for k in kids {
 			if is_float_node(t, k) { continue }
 			kd := t.decl[k]
-			if decl_h_kind(kd) == .Fill {
+			hk := decl_h_kind(kd)
+			if hk == .Fill || hk == .Grow {
 				t.sizes[k].y = clamp_px(inner, kd.h_min, kd.h_max)
 			}
 		}
@@ -1060,7 +1061,7 @@ assign_heights :: proc(s: ^Layout_Ctx, idx: i32) {
 			if is_float_node(t, k) { continue }
 			kd := t.decl[k]
 			kind := decl_h_kind(kd)
-			if kind == .Fill {
+			if kind == .Fill || kind == .Grow {
 				t.sizes[k].y = clamp_px(inner, kd.h_min, kd.h_max)
 			} else if kind == .Fit && effective_cross(t, k, cp.cross) == .Stretch {
 				t.sizes[k].y = clamp_px(inner, kd.h_min, kd.h_max)
@@ -1081,7 +1082,7 @@ assign_heights :: proc(s: ^Layout_Ctx, idx: i32) {
 				if is_float_node(t, k) { continue }
 				kd := t.decl[k]
 				kind := decl_h_kind(kd)
-				if kind == .Fill {
+				if kind == .Fill || kind == .Grow {
 					t.sizes[k].y = clamp_px(inner, kd.h_min, kd.h_max)
 				} else if kind == .Fit && effective_cross(t, k, cp.cross) == .Stretch {
 					t.sizes[k].y = clamp_px(lh, kd.h_min, kd.h_max)
@@ -1100,7 +1101,8 @@ assign_heights :: proc(s: ^Layout_Ctx, idx: i32) {
 					continue
 				}
 			}
-			if decl_h_kind(kd) == .Fill {
+			hk := decl_h_kind(kd)
+			if hk == .Fill || hk == .Grow {
 				t.sizes[k].y = clamp_px(inner, kd.h_min, kd.h_max)
 			}
 		}

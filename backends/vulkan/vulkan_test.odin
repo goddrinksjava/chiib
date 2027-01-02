@@ -1488,3 +1488,124 @@ test_choose_present_mode_immediate_fallbacks :: proc(t: ^testing.T) {
 	testing.expect_value(t, choose_present_mode(.Mailbox, all[:]), vk.PresentModeKHR.MAILBOX)
 	testing.expect_value(t, choose_present_mode(.Fifo, all[:]), vk.PresentModeKHR.FIFO)
 }
+
+@(test)
+test_sparkline_clip_gradient_gpu :: proc(tst: ^testing.T) {
+	b: Backend
+	err := device_create(&b, context.allocator, false, true)
+	if err == .No_Device || err == .No_Instance {
+		testing.expect(tst, true, "skipped: no ICD")
+		return
+	}
+	testing.expect(tst, err == .None)
+	defer backend_deinit(&b)
+	// Scene wider than CLIP_ATLAS_SIZE (2048) to catch frustum-clipping of
+	// path clips beyond x = 2048 as well as negative-viewport top-row artifacts.
+	W, H :: 2400, 300
+	scene_recreate(&b, W, H)
+
+	cl: r.CmdList
+	defer r.cmdlist_free(&cl)
+
+	// Place sparkline crossing x = 2048 (1980..2205) and at y = 137 (> 0).
+	ox: f32 = 1980
+	oy: f32 = 137
+	sw: f32 = 225
+	sh: f32 = 48
+	pad_y: f32 = 3.2
+	plot_h := sh - 2 * pad_y
+
+	// Wave matching opintel dbo.sp_provision_l2: 16 points of sin(phase + k*0.55)
+	// Subdivided with monotonic Catmull-Rom (matching widgets.sparkline)
+	vals := [16]f32{
+		23.000, 21.820, 18.628, 14.365, 10.301, 7.624, 7.053, 8.712,
+		12.164, 16.410, 20.233, 22.567, 22.845, 20.996, 17.446, 13.153,
+	}
+	lo := vals[0]
+	hi := vals[0]
+	for v in vals {
+		if v < lo { lo = v }
+		if v > hi { hi = v }
+	}
+	rng := hi - lo
+	raw: [16]r.Vec2_Like
+	for k in 0 ..< 16 {
+		u := f32(k) / 15.0
+		t := clamp((vals[k] - lo) / rng, 0, 1)
+		raw[k] = {ox + u * sw, oy + pad_y + (1.0 - t) * plot_h}
+	}
+	off := i32(len(cl.path_pts))
+	tau: f32 = 0.35
+	for i in 0 ..< 15 {
+		p0 := raw[max(i - 1, 0)]
+		p1 := raw[i]
+		p2 := raw[i + 1]
+		p3 := raw[min(i + 2, 15)]
+		append(&cl.path_pts, p1)
+		y_lo := min(p1.y, p2.y)
+		y_hi := max(p1.y, p2.y)
+		m1x := (p2.x - p0.x) * tau
+		m1y := (p2.y - p0.y) * tau
+		m2x := (p3.x - p1.x) * tau
+		m2y := (p3.y - p1.y) * tau
+		for s in 1 ..< 5 {
+			tt := f32(s) / 5.0
+			t2 := tt * tt
+			t3 := t2 * tt
+			h1 := 2 * t3 - 3 * t2 + 1
+			h2 := -2 * t3 + 3 * t2
+			h3 := t3 - 2 * t2 + tt
+			h4 := t3 - t2
+			x := h1 * p1.x + h2 * p2.x + h3 * m1x + h4 * m2x
+			y := clamp(h1 * p1.y + h2 * p2.y + h3 * m1y + h4 * m2y, y_lo, y_hi)
+			append(&cl.path_pts, r.Vec2_Like{x, y})
+		}
+	}
+	append(&cl.path_pts, raw[15])
+	append(&cl.path_pts, r.Vec2_Like{ox + sw, oy + sh})
+	append(&cl.path_pts, r.Vec2_Like{ox, oy + sh})
+	cnt := i32(len(cl.path_pts)) - off
+
+	ci := r.cmdlist_push_clip(&cl, r.ClipEntry{
+		kind = .Path,
+		rect = {ox, oy, sw, sh},
+		path_off = off,
+		path_cnt = cnt,
+	})
+	append(&cl.grad_stops, r.Gradient_Stop{offset = 0, color = {0.5, 0.7, 1.0, 0.5}})
+	append(&cl.grad_stops, r.Gradient_Stop{offset = 1, color = {0.5, 0.7, 1.0, 0.0}})
+	append(&cl.effects, r.Effect_Payload{
+		kind = .Gradient,
+		grad_kind = .Linear,
+		p0 = {0, 0},
+		p1 = {0, 1},
+		stop_off = 0,
+		stop_cnt = 2,
+	})
+	r.cmdlist_emit(&cl, r.Cmd{tag = .Effect, clip_idx = ci, payload = 0, rect = {ox, oy, sw, sh}})
+
+	res := render_frame(&b, &cl, nil)
+	testing.expect(tst, res == .Ok)
+	bytes, ok := readback_scene(&b, context.allocator)
+	testing.expect(tst, ok)
+	if !ok { return }
+	defer delete(bytes)
+
+	at_a :: proc(bytes: []u8, x, y: int) -> f32 {
+		return img.read_half4(bytes, (y * W + x) * 8).a
+	}
+	// Under left descent (x = 1980 + 15 = 1995 < 2048, y = 137 + 24)
+	al := at_a(bytes, 1995, 161)
+	// Under right hump (x = 1980 + 170 = 2150 > 2048, y = 137 + 24)
+	ar := at_a(bytes, 2150, 161)
+	// Top row (y = 137, above curve peak at 137 + 3.2): must be completely empty across entire width!
+	max_top: f32 = 0
+	for dx in 0 ..< int(sw) {
+		a := at_a(bytes, int(ox) + dx, int(oy))
+		if a > max_top { max_top = a }
+	}
+	testing.expectf(tst, al > 0.1, "left descent alpha expected > 0.1, got %f", al)
+	testing.expectf(tst, ar > 0.1, "right hump (>2048px) alpha expected > 0.1, got %f", ar)
+	testing.expectf(tst, max_top < 0.01, "top row above curve should be empty, got max alpha %f", max_top)
+	testing.expectf(tst, b.validation_errors == 0, "validation errors: %d", b.validation_errors)
+}

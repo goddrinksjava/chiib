@@ -82,3 +82,49 @@ test_palette_click_row_chooses_not_dismisses :: proc(t: ^testing.T) {
 	testing.expect_value(t, out.kind, Palette_Outcome_Kind.Chosen)
 	testing.expect_value(t, out.index, i32(1))
 }
+
+@(test)
+test_palette_arrow_keys_navigate :: proc(t: ^testing.T) {
+	ctx := wctx()
+	defer ui.destroy_context(&ctx)
+	PAL :: u64(0x9A1E7703)
+	pst: Palette_State
+	defer palette_state_destroy(&pst)
+	entries := []Palette_Entry{
+		{title = "First"},
+		{title = "Second"},
+		{title = "Third"},
+	}
+
+	step :: proc(ctx: ^ui.Context, pst: ^Palette_State, entries: []Palette_Entry, now: i64) -> Palette_Outcome {
+		ui.begin_frame(ctx, {640, 480}, 1, now)
+		if ui.inert_scope(ctx, true) {
+			if ui.column_scope(ctx, ui.Options{width = ui.sizing_fixed(640), height = ui.sizing_fixed(480)}) {
+				_ = button(ctx, ui.key_from(0, "bg_btn"), "Background")
+			}
+		}
+		out := palette(ctx, PAL, entries, {}, pst)
+		_ = ui.end_frame(ctx)
+		return out
+	}
+
+	// Open palette (frame 0), settle focus (frame 1).
+	_ = step(&ctx, &pst, entries, 0)
+	_ = step(&ctx, &pst, entries, 16)
+	testing.expect_value(t, pst.selected, i32(0))
+
+	// Press Down -> should select index 1.
+	ui.push_event(&ctx, ui.Event{kind = .Key, code = .Down})
+	_ = step(&ctx, &pst, entries, 32)
+	testing.expect_value(t, pst.selected, i32(1))
+
+	// Press Down again -> should select index 2.
+	ui.push_event(&ctx, ui.Event{kind = .Key, code = .Down})
+	_ = step(&ctx, &pst, entries, 48)
+	testing.expect_value(t, pst.selected, i32(2))
+
+	// Press Up -> should select index 1.
+	ui.push_event(&ctx, ui.Event{kind = .Key, code = .Up})
+	_ = step(&ctx, &pst, entries, 64)
+	testing.expect_value(t, pst.selected, i32(1))
+}

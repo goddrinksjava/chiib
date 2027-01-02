@@ -1907,8 +1907,8 @@ graph_node_scope :: proc(
 	sty := &st.active_style
 	z := st.view.zoom
 
-	nw := opts.width > 0 ? opts.width : 248.0
-	nh := opts.min_height > 0 ? opts.min_height : 84.0
+	nw := f32(ui.dp(ctx, opts.width > 0 ? opts.width : 248.0))
+	nh := f32(ui.dp(ctx, opts.min_height > 0 ? opts.min_height : 84.0))
 	accent := opts.accent != 0 ? opts.accent : sty.palette[0]
 	selected := graph_is_selected(st, node_id)
 
@@ -2156,8 +2156,8 @@ graph_node_scope :: proc(
 	pscale := (!zoom_settled && st.active_opts.smooth_camera && lz > 0.001) ? (z / lz) : f32(0)
 
 	rad := ui.Px(clamp(f32(sty.node_radius) * lz, 4, 14))
-	min_w := ui.Px((opts.width > 0 ? opts.width : 248.0) * lz)
-	min_h := ui.Px((opts.min_height > 0 ? opts.min_height : 84.0) * lz)
+	min_w := ui.dp(ctx, opts.width > 0 ? opts.width : 248.0) * ui.Px(lz)
+	min_h := ui.dp(ctx, opts.min_height > 0 ? opts.min_height : 84.0) * ui.Px(lz)
 	_ = ui.column(ctx, ui.Options{
 		key         = node_key,
 		width       = ui.Sizing{kind = .Fit, min = min_w, max = ui.inf_px()},
@@ -2189,8 +2189,8 @@ graph_node_scope :: proc(
 
 	// Default polished header (title, category pill, status dot, subtitle).
 	if !opts.hide_header && (len(opts.title) > 0 || len(opts.category) > 0 || opts.status != .None) {
-		hdr_pad_x := ui.Px(10 * lz)
-		hdr_pad_y := ui.Px(7 * lz)
+		hdr_pad_x := ui.dp(ctx, 10) * ui.Px(lz)
+		hdr_pad_y := ui.dp(ctx, 7) * ui.Px(lz)
 		if ui.column_scope(ctx, ui.Options{
 			width  = ui.fit(),
 			height = ui.fit(),
@@ -2271,8 +2271,8 @@ graph_node_scope :: proc(
 		width  = ui.fit(),
 		height = ui.fit(),
 		cross  = .Stretch,
-		pad    = ui.pad_xy(ui.Px(10 * lz), ui.Px(8 * lz)),
-		gap    = ui.Px(6 * lz),
+		pad    = ui.pad_xy(ui.dp(ctx, 10) * ui.Px(lz), ui.dp(ctx, 8) * ui.Px(lz)),
+		gap    = ui.dp(ctx, 6) * ui.Px(lz),
 	})
 	st.saved_ctx_scale = ctx.scale
 	ctx.scale = st.saved_ctx_scale * lz

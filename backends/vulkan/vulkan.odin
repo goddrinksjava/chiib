@@ -267,6 +267,7 @@ Backend :: struct {
 	clip_regions:       [dynamic]Clip_Region_Entry,
 	pending_path_clips: [dynamic]Pending_Path_Clip,
 	bake_clip_verts:    [dynamic]Path_Vert,
+	bake_clip_batches:  [dynamic]Path_Batch,
 	clip_path_buf:      [MAX_IN_FLIGHT]Vk_Buffer,
 	clip_batch_buf:     [MAX_IN_FLIGHT]Vk_Buffer,
 	clip_dummy_set:     vk.DescriptorSet,
@@ -904,6 +905,7 @@ backend_deinit :: proc(b: ^Backend) {
 	delete(b.clip_regions)
 	delete(b.pending_path_clips)
 	delete(b.bake_clip_verts)
+	delete(b.bake_clip_batches)
 	image_free(b, &b.clip_atlas_img)
 	image_free(b, &b.glyph_alpha_img)
 	image_free(b, &b.glyph_color_img)

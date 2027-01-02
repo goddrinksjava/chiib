@@ -1169,3 +1169,72 @@ test_declared_focusable_skips_inert_keyboard :: proc(tst: ^testing.T) {
 	end(&ctx)
 	_ = end_frame(&ctx)
 }
+
+@(test)
+test_hit_test_respects_ancestor_paint_scale :: proc(tst: ^testing.T) {
+	ctx := new_test_context()
+	defer destroy_context(&ctx)
+	CARD :: u64(0x5B1001)
+	BTN :: u64(0x5B1002)
+
+	// Card at (100, 100), width 200, height 100, visually scaled by 0.5 about TopLeft.
+	// Child button is laid out at local (100, 40, 80x40) -> layout rect (200..280, 140..180).
+	// Visually under paint_scale=0.5 about (100, 100), button is at (150..190, 120..140).
+	frame :: proc(ctx: ^Context) -> bool {
+		begin_frame(ctx, {400, 300}, 1, 0)
+		absolute(ctx, {width = sizing_fixed(400), height = sizing_fixed(300)})
+		column(ctx, {
+			key = CARD, width = sizing_fixed(200), height = sizing_fixed(100),
+			fixed_pos = {100, 100}, paint_scale = 0.5, squish_at = .TopLeft,
+			clip = .Local, clickable = true, pad = {100, 40, 0, 0},
+		})
+		box(ctx, {key = BTN, width = sizing_fixed(80), height = sizing_fixed(40), clickable = true})
+		end(ctx)
+		end(ctx)
+		h := hovered(ctx, BTN)
+		_ = end_frame(ctx)
+		return h
+	}
+
+	_ = frame(&ctx)
+	// Pointer at visual center of scaled button (170, 130): must hover BTN!
+	push_event(&ctx, Event{kind = .Move, pos = {170, 130}})
+	testing.expect(tst, frame(&ctx), "pointer over visually paint-scaled button must hover it")
+
+	// Pointer at unscaled layout center (240, 160): outside visually scaled card, must NOT hover BTN!
+	push_event(&ctx, Event{kind = .Move, pos = {240, 160}})
+	testing.expect(tst, !frame(&ctx), "pointer at unscaled layout rect outside visual scale must not hover")
+}
+
+@(test)
+test_dialog_preserves_arrow_keys_from_tab_nav :: proc(tst: ^testing.T) {
+	ctx := new_test_context()
+	defer destroy_context(&ctx)
+	DLG :: u64(0x5B2001)
+	BTN :: u64(0x5B2002)
+
+	build :: proc(ctx: ^Context) -> (down_ok, up_ok: bool) {
+		begin_frame(ctx, {400, 300}, 1, 0)
+		column(ctx, {width = sizing_fixed(400), height = sizing_fixed(300)})
+		box(ctx, {key = BTN, width = sizing_fixed(80), height = sizing_fixed(30), focusable = true})
+		column(ctx, {
+			key = DLG, width = sizing_fixed(200), height = sizing_fixed(120),
+			layer = .Modal, sem = Sem_Opts{role = .Dialog, label = "Picker", states = {.Modal}},
+		})
+		down_ok = key_take(ctx, .Down, 0, 0)
+		up_ok = key_take(ctx, .Up, 0, 0)
+		end(ctx)
+		end(ctx)
+		_ = end_frame(ctx)
+		return
+	}
+
+	_, _ = build(&ctx)
+	push_event(&ctx, Event{kind = .Key, code = .Down})
+	d1, _ := build(&ctx)
+	testing.expect(tst, d1, "Down arrow must reach open .Dialog via key_take, not be stolen by tab nav")
+
+	push_event(&ctx, Event{kind = .Key, code = .Up})
+	_, u1 := build(&ctx)
+	testing.expect(tst, u1, "Up arrow must reach open .Dialog via key_take, not be stolen by tab nav")
+}

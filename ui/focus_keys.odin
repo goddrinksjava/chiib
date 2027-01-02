@@ -481,11 +481,25 @@ focus_wants_arrows :: proc(ctx: ^Context, k: u64) -> bool {
 	return false
 }
 
+has_active_dialog :: proc(ctx: ^Context) -> bool {
+	pt := prev_tree(ctx)
+	for d in pt.sem_decls {
+		if d.role != .Dialog && d.role != .Menu { continue }
+		if d.node < 0 || int(d.node) >= len(pt.nodes) { continue }
+		n := &pt.nodes[d.node]
+		if node_flag(n, .Inert_Keyboard) || node_flag(n, .Hidden) { continue }
+		return true
+	}
+	return false
+}
+
 // consume_tab_navigation runs in begin_frame against the PREVIOUS
 // buffer: framework-consumed Tab/Backtab, and arrows when the previous
-// focus is not a text holder or a semantic widget that owns arrow keys
-// (slider, radio, tab, table, tree, list, menu).
+// focus is not a text holder, a semantic widget that owns arrow keys
+// (slider, radio, tab, table, tree, list, menu), or an active dialog/menu
+// overlay (which owns arrow keys at the popup tier).
 consume_tab_navigation :: proc(ctx: ^Context) {
+	dialog_open := has_active_dialog(ctx)
 	for i in 0..<len(ctx.events) {
 		ev := &ctx.events[i]
 		if ev.kind != .Key || ev.consumed || ev.repeat { continue }
@@ -508,7 +522,8 @@ consume_tab_navigation :: proc(ctx: ^Context) {
 		text_focus := ctx.focus_id_prev != 0 && focus_is_text(ctx, ctx.focus_id_prev)
 		if !is_tab {
 			// arrows: navigate only when previous focus does not own arrow keys
-			if text_focus || (ctx.focus_id_prev != 0 && focus_wants_arrows(ctx, ctx.focus_id_prev)) { continue }
+			// and no modal dialog/menu overlay is active.
+			if dialog_open || text_focus || (ctx.focus_id_prev != 0 && focus_wants_arrows(ctx, ctx.focus_id_prev)) { continue }
 		} else if code == .Tab && text_focus {
 			// Tab belongs to the text holder (editor Insert mode inserts
 			// it; Navigate mode calls focus_next itself). Backtab always

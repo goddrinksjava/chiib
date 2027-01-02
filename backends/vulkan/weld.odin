@@ -503,6 +503,7 @@ render_frame_to :: proc(b: ^Backend, th: Target_Handle, cl: ^r.CmdList, cache: ^
 	clear(&b.clip_bakes) // bake table rebuilt this frame (validity via frame_serial too)
 	clear(&b.pending_path_clips)
 	clear(&b.bake_clip_verts)
+	clear(&b.bake_clip_batches)
 
 	canvases_prepare(b)
 	if cache != nil {
@@ -588,6 +589,7 @@ render_frame_headless_cached :: proc(
 	clear(&b.clip_bakes)
 	clear(&b.pending_path_clips)
 	clear(&b.bake_clip_verts)
+	clear(&b.bake_clip_batches)
 
 	canvases_prepare(b)
 	if cache != nil { upload_glyphs(b, cache) }

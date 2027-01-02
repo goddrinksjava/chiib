@@ -147,6 +147,10 @@ queue_path_clip :: proc(b: ^Backend, cl: ^r.CmdList, e: ^r.ClipEntry, region: At
 		vert_first = first,
 		vert_count = count,
 	})
+	append(&b.bake_clip_batches, Path_Batch{
+		color  = {1, 1, 1, 1},
+		offset = {f32(region.x) - e.rect[0], f32(region.y) - e.rect[1]},
+	})
 }
 
 upload_clip_buffers :: proc(b: ^Backend, slot: int) {
@@ -154,8 +158,9 @@ upload_clip_buffers :: proc(b: ^Backend, slot: int) {
 	if len(b.bake_clip_verts) > 0 {
 		upload_buffer(b, &b.clip_path_buf[slot], bytes_of(b.bake_clip_verts[:]), {.VERTEX_BUFFER, .TRANSFER_DST})
 	}
-	batch := [1]Path_Batch{Path_Batch{color = {1, 1, 1, 1}}}
-	upload_buffer(b, &b.clip_batch_buf[slot], bytes_of(batch[:]), {.VERTEX_BUFFER, .TRANSFER_DST})
+	if len(b.bake_clip_batches) > 0 {
+		upload_buffer(b, &b.clip_batch_buf[slot], bytes_of(b.bake_clip_batches[:]), {.VERTEX_BUFFER, .TRANSFER_DST})
+	}
 }
 
 // record_pending_path_clips records all queued path-clip draws into a
@@ -203,8 +208,18 @@ record_pending_path_clips :: proc(b: ^Backend, cb: vk.CommandBuffer, slot: int) 
 	}
 	pc := [4]f32{f32(CLIP_ATLAS_SIZE), f32(CLIP_ATLAS_SIZE), 0, 0}
 	b.disp.CmdPushConstants(cb, pipe_layouts_for(b, .Path), {.VERTEX, .FRAGMENT}, 0, 16, &pc[0])
+	// Translate each clip polygon into its atlas region via Path_Batch.offset
+	// rather than a negative viewport origin: keeps every vertex inside the
+	// atlas NDC frustum regardless of screen coordinates (> CLIP_ATLAS_SIZE or
+	// negative) and avoids negative-viewport edge artifacts on RADV.
+	vp := vk.Viewport{
+		x = 0, y = 0,
+		width = CLIP_ATLAS_SIZE, height = CLIP_ATLAS_SIZE,
+		minDepth = 0, maxDepth = 1,
+	}
+	b.disp.CmdSetViewport(cb, 0, 1, &vp)
 
-	for pc_item in b.pending_path_clips {
+	for pc_item, idx in b.pending_path_clips {
 		reg := pc_item.region
 		clear_rect := vk.ClearRect{
 			rect = {{reg.x, reg.y}, {u32(reg.w), u32(reg.h)}},
@@ -212,16 +227,9 @@ record_pending_path_clips :: proc(b: ^Backend, cb: vk.CommandBuffer, slot: int) 
 		}
 		b.disp.CmdClearAttachments(cb, 1, &clear_att, 1, &clear_rect)
 		if pc_item.vert_count > 0 && have_bufs {
-			vp := vk.Viewport{
-				x = f32(reg.x) - pc_item.clip_rect[0],
-				y = f32(reg.y) - pc_item.clip_rect[1],
-				width = CLIP_ATLAS_SIZE, height = CLIP_ATLAS_SIZE,
-				minDepth = 0, maxDepth = 1,
-			}
 			sc := vk.Rect2D{offset = {reg.x, reg.y}, extent = {u32(reg.w), u32(reg.h)}}
-			b.disp.CmdSetViewport(cb, 0, 1, &vp)
 			b.disp.CmdSetScissor(cb, 0, 1, &sc)
-			b.disp.CmdDraw(cb, pc_item.vert_count, 1, pc_item.vert_first, 0)
+			b.disp.CmdDraw(cb, pc_item.vert_count, 1, pc_item.vert_first, u32(idx))
 		}
 	}
 	b.disp.CmdEndRenderPass(cb)

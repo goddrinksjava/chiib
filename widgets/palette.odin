@@ -693,7 +693,7 @@ palette :: proc(ctx: ^ui.Context, key: u64, entries: []Palette_Entry, style: Pal
 	focus_moved_away := !inert_kbd && st.taken_focus && res.focus_lost && ctx.focus_id != 0 && ctx.focus_id != query_key
 	if ui.press_outside(ctx, key) || focus_moved_away {
 		palette_begin_closing(ctx, st, Palette_Outcome{kind = .Dismissed})
-	} else if !inert_kbd && st.taken_focus && res.focus_lost && ctx.focus_id == 0 {
+	} else if !inert_kbd && st.taken_focus && !st.has_closing && ctx.focus_id == 0 {
 		ui.set_focus(ctx, query_key)
 	}
 	return Palette_Outcome{kind = .Open}

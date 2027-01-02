@@ -39,9 +39,9 @@ kv_row :: proc(
 	can_sel := opts.selectable && key != 0
 	wrap_mode: ui.Wrap_Mode = opts.no_wrap ? .None : .Word
 
-	if ui.column_scope(ctx, ui.Options{width = ui.sizing_fill(1), height = ui.sizing_fit(), gap = ui.dp(ctx, 2)}, loc) {
+	if ui.column_scope(ctx, ui.Options{width = ui.grow(), height = ui.sizing_fit(), gap = ui.dp(ctx, 2)}, loc) {
 		if ui.row_scope(ctx, ui.Options{
-			width  = ui.sizing_fill(1),
+			width  = ui.grow(),
 			height = ui.sizing_fit(),
 			gap    = ui.dp(ctx, 8),
 			cross  = .Start,

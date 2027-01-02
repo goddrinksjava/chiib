@@ -4,6 +4,43 @@ package ui
 
 import rr "chiib:render"
 
+// node_hit_pos maps window-space `pos` through the inverse of `idx`'s
+// accumulated paint transform (ancestor + own `Has_Walk_Decor` transforms).
+// Fast-paths to `pos` when the tree has no walk decors or no decorated
+// ancestor, keeping hit-testing aligned with `paint_scale` / `squish` /
+// `rotation` / `paint_offset` during animations (e.g. smooth graph zoom).
+node_hit_pos :: proc(pt: ^Frame_Tree, idx: i32, pos: Vec2) -> Vec2 {
+	if len(pt.walk_decor) == 0 || idx < 0 || int(idx) >= len(pt.nodes) { return pos }
+	chain: [32]i32
+	n_chain := 0
+	cur := idx
+	for cur >= 0 && int(cur) < len(pt.nodes) {
+		if node_flag(&pt.nodes[cur], .Has_Walk_Decor) {
+			if n_chain < len(chain) {
+				chain[n_chain] = cur
+				n_chain += 1
+			}
+		}
+		cur = pt.nodes[cur].parent
+	}
+	if n_chain == 0 { return pos }
+	xf := rr.xform_identity()
+	for ci := n_chain - 1; ci >= 0; ci -= 1 {
+		nx := node_paint_xform(pt, chain[ci])
+		if !rr.xform_is_identity(nx) {
+			xf = rr.xform_compose(xf, nx)
+		}
+	}
+	if rr.xform_is_identity(xf) { return pos }
+	det := xf.a * xf.d - xf.b * xf.c
+	if det > -1e-9 && det < 1e-9 { return pos }
+	px := f32(pos.x) - xf.tx
+	py := f32(pos.y) - xf.ty
+	lx := (xf.d * px - xf.b * py) / det
+	ly := (-xf.c * px + xf.a * py) / det
+	return {Px(lx), Px(ly)}
+}
+
 // hit_claimant: topmost (z, depth, preorder-index) eligible box at pos
 // in the previous tree. Eligible = clickable header bit or Hit_Stop.
 hit_claimant :: proc(ctx: ^Context, pt: ^Frame_Tree, pos: Vec2) -> (u64, i32) {
@@ -32,11 +69,12 @@ hit_claimant :: proc(ctx: ^Context, pt: ^Frame_Tree, pos: Vec2) -> (u64, i32) {
 			i += 1
 			continue
 		}
-		if !inline_node_point_hit(pt, i32(i), pos) {
+		lpos := node_hit_pos(pt, i32(i), pos)
+		if !inline_node_point_hit(pt, i32(i), lpos) {
 			i += 1
 			continue
 		}
-		if !path_extra_hits(pt, i32(i), pos) { i += 1; continue }
+		if !path_extra_hits(pt, i32(i), lpos) { i += 1; continue }
 		if node_clipped_at(pt, i32(i), pos, false) { i += 1; continue }
 		if hit_node_beats(pt, i32(i), best_node) {
 			best_key = n.key
@@ -385,7 +423,7 @@ node_clipped_at :: proc(pt: ^Frame_Tree, idx: i32, pos: Vec2, check_ignore: bool
 		ahdr := pt.decl[anc].header
 		if check_ignore && Hit_Mode((ahdr >> 13) & 3) == .Ignore { return true }
 		cmode := Clip_Mode((ahdr >> 15) & 3)
-		if (cmode == .Local || cmode == .Bound) && !point_in_rect(pos, pt.rects[anc]) {
+		if (cmode == .Local || cmode == .Bound) && !point_in_rect(node_hit_pos(pt, anc, pos), pt.rects[anc]) {
 			return true
 		}
 		anc = an.parent
@@ -404,8 +442,9 @@ point_hits_prev_node :: proc(ctx: ^Context, pt: ^Frame_Tree, idx: i32, pos: Vec2
 	hdr := pt.decl[idx].header
 	hit_mode := Hit_Mode((hdr >> 13) & 3)
 	if hit_mode == .Ignore || hit_mode == .Pass { return false }
-	if !inline_node_point_hit(pt, idx, pos) { return false }
-	if !path_extra_hits(pt, idx, pos) { return false }
+	lpos := node_hit_pos(pt, idx, pos)
+	if !inline_node_point_hit(pt, idx, lpos) { return false }
+	if !path_extra_hits(pt, idx, lpos) { return false }
 	return !node_clipped_at(pt, idx, pos, true)
 }
 

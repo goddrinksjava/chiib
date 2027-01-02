@@ -345,3 +345,135 @@ test_tess_cache_compaction :: proc(tst: ^testing.T) {
 	testing.expect(tst, f_s2 == 0 && n_s2 == u32(len(surv_verts)), "survivor entry hit")
 	testing.expect(tst, string(bytes_of(out[:])) == string(bytes_of(surv_verts)), "survivor vertices intact")
 }
+
+@(private = "file")
+tri_cov_at :: proc(verts: []Path_Vert, px, py: f32) -> f32 {
+	sum: f32 = 0
+	for i := 0; i + 2 < len(verts); i += 3 {
+		a := verts[i]
+		b := verts[i + 1]
+		c := verts[i + 2]
+		den := (b.pos[1] - c.pos[1]) * (a.pos[0] - c.pos[0]) + (c.pos[0] - b.pos[0]) * (a.pos[1] - c.pos[1])
+		if math.abs(den) < 1e-8 { continue }
+		w0 := ((b.pos[1] - c.pos[1]) * (px - c.pos[0]) + (c.pos[0] - b.pos[0]) * (py - c.pos[1])) / den
+		w1 := ((c.pos[1] - a.pos[1]) * (px - c.pos[0]) + (a.pos[0] - c.pos[0]) * (py - c.pos[1])) / den
+		w2 := 1.0 - w0 - w1
+		if w0 >= -1e-5 && w1 >= -1e-5 && w2 >= -1e-5 {
+			sum += w0 * a.cov + w1 * b.cov + w2 * c.cov
+		}
+	}
+	return sum
+}
+
+@(test)
+test_tess_fill_sparkline_wave :: proc(tst: ^testing.T) {
+	// Reproduce exact opintel sparkline: 16 points of sin(phase + k*0.55),
+	// monotonic Catmull-Rom adaptive subdivision, closed at y = h, over 100 phases.
+	w: f32 = 225
+	h: f32 = 24
+	pad_y: f32 = 1.6
+	plot_h := h - 2 * pad_y
+
+	raw: [16]r.Vec2_Like
+	poly: [dynamic]r.Vec2_Like
+	defer delete(poly)
+	verts: [dynamic]Path_Vert
+	defer delete(verts)
+
+	for pi in 0 ..< 100 {
+		phase := f64(pi) * (2.0 * math.PI / 100.0)
+		vals: [16]f32
+		lo: f32 = 1e9
+		hi: f32 = -1e9
+		for k in 0 ..< 16 {
+			v := f32(15.0 + math.sin(phase + f64(k) * 0.55) * 8.0)
+			vals[k] = v
+			if v < lo { lo = v }
+			if v > hi { hi = v }
+		}
+		rng := max(hi - lo, 1e-6)
+		for k in 0 ..< 16 {
+			x := (f32(k) / 15.0) * w
+			t := clamp((vals[k] - lo) / rng, 0, 1)
+			y := pad_y + (1.0 - t) * plot_h
+			raw[k] = {x, y}
+		}
+
+		// Exact copy of widgets.catmull_rom_adaptive(..., 0.7, 4.0, 8, monotonic=true)
+		clear(&poly)
+		tau: f32 = 0.7 * 0.5
+		for i in 0 ..< 15 {
+			p0 := raw[max(i - 1, 0)]
+			p1 := raw[i]
+			p2 := raw[i + 1]
+			p3 := raw[min(i + 2, 15)]
+			dx := p2.x - p1.x
+			dy := p2.y - p1.y
+			steps := clamp(int(math.ceil(math.sqrt(dx * dx + dy * dy) / 4.0)), 1, 8)
+			append(&poly, p1)
+			if steps <= 1 { continue }
+			y_lo := min(p1.y, p2.y)
+			y_hi := max(p1.y, p2.y)
+			m1x := (p2.x - p0.x) * tau
+			m1y := (p2.y - p0.y) * tau
+			m2x := (p3.x - p1.x) * tau
+			m2y := (p3.y - p1.y) * tau
+			for s in 1 ..< steps {
+				tt := f32(s) / f32(steps)
+				t2 := tt * tt
+				t3 := t2 * tt
+				h1 := 2 * t3 - 3 * t2 + 1
+				h2 := -2 * t3 + 3 * t2
+				h3 := t3 - 2 * t2 + tt
+				h4 := t3 - t2
+				x := h1 * p1.x + h2 * p2.x + h3 * m1x + h4 * m2x
+				y := clamp(h1 * p1.y + h2 * p2.y + h3 * m1y + h4 * m2y, y_lo, y_hi)
+				append(&poly, r.Vec2_Like{x, y})
+			}
+		}
+		append(&poly, raw[15])
+		append(&poly, r.Vec2_Like{w, h})
+		append(&poly, r.Vec2_Like{0, h})
+
+		clear(&verts)
+		tess_fill(&verts, poly[:], .Even_Odd, false)
+
+		// Sample across x and y, comparing tess_fill coverage vs exact tess_inside!
+		for sx in 1 ..< 22 {
+			px := f32(sx) * 10.0
+			for sy in 1 ..< 23 {
+				py := f32(sy)
+				// Skip points within 1.5 px of the curve boundary
+				near_edge := false
+				for j in 0 ..< len(poly) - 2 {
+					if math.abs(poly[j].x - px) < 6.0 && math.abs(poly[j].y - py) < 2.0 {
+						near_edge = true
+						break
+					}
+				}
+				if near_edge { continue }
+				inside := false
+				for ei := 0; ei < len(poly); ei += 1 {
+					ej := (ei + len(poly) - 1) % len(poly)
+					ay, by := poly[ei].y, poly[ej].y
+					if (ay > py) != (by > py) {
+						xint := poly[ei].x + (py - ay) * (poly[ej].x - poly[ei].x) / (by - ay)
+						if px < xint { inside = !inside }
+					}
+				}
+				cov := tri_cov_at(verts[:], px, py)
+				if inside {
+					if cov < 0.85 {
+						testing.expectf(tst, false, "phase=%d (%.1f, %.1f) INSIDE but cov=%.3f", pi, px, py, cov)
+						return
+					}
+				} else {
+					if cov > 0.15 {
+						testing.expectf(tst, false, "phase=%d (%.1f, %.1f) OUTSIDE but cov=%.3f", pi, px, py, cov)
+						return
+					}
+				}
+			}
+		}
+	}
+}

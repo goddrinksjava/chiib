@@ -577,15 +577,16 @@ signal_impl :: proc(ctx: ^Context, k: u64, region: Rect, use_region: bool) -> Si
 		} else {
 			hot = point_hits_prev_node(ctx, pt, idx, ctx.mouse) && !press_shadowed(ctx, pt, idx, ctx.mouse)
 		}
+		rel_pos := node_hit_pos(pt, idx, ctx.release_pos)
 		if frags := inline_frags_of(pt, idx); len(frags) > 0 {
 			release_in_rect = false
 			for f in frags {
-				if point_in_rect(ctx.release_pos, f.rect) { release_in_rect = true; break }
+				if point_in_rect(rel_pos, f.rect) { release_in_rect = true; break }
 			}
 		} else {
 			r := pt.rects[idx]
-			release_in_rect = ctx.release_pos.x >= r.x && ctx.release_pos.y >= r.y &&
-				ctx.release_pos.x < r.x + r.w && ctx.release_pos.y < r.y + r.h
+			release_in_rect = rel_pos.x >= r.x && rel_pos.y >= r.y &&
+				rel_pos.x < r.x + r.w && rel_pos.y < r.y + r.h
 		}
 	}
 	s.hovering = hot && !grab_by_other && !ctx.hover_cleared

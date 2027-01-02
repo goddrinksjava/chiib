@@ -55,9 +55,20 @@ Sizing :: struct {
 	max:   Px, // sentinel-normalized at declaration (Unset kind => +Inf)
 }
 
+// Grow_Base selects whether a growing box starts from its intrinsic content
+// size (`.Content`, default — safe inside `.Fit` parents like cards and graph
+// nodes) or from `0` (`.Zero` — equal-weight flex shares, scroll viewports,
+// and wrapping columns).
+Grow_Base :: enum u8 {
+	Content = 0,
+	Zero,
+}
+
 sizing_fit :: proc() -> Sizing { return {kind = .Fit, min = 0, max = inf_px()} }
 sizing_fixed :: proc(px: Px) -> Sizing { return {kind = .Fixed, value = px, min = 0, max = inf_px()} }
-sizing_grow :: proc(w: f32 = 1) -> Sizing { return {kind = .Grow, value = Px(w), min = 0, max = inf_px()} }
+sizing_grow :: proc(w: f32 = 1, base: Grow_Base = .Content) -> Sizing {
+	return {kind = base == .Zero ? .Fill : .Grow, value = Px(w), min = 0, max = inf_px()}
+}
 sizing_fill :: proc(w: f32 = 1) -> Sizing { return {kind = .Fill, value = Px(w), min = 0, max = inf_px()} }
 sizing_pct :: proc(frac: f32) -> Sizing { return {kind = .Pct, value = Px(frac), min = 0, max = inf_px()} }
 inf_px :: proc() -> Px { return Px(3.4028235e38) }
@@ -66,7 +77,7 @@ inf_px :: proc() -> Px { return Px(3.4028235e38) }
 fixed :: proc(px: Px) -> Sizing { return sizing_fixed(px) }
 fill :: proc(w: f32 = 1) -> Sizing { return sizing_fill(w) }
 fit :: proc() -> Sizing { return sizing_fit() }
-grow :: proc(w: f32 = 1) -> Sizing { return sizing_grow(w) }
+grow :: proc(w: f32 = 1, base: Grow_Base = .Content) -> Sizing { return sizing_grow(w, base) }
 pct :: proc(frac: f32) -> Sizing { return sizing_pct(frac) }
 
 Inset :: struct { l, t, r, b: Px }

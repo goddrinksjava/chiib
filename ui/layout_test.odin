@@ -303,3 +303,63 @@ test_wrap_y_stretch_uses_column_width :: proc(tst: ^testing.T) {
 	bw := cur_tree(&ctx).sizes[bi].x
 	testing.expectf(tst, bw == 80, "expected Fit child stretched to column width 80, got %v", bw)
 }
+
+@(test)
+test_grow_content_and_zero_base_and_cross_axis :: proc(tst: ^testing.T) {
+	ctx := new_test_context()
+	defer destroy_context(&ctx)
+
+	K_FIT_PARENT :: u64(0x6001)
+	K_GROW_ROW   :: u64(0x6002)
+	K_STRETCH    :: u64(0x6003)
+	K_CLAMP      :: u64(0x6004)
+	K_Z1         :: u64(0x6005)
+	K_Z2         :: u64(0x6006)
+
+	// 1. ui.grow() (.Content) expands a .Fit Column parent instead of clipping.
+	begin_frame(&ctx, {600, 400}, 1, 0)
+	if column_scope(&ctx, {key = K_FIT_PARENT, width = Sizing{kind = .Fit, min = 100, max = inf_px()}, height = fit()}) {
+		if row_scope(&ctx, {key = K_GROW_ROW, width = grow(), height = fixed(24)}) {
+			box(&ctx, {width = fixed(180), height = fixed(24)})
+		}
+	}
+	_ = end_frame(&ctx)
+	pr := cur_tree(&ctx).rects[find_node_index(&ctx, K_FIT_PARENT)]
+	rr := cur_tree(&ctx).rects[find_node_index(&ctx, K_GROW_ROW)]
+	testing.expectf(tst, pr.w == 180 && rr.w == 180, "Fit parent + Grow child should expand to 180, got parent=%v row=%v", pr.w, rr.w)
+
+	// 2. ui.grow() stretches to a wider fixed Column and clamps to a narrower fixed Column.
+	begin_frame(&ctx, {600, 400}, 1, 16)
+	if row_scope(&ctx, {width = fixed(600), height = fixed(200)}) {
+		if column_scope(&ctx, {width = fixed(300), height = fixed(100)}) {
+			if row_scope(&ctx, {key = K_STRETCH, width = grow(), height = fixed(24)}) {
+				box(&ctx, {width = fixed(80), height = fixed(24)})
+			}
+		}
+		if column_scope(&ctx, {width = fixed(120), height = fixed(100)}) {
+			if row_scope(&ctx, {key = K_CLAMP, width = grow(), height = fixed(24)}) {
+				box(&ctx, {width = fixed(240), height = fixed(24)})
+			}
+		}
+	}
+	_ = end_frame(&ctx)
+	sw := cur_tree(&ctx).rects[find_node_index(&ctx, K_STRETCH)].w
+	cw := cur_tree(&ctx).rects[find_node_index(&ctx, K_CLAMP)].w
+	testing.expectf(tst, sw == 300, "Grow cross-axis should stretch 80 -> 300, got %v", sw)
+	testing.expectf(tst, cw == 120, "Grow cross-axis should clamp 240 -> 120, got %v", cw)
+
+	// 3. ui.grow(1, .Zero) splits 50/50 regardless of unequal child content.
+	begin_frame(&ctx, {400, 200}, 1, 32)
+	if row_scope(&ctx, {width = fixed(400), height = fixed(60)}) {
+		if row_scope(&ctx, {key = K_Z1, width = grow(1, .Zero), height = fixed(40)}) {
+			box(&ctx, {width = fixed(260), height = fixed(40)})
+		}
+		if row_scope(&ctx, {key = K_Z2, width = grow(1, .Zero), height = fixed(40)}) {
+			box(&ctx, {width = fixed(40), height = fixed(40)})
+		}
+	}
+	_ = end_frame(&ctx)
+	z1w := cur_tree(&ctx).rects[find_node_index(&ctx, K_Z1)].w
+	z2w := cur_tree(&ctx).rects[find_node_index(&ctx, K_Z2)].w
+	testing.expectf(tst, z1w == 200 && z2w == 200, "grow(1, .Zero) should split 200/200, got %v/%v", z1w, z2w)
+}

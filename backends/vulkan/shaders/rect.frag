@@ -33,7 +33,7 @@ float clip_cov(vec2 p) {
     if (v_ctype == 3u) {
         vec2 uv = (p - v_clip0.xy) / max(v_clip0.zw, vec2(1.0));
         if (uv.x < 0.0 || uv.y < 0.0 || uv.x >= 1.0 || uv.y >= 1.0) return 0.0;
-        float c = texture(atlas, v_clip1.xy + uv * v_clip1.zw).r;
+        float c = textureLod(atlas, v_clip1.xy + uv * v_clip1.zw, 0.0).r;
         return ALIASED != 0 ? (c >= 0.5 ? 1.0 : 0.0) : c;
     }
     float sd = rrect_sdf(p, v_clip0, v_clip1);
