@@ -20,6 +20,8 @@ PALETTE_SQUISH :: f32(0.1)
 Palette_Entry :: struct {
 	title:      string,
 	hint:       string, // right-aligned shortcut text rendered via kbd ("" = none)
+	keywords:   string, // space-separated search synonyms ("font text size")
+	category:   string, // optional subtle category tag ("Setting", "Context", "Nav")
 	has_toggle: bool,
 	on:         bool,   // toggle state shown as on/off when has_toggle
 	rebindable: bool,   // allows inline shortcut add/change/clear via Rebind outcome
@@ -405,6 +407,22 @@ palette :: proc(ctx: ^ui.Context, key: u64, entries: []Palette_Entry, style: Pal
 					index = i32(i), score = m.score,
 					spans_off = i32(before), spans_cnt = i32(len(spans) - before),
 				})
+				continue
+			}
+			// Fall back to matching against `keywords` or `category` (slightly lower
+			// rank than direct title matches so exact titles always float to the top).
+			if len(entries[i].keywords) > 0 {
+				km := fuzzy_match(query_str, entries[i].keywords, nil, sty.match_text)
+				if km.matched {
+					append(&hits, Palette_Hit{index = i32(i), score = km.score - 5})
+					continue
+				}
+			}
+			if len(entries[i].category) > 0 {
+				cm := fuzzy_match(query_str, entries[i].category, nil, sty.match_text)
+				if cm.matched {
+					append(&hits, Palette_Hit{index = i32(i), score = cm.score - 8})
+				}
 			}
 		}
 		slice.sort_by(hits[:], proc(a, b: Palette_Hit) -> bool {
@@ -524,6 +542,18 @@ palette :: proc(ctx: ^ui.Context, key: u64, entries: []Palette_Entry, style: Pal
 			title_spans: []ui.Text_Span
 			if hit.spans_cnt > 0 {
 				title_spans = spans[hit.spans_off : hit.spans_off + hit.spans_cnt]
+			}
+			if len(entry.category) > 0 {
+				ui.label(ctx, entry.category, ui.Options{
+					width = ui.sizing_fixed(ui.dp(ctx, 72)),
+					font = sty.row_font,
+					font_size = max(sty.row_size - ui.dp(ctx, 1.5), ui.dp(ctx, 10)),
+					text_color = hint_color,
+					wrap = .None,
+					ellipsize = true,
+					no_select = true,
+					hit = .Ignore,
+				})
 			}
 			ui.label(ctx, entry.title, ui.Options{
 				width = ui.sizing_grow(1),
@@ -656,8 +686,15 @@ palette :: proc(ctx: ^ui.Context, key: u64, entries: []Palette_Entry, style: Pal
 	if rebind_out.kind == .Rebind {
 		return rebind_out
 	}
-	if ui.press_outside(ctx, key) || (!inert_kbd && st.taken_focus && res.focus_lost) {
+	// Only dismiss on focus loss when focus moved to another widget outside the
+	// palette — never when cleared to 0 by mouse-down on a non-focusable row
+	// inside the palette (which happens before left_clicked fires on mouse-up).
+	// Clicks outside the palette are already handled by press_outside.
+	focus_moved_away := !inert_kbd && st.taken_focus && res.focus_lost && ctx.focus_id != 0 && ctx.focus_id != query_key
+	if ui.press_outside(ctx, key) || focus_moved_away {
 		palette_begin_closing(ctx, st, Palette_Outcome{kind = .Dismissed})
+	} else if !inert_kbd && st.taken_focus && res.focus_lost && ctx.focus_id == 0 {
+		ui.set_focus(ctx, query_key)
 	}
 	return Palette_Outcome{kind = .Open}
 }

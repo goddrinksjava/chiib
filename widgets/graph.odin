@@ -701,8 +701,9 @@ Graph_State :: struct {
 	drag_was_locked:       bool,   // previous-frame axis-lock modifier state
 	last_group_drag_id:    u64,    // group_id that emitted Group_Moved on the previous frame
 	last_group_drag_delta: [2]f32, // delta emitted on previous frame (keeps group bbox in sync with member nodes)
-	cur_group_drag_id:     u64,
-	cur_group_drag_delta:  [2]f32,
+	cur_group_drag_id:      u64,
+	cur_group_drag_delta:   [2]f32,
+	cur_group_drag_members: [dynamic]u64,
 	latch_x:        Graph_Latch_Axis,
 	latch_y:        Graph_Latch_Axis,
 	guides_x:        [3]Graph_Guide_Line,
@@ -769,12 +770,14 @@ graph_state_init :: proc(st: ^Graph_State, allocator := context.allocator) {
 	st.ports_cur = make([dynamic]Graph_Port_Record, 0, 64, allocator)
 	st.edges_cur = make([dynamic]Graph_Edge_Record, 0, 64, allocator)
 	st.events = make([dynamic]Graph_Event, 0, 8, allocator)
+	st.cur_group_drag_members = make([dynamic]u64, 0, 16, allocator)
 }
 
 // graph_state_destroy frees all buffers owned by `st`.
 graph_state_destroy :: proc(st: ^Graph_State) {
 	if st == nil { return }
 	delete(st.selected_nodes)
+	delete(st.cur_group_drag_members)
 	delete(st.nodes_prev)
 	delete(st.nodes_cur)
 	delete(st.groups_prev)
@@ -1248,6 +1251,7 @@ graph_scope :: proc(
 	st.drag_delta = {0, 0}
 	st.cur_group_drag_id = 0
 	st.cur_group_drag_delta = {0, 0}
+	clear(&st.cur_group_drag_members)
 
 	clear(&st.events)
 	clear(&st.nodes_cur)
@@ -1646,24 +1650,6 @@ graph_group :: proc(
 		}
 	}
 	if !found { return }
-	// Compensate for the 1-frame delay between `nodes_prev` (captured before
-	// the caller's post-scope event loop) and member `pos^` (already shifted by
-	// last frame's `Group_Moved` delta), keeping group + nodes pixel-locked.
-	if st.last_group_drag_id == group_id {
-		x0 += st.last_group_drag_delta.x
-		x1 += st.last_group_drag_delta.x
-		y0 += st.last_group_drag_delta.y
-		y1 += st.last_group_drag_delta.y
-		for &p in st.ports_prev {
-			for mid in member_ids {
-				if p.node_id == mid {
-					p.world_pos.x += st.last_group_drag_delta.x
-					p.world_pos.y += st.last_group_drag_delta.y
-					break
-				}
-			}
-		}
-	}
 
 	pad := opts.padding > 0 ? opts.padding : 24.0
 	hdr_world := f32(30.0)
@@ -1752,6 +1738,21 @@ graph_group :: proc(
 					if moved.x != 0 || moved.y != 0 {
 						st.cur_group_drag_id = group_id
 						st.cur_group_drag_delta = moved
+						clear(&st.cur_group_drag_members)
+						for mid in member_ids { append(&st.cur_group_drag_members, mid) }
+						// Shift group backdrop & ports immediately on this frame so
+						// group + member nodes + edges stay pixel-locked with zero lag.
+						sp.x += moved.x * z
+						sp.y += moved.y * z
+						for &p in st.ports_prev {
+							for mid in member_ids {
+								if p.node_id == mid {
+									p.world_pos.x += moved.x
+									p.world_pos.y += moved.y
+									break
+								}
+							}
+						}
 						append(&st.events, Graph_Event{kind = .Group_Moved, group_id = group_id, delta = moved})
 					}
 				}
@@ -1926,6 +1927,19 @@ graph_node_scope :: proc(
 			if prev.id == node_id {
 				nw = max(nw, prev.size.x)
 				nh = max(nh, prev.size.y)
+				break
+			}
+		}
+	}
+
+	// Apply active group drag delta directly to member nodes so dragging a
+	// group moves its members automatically (without requiring manual event
+	// handling from callers).
+	if st.cur_group_drag_id != 0 && (st.cur_group_drag_delta.x != 0 || st.cur_group_drag_delta.y != 0) {
+		for mid in st.cur_group_drag_members {
+			if mid == node_id {
+				pos.x += st.cur_group_drag_delta.x
+				pos.y += st.cur_group_drag_delta.y
 				break
 			}
 		}

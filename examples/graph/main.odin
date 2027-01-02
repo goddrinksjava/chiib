@@ -841,12 +841,7 @@ build :: proc(a: ^app.Context, ctx: ^ui.Context) {
 				case .Group_Rename_Cancelled:
 					st.renaming_group = 0
 				case .Group_Moved:
-					for &n in sa.slice(&st.nodes) {
-						if n.group_id == ev.group_id {
-							n.pos.x += ev.delta.x
-							n.pos.y += ev.delta.y
-						}
-					}
+					// Member node positions are translated automatically by `graph_node_scope`.
 				case .Edge_Created:
 					dup := false
 					for ed in sa.slice(&st.edges) {
