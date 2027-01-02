@@ -46,18 +46,19 @@ state_store_destroy :: proc(s: ^State_Store) {
 	delete(s.user_states)
 }
 
-// user_state returns the persistent state of type `T` for `module`/`key`,
-// allocating it on first use. `destroy` (optional) runs on state_store_destroy.
-user_state :: proc(
+// user_state_ex returns the persistent state of type `T` for `module`/`key`
+// along with `existed` (false on first allocation so callers can run an
+// initializer once). `destroy` (optional) runs on state_store_destroy.
+user_state_ex :: proc(
 	s: ^State_Store,
 	module: u64,
 	key: u64,
 	$T: typeid,
 	destroy: proc(ptr: rawptr, allocator: mem.Allocator) = nil,
-) -> ^T {
+) -> (st: ^T, existed: bool) {
 	ref := State_Ref{module = module, key = key}
 	if slot, ok := s.user_states[ref]; ok {
-		return cast(^T)slot.ptr
+		return cast(^T)slot.ptr, true
 	}
 	ptr := new(T, s.allocator)
 	ptr^ = {}
@@ -68,7 +69,20 @@ user_state :: proc(
 		}
 	}
 	s.user_states[ref] = User_State{ptr = rawptr(ptr), destroy = d}
-	return ptr
+	return ptr, false
+}
+
+// user_state returns the persistent state of type `T` for `module`/`key`,
+// allocating it on first use. `destroy` (optional) runs on state_store_destroy.
+user_state :: proc(
+	s: ^State_Store,
+	module: u64,
+	key: u64,
+	$T: typeid,
+	destroy: proc(ptr: rawptr, allocator: mem.Allocator) = nil,
+) -> ^T {
+	st, _ := user_state_ex(s, module, key, T, destroy)
+	return st
 }
 
 // scroll_state returns the persistent scroll state for `key`.

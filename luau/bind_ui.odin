@@ -82,6 +82,10 @@ parse_sizing :: proc(L: ^Lua_State, idx: c.int, ctx: ^ui.Context) -> ui.Sizing {
 		lua_pop(L, 1)
 		if getfield(L, abs, "max") == LUA_TNUMBER { s.max = ui.dp(ctx, f32(tonumber(L, -1))) }
 		lua_pop(L, 1)
+		if s.kind == .Grow && getfield(L, abs, "base") == LUA_TSTRING {
+			if lua_to_str(L, -1) == "zero" { s.kind = .Fill }
+		}
+		if s.kind == .Grow { lua_pop(L, 1) }
 		return s
 	}
 	return {}
@@ -272,7 +276,15 @@ l_fit :: proc "c" (L: ^Lua_State) -> c.int {
 l_grow :: proc "c" (L: ^Lua_State) -> c.int {
 	context = odin_ctx_for_c(L)
 	w := gettop(L) >= 1 && type(L, 1) == LUA_TNUMBER ? tonumber(L, 1) : 1.0
-	return push_sizing_table(L, "grow", w)
+	push_sizing_table(L, "grow", w)
+	if gettop(L) >= 2 && type(L, 2) == LUA_TSTRING {
+		b := lua_to_str(L, 2)
+		if b == "zero" || b == "content" {
+			lua_push_str(L, b)
+			setfield(L, -2, "base")
+		}
+	}
+	return 1
 }
 
 @(private = "file")

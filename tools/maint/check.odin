@@ -1,8 +1,12 @@
 package maint
 
 import "core:fmt"
+import "core:mem"
+import "core:odin/ast"
+import "core:odin/parser"
 import "core:os"
 import "core:path/filepath"
+import "core:slice"
 import "core:strings"
 import bind "chiib:bindings"
 import bind_gen "chiib:bindings/gen"
@@ -357,6 +361,173 @@ verify_m3_gen_sync :: proc(gen_path: string) -> (bool, string) {
 	return true, ""
 }
 
+WDG_GENERATED_NAMES := [?]string{
+	"palette",
+	"titlebar",
+	"diagnostics_panel",
+	"kbd_chord",
+	"chart_legend",
+	"checkbox_tri",
+}
+
+@(private = "file")
+generate_wdg_bindings_source :: proc() -> (string, bool, string) {
+	return bind_gen.generate_source("widgets", {
+		module_name           = "wdg",
+		func_name             = "register_generated",
+		no_standalone         = true,
+		target_pkg            = "bindings_widgets",
+		source_import         = "chiib:widgets",
+		source_alias          = "wdg",
+		extra_imports         = {`ui "chiib:ui"`},
+		include_names         = WDG_GENERATED_NAMES[:],
+		preserve_scope_suffix = true,
+	})
+}
+
+verify_wdg_gen_sync :: proc(gen_path: string) -> (bool, string) {
+	gen, ok, err := generate_wdg_bindings_source()
+	if !ok { return false, fmt.aprintf("failed to generate %s: %s", gen_path, err) }
+	defer delete(gen)
+	cur, rerr := os.read_entire_file_from_path(gen_path, context.temp_allocator)
+	if rerr != nil {
+		return false, fmt.aprintf("missing %s (run: odin run tools/maint -collection:chiib=. -- sync-bindings)", gen_path)
+	}
+	if string(cur) != gen {
+		return false, fmt.aprintf("%s drift detected (run: odin run tools/maint -collection:chiib=. -- sync-bindings)", gen_path)
+	}
+	return true, ""
+}
+
+// verify_widgets_binding_coverage parses `widgets/` AST and fails if any
+// exported widget procedure (first param `^ui.Context`, not `@(private)` and
+// not `// bind: skip`) is missing from the registered `wdg` binding module.
+verify_widgets_binding_coverage :: proc() -> (bool, string) {
+	reg: bind.Registry
+	bind.registry_init(&reg, context.allocator)
+	defer bind.registry_destroy(&reg)
+	m := bind.register_module(&reg, "wdg")
+	bind_wdg.register(m)
+
+	bound: map[string]bool
+	defer delete(bound)
+	for f in m.procs { bound[f.name] = true }
+
+	caller_alloc := context.allocator
+	arena: mem.Dynamic_Arena
+	mem.dynamic_arena_init(&arena)
+	defer mem.dynamic_arena_destroy(&arena)
+	context.allocator = mem.dynamic_arena_allocator(&arena)
+	pkg, pok := parser.parse_package_from_path("widgets")
+	context.allocator = caller_alloc
+	if !pok || pkg == nil {
+		return false, strings.clone("failed to parse widgets/ package for coverage check")
+	}
+
+	is_helper_name :: proc(name: string) -> bool {
+		// Style resolvers, manual begin/end pairs (when scope/wrapper exists),
+		// low-level pop/push/mark/unwind helpers, and non-widget queries.
+		skip_suffixes := [?]string{
+			"_style_themed", "_style_default", "_end", "_end_with_title",
+			"_scope_end", "_close", "_open", "_mark", "_unwind",
+			"_row_begin", "_cell_begin", "_cell_end", "_second",
+			"_header", "_footer", "_title", "_ideal_height",
+			"_begin", "_signal", "_push", "_pop", "_host_key",
+		}
+		for suf in skip_suffixes {
+			if strings.has_suffix(name, suf) { return true }
+		}
+		skip_prefixes := [?]string{
+			"push_", "pop_", "style_scope_", "popup_host", "popup_shadow",
+			"overlay_surface", "apply_overlay_", "current_style",
+			"editor_sync_", "editor_apply_", "editor_set_", "editor_clear_",
+			"editor_select_", "editor_can_", "editor_draw", "editor_geo",
+			"editor_height_", "editor_reveal", "editor_style_", "editor_vertical_",
+			"graph_view_", "graph_world_", "graph_screen_", "graph_node_rect",
+			"graph_port_", "graph_camera_", "text_field_default",
+			"number_input_f32", "number_input_fixed", "number_input_int",
+			"piece_", "row_doc_", "row_target", "doc_byte_", "byte_at_",
+			"caret_pos_", "expand_tabs", "field_text_", "key_press_",
+			"key_shift_", "line_rows", "measure_prefix", "offset_at",
+			"password_mask", "process_text_", "shape_piece",
+			"icon_button_glyph", "vector_icon_button",
+		}
+		for pre in skip_prefixes {
+			if strings.has_prefix(name, pre) { return true }
+		}
+		return false
+	}
+
+	has_skip_directive :: proc(docs: ^ast.Comment_Group) -> bool {
+		if docs == nil { return false }
+		for c in docs.list {
+			lower := strings.to_lower(c.text, context.temp_allocator)
+			if strings.contains(lower, "bind: skip") || strings.contains(lower, "bind:skip") {
+				return true
+			}
+		}
+		return false
+	}
+
+	is_private_decl :: proc(vd: ^ast.Value_Decl) -> bool {
+		for attr in vd.attributes {
+			if attr == nil { continue }
+			for elem in attr.elems {
+				if elem == nil { continue }
+				#partial switch e in elem.derived_expr {
+				case ^ast.Ident:
+					if e.name == "private" || e.name == "test" || e.name == "init" || e.name == "fini" { return true }
+				case ^ast.Field_Value:
+					if id, ok := e.field.derived_expr.(^ast.Ident); ok {
+						if id.name == "private" { return true }
+					}
+				}
+			}
+		}
+		return false
+	}
+
+	matches_bound :: proc(bound: ^map[string]bool, name: string) -> bool {
+		if bound[name] { return true }
+		if strings.has_suffix(name, "_scope") && bound[name[:len(name) - len("_scope")]] { return true }
+		if name == "segmented_control" && bound["segmented"] { return true }
+		if name == "toast_push" && bound["toast_push"] { return true }
+		return false
+	}
+
+	missing: [dynamic]string
+	defer delete(missing)
+	for path, file in pkg.files {
+		if file == nil || strings.has_suffix(path, "_test.odin") { continue }
+		for stmt in file.decls {
+			vd, is_vd := stmt.derived_stmt.(^ast.Value_Decl)
+			if !is_vd || vd == nil || len(vd.names) != 1 || len(vd.values) != 1 { continue }
+			if is_private_decl(vd) || has_skip_directive(vd.docs) { continue }
+			id, ok := vd.names[0].derived_expr.(^ast.Ident)
+			if !ok { continue }
+			pl, is_pl := vd.values[0].derived_expr.(^ast.Proc_Lit)
+			if !is_pl || pl == nil || pl.type == nil || pl.type.generic || pl.type.params == nil { continue }
+			if len(pl.type.params.list) == 0 { continue }
+			f0 := pl.type.params.list[0]
+			if f0 == nil || f0.type == nil { continue }
+			lo, hi := f0.type.pos.offset, f0.type.end.offset
+			if lo < 0 || hi <= lo || hi > len(file.src) { continue }
+			t0 := strings.trim_space(file.src[lo:hi])
+			if t0 != "^ui.Context" { continue }
+			if is_helper_name(id.name) { continue }
+			if !matches_bound(&bound, id.name) {
+				append(&missing, id.name)
+			}
+		}
+	}
+	if len(missing) > 0 {
+		slice.sort(missing[:])
+		return false, fmt.aprintf("unbound widgets in chiib:widgets (add to WDG_GENERATED_NAMES, bindings/widgets/, or mark `// bind: skip`): %s",
+			strings.join(missing[:], ", ", context.temp_allocator))
+	}
+	return true, ""
+}
+
 cmd_sync_bindings :: proc(root: string, args: []string) -> int {
 	_ = root
 	check_only := false
@@ -369,12 +540,22 @@ cmd_sync_bindings :: proc(root: string, args: []string) -> int {
 			delete(msg)
 			return 1
 		}
+		if ok, msg := verify_wdg_gen_sync("bindings/widgets/gen.odin"); !ok {
+			fmt.eprintln(msg)
+			delete(msg)
+			return 1
+		}
+		if ok, msg := verify_widgets_binding_coverage(); !ok {
+			fmt.eprintln(msg)
+			delete(msg)
+			return 1
+		}
 		if ok, msg := verify_api_json_sync("bindings/api.json"); !ok {
 			fmt.eprintln(msg)
 			delete(msg)
 			return 1
 		}
-		fmt.println("bindings/material3/gen.odin & bindings/api.json: up to date")
+		fmt.println("bindings/material3/gen.odin, bindings/widgets/gen.odin, coverage & bindings/api.json: up to date")
 		return 0
 	}
 	m3_src, m3_ok, m3_err := generate_m3_bindings_source()
@@ -388,6 +569,18 @@ cmd_sync_bindings :: proc(root: string, args: []string) -> int {
 		return 1
 	}
 	fmt.printf("wrote bindings/material3/gen.odin (%d bytes)\n", len(m3_src))
+
+	wdg_src, wdg_ok, wdg_err := generate_wdg_bindings_source()
+	if !wdg_ok {
+		fmt.eprintf("maint sync-bindings: failed to generate bindings/widgets/gen.odin: %s\n", wdg_err)
+		return 1
+	}
+	defer delete(wdg_src)
+	if werr := os.write_entire_file("bindings/widgets/gen.odin", transmute([]u8)wdg_src); werr != nil {
+		fmt.eprintln("maint sync-bindings: failed to write bindings/widgets/gen.odin")
+		return 1
+	}
+	fmt.printf("wrote bindings/widgets/gen.odin (%d bytes)\n", len(wdg_src))
 
 	gen, ok := build_canonical_api_json(context.temp_allocator)
 	if !ok {
@@ -420,6 +613,12 @@ cmd_sync_bindings :: proc(root: string, args: []string) -> int {
 @(private = "file")
 run_luau_defs_task :: proc(_: rawptr) -> (bool, string) {
 	if ok, msg := verify_m3_gen_sync("bindings/material3/gen.odin"); !ok {
+		return false, msg
+	}
+	if ok, msg := verify_wdg_gen_sync("bindings/widgets/gen.odin"); !ok {
+		return false, msg
+	}
+	if ok, msg := verify_widgets_binding_coverage(); !ok {
 		return false, msg
 	}
 	if ok, msg := verify_luau_defs_sync("luau/chiib.d.luau"); !ok {

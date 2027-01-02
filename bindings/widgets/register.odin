@@ -1081,4 +1081,6 @@ register :: proc(mod: ^bind.Module) {
 	bind.add_fast_proc(mod, bind.Proc_Spec{name = "theme_scope", doc = "Push a Theme table for body.", params = {{name = "theme", type_str = "Theme"}, {name = "body", type_str = "() -> ()", role = .Scope_Body}}}, h_wdg_theme_scope)
 	bind.add_fast_proc(mod, bind.Proc_Spec{name = "current_theme", doc = "Active Theme table.", returns = {{name = "r0", type_str = "Theme"}}}, h_wdg_current_theme)
 	register_widgets_extra(mod)
+	register_extra_widgets(mod)
+	register_generated(mod)
 }

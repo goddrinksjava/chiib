@@ -298,7 +298,7 @@ decode_value :: proc($T: typeid, call: ^Call, v: plug.Value) -> (out: T, ok: boo
 		return T(raw), true
 	} else when intrinsics.type_is_slice(T) {
 		Elem :: intrinsics.type_elem_type(T)
-		if Elem == u8 {
+		when Elem == u8 {
 			if bs, bok := v.([]u8); bok {
 				res := make([]u8, len(bs), call.allocator)
 				copy(res, bs)

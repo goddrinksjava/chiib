@@ -34,6 +34,18 @@ MOD_TABLE        :: u64(0x574447_0B)
 MOD_SASH         :: u64(0x574447_0C)
 @(private = "file")
 MOD_GRAPH        :: u64(0x574447_0D)
+@(private = "file")
+MOD_DIFF_VIEWER  :: u64(0x574447_0E)
+@(private = "file")
+MOD_EDITOR       :: u64(0x574447_0F)
+@(private = "file")
+MOD_FLAME_GRAPH  :: u64(0x574447_10)
+@(private = "file")
+MOD_LOG_VIEW     :: u64(0x574447_11)
+@(private = "file")
+MOD_LOG_FILTER   :: u64(0x574447_12)
+@(private = "file")
+MOD_A2UI         :: u64(0x574447_13)
 
 text_input_state :: proc(s: ^bind.State_Store, key: u64) -> ^wdg.Text_Input_State {
 	return bind.user_state(s, MOD_TEXT_INPUT, key, wdg.Text_Input_State, proc(ptr: rawptr, al: mem.Allocator) {
@@ -119,5 +131,69 @@ graph_state :: proc(s: ^bind.State_Store, key: u64) -> ^wdg.Graph_State {
 		free(ptr, al)
 	})
 	if !existed { wdg.graph_state_init(st) }
+	return st
+}
+
+Diff_Viewer_Slot :: struct {
+	st:       wdg.Diff_Viewer_State,
+	old_hash: u64,
+	new_hash: u64,
+	seeded:   bool,
+}
+
+diff_viewer_state :: proc(s: ^bind.State_Store, key: u64) -> ^Diff_Viewer_Slot {
+	slot, existed := bind.user_state_ex(s, MOD_DIFF_VIEWER, key, Diff_Viewer_Slot, proc(ptr: rawptr, al: mem.Allocator) {
+		sl := cast(^Diff_Viewer_Slot)ptr
+		wdg.diff_viewer_state_destroy(&sl.st)
+		free(ptr, al)
+	})
+	if !existed { wdg.diff_viewer_state_init(&slot.st) }
+	return slot
+}
+
+Editor_Slot :: struct {
+	st:        wdg.Editor_State,
+	init_hash: u64,
+	seeded:    bool,
+}
+
+editor_state :: proc(s: ^bind.State_Store, key: u64) -> ^Editor_Slot {
+	slot, existed := bind.user_state_ex(s, MOD_EDITOR, key, Editor_Slot, proc(ptr: rawptr, al: mem.Allocator) {
+		sl := cast(^Editor_Slot)ptr
+		wdg.editor_state_destroy(&sl.st)
+		free(ptr, al)
+	})
+	if !existed { slot.st = wdg.editor_state_new("") }
+	return slot
+}
+
+flame_graph_state :: proc(s: ^bind.State_Store, key: u64) -> ^wdg.Flame_Graph_State {
+	return bind.user_state(s, MOD_FLAME_GRAPH, key, wdg.Flame_Graph_State)
+}
+
+log_view_state :: proc(s: ^bind.State_Store, key: u64) -> ^wdg.Log_View_State {
+	st, existed := bind.user_state_ex(s, MOD_LOG_VIEW, key, wdg.Log_View_State, proc(ptr: rawptr, al: mem.Allocator) {
+		wdg.log_view_state_destroy(cast(^wdg.Log_View_State)ptr)
+		free(ptr, al)
+	})
+	if !existed { wdg.log_view_state_init(st) }
+	return st
+}
+
+log_filter_state :: proc(s: ^bind.State_Store, key: u64) -> ^wdg.Log_Filter_State {
+	st, existed := bind.user_state_ex(s, MOD_LOG_FILTER, key, wdg.Log_Filter_State, proc(ptr: rawptr, al: mem.Allocator) {
+		wdg.log_filter_state_destroy(cast(^wdg.Log_Filter_State)ptr)
+		free(ptr, al)
+	})
+	if !existed { wdg.log_filter_state_init(st) }
+	return st
+}
+
+a2ui_surface_state :: proc(s: ^bind.State_Store, key: u64) -> ^wdg.A2UI_Surface {
+	st, existed := bind.user_state_ex(s, MOD_A2UI, key, wdg.A2UI_Surface, proc(ptr: rawptr, al: mem.Allocator) {
+		wdg.a2ui_surface_destroy(cast(^wdg.A2UI_Surface)ptr)
+		free(ptr, al)
+	})
+	if !existed { wdg.a2ui_surface_init(st, "luau") }
 	return st
 }

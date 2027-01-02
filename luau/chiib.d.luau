@@ -6,6 +6,7 @@ export type Sizing = {
 	value: number?,
 	min: number?,
 	max: number?,
+	base: ("content" | "zero")?,
 }
 
 export type Inset = { l: number?, t: number?, r: number?, b: number? }
@@ -430,8 +431,8 @@ declare ui: {
 	fill: (weight: number?) -> Sizing,
 	--- Creates a content-sized constraint.
 	fit: () -> Sizing,
-	--- Creates a grow-to-fill constraint with optional weight.
-	grow: (weight: number?) -> Sizing,
+	--- Creates a grow-to-fill constraint with optional weight and base ("content" default, or "zero").
+	grow: (weight: number?, base: ("content" | "zero")?) -> Sizing,
 	--- Creates a percentage sizing constraint (0..1).
 	pct: (fraction: number) -> Sizing,
 	--- Optional inset padding inside the box.
@@ -672,6 +673,42 @@ declare wdg: {
 	graph_selected_nodes: (graph_key: Key) -> { number },
 	--- Compute cycle-safe layered DAG positions for nodes and edges.
 	graph_auto_layout: (nodes: { any }, edges: { any }, opts: { [string]: any }?) -> { { x: number, y: number } },
+	--- Virtualized unified or side-by-side line diff viewer.
+	diff_viewer: (key: Key, old_text: string, new_text: string, opts: { [string]: any }?, style: { [string]: any }?) -> number,
+	--- Multi-line code/text editor with selection, caret, and undo.
+	editor: (key: Key, text: string, style: { [string]: any }?) -> (string, boolean),
+	--- Interactive frame-profile flame graph over the previous frame tree.
+	flame_graph: (key: Key, selected: number?, opts: { [string]: any }?, style: { [string]: any }?) -> (number, number, number),
+	--- Virtualized read-only streaming log/code viewer.
+	log_view: (key: Key, lines: { any }, show_line_numbers: boolean?, style: { [string]: any }?) -> number,
+	--- Severity chips, tag pills, and search filter bar bound to a log_view key.
+	log_filter_bar: (key: Key, view_key: Key, opts: { [string]: any }?, style: { [string]: any }?) -> boolean,
+	--- Scrollable detail pane for the currently selected line of a log_view.
+	log_detail_pane: (key: Key, view_key: Key, lines: { any }, opts: { [string]: any }?, style: { [string]: any }?) -> (boolean, boolean),
+	--- Declarative Agent-to-UI (A2UI) surface renderer; returns frame actions.
+	a2ui_surface: (key: Key, root_id: string, components: { any }) -> { any },
+	--- chart_legend renders a frosted-glass legend pill box using Theme.overlay
+backdrop blur. Zero steady-state allocations.
+	chart_legend: (key: number, entries: []Legend_Entry, style: Chart_Style?, anchor_key: number?) -> (),
+	--- checkbox_tri declares a tri-state checkbox bound to `state`. Activating
+an unchecked or indeterminate box transitions it to .Checked; activating
+a checked box transitions it to .Unchecked.
+	checkbox_tri: (key: number, label: string, state: Check_State, style: Checkbox_Style?) -> (Check_State, boolean),
+	--- diagnostics_panel renders a self-contained diagnostics overlay with no extra
+custom children.
+	diagnostics_panel: (key: number, opts: Diagnostics_Opts?, style: Diagnostics_Style?) -> (),
+	--- kbd_chord formats `chord` into the frame arena and renders it with `kbd`.
+	kbd_chord: (chord: Chord_Spec, style: Kbd_Style?) -> (),
+	--- palette declares the open palette inside a keyed host container and
+returns this frame's outcome. `key` names the palette body; `entries`
+are the app's actions in Choose mode (ignored in Text mode). Focus is
+pinned to the query field on open and restored to the invoker when
+the closing fade finishes. Schedules wake_next_frame when emitting a
+terminal outcome at k == 0.
+	palette: (key: number, entries: []Palette_Entry, style: Palette_Style?) -> Palette_Outcome,
+	--- titlebar declares a complete CSD titlebar with `title` and themed window
+controls. Convenience wrapper over `titlebar_begin` / `titlebar_end`.
+	titlebar: (key: number, title: string, active: boolean?, maximized: boolean?, style: Titlebar_Style?) -> Titlebar_Result,
 }
 -- END GENERATED: wdg
 

@@ -63,6 +63,14 @@ Inject_Kind :: enum u8 {
 	Bind_Call,
 	Source_Loc,
 	Raw_User,
+	State_Ptr,
+}
+
+@(private = "file")
+State_Hooks :: struct {
+	state_structs: map[string]bool,   // Foo_State -> true iff declared as a struct (not enum)
+	init_procs:    map[string]string, // State_Type_Name -> single-arg init proc name
+	destroy_procs: map[string]string, // State_Type_Name -> destroy proc name
 }
 
 @(private = "file")
@@ -268,6 +276,48 @@ odin_type_to_script :: proc(ts: string) -> string {
 }
 
 @(private = "file")
+state_type_base :: proc(type_src: string) -> (string, bool) {
+	t := strings.trim_space(type_src)
+	if !strings.has_prefix(t, "^") { return "", false }
+	inner := strings.trim_space(t[1:])
+	if dot := strings.last_index_byte(inner, '.'); dot >= 0 {
+		inner = inner[dot + 1:]
+	}
+	if !strings.has_suffix(inner, "_State") { return "", false }
+	return inner, true
+}
+
+@(private = "file")
+fnv64_str :: proc(s: string) -> u64 {
+	h: u64 = 0xcbf29ce484222325
+	for i in 0 ..< len(s) {
+		h ~= u64(s[i])
+		h *= 0x100000001b3
+	}
+	return h
+}
+
+@(private = "file")
+mark_state_ptr_params :: proc(params: []Param_Info, state_structs: ^map[string]bool) {
+	if state_structs == nil { return }
+	has_key := false
+	for p in params {
+		if p.inject_kind == .None && p.name == "key" && p.type_src == "u64" {
+			has_key = true
+			break
+		}
+	}
+	if !has_key { return }
+	for &p in params {
+		if p.inject_kind != .None { continue }
+		if base, ok := state_type_base(p.type_src); ok && state_structs[base] {
+			p.inject_kind = .State_Ptr
+			p.is_inout = false
+		}
+	}
+}
+
+@(private = "file")
 classify_inject :: proc(type_src: string) -> Inject_Kind {
 	t := strings.trim_space(type_src)
 	if strings.has_suffix(t, ".Context") && strings.has_prefix(t, "^") { return .Ui_Context }
@@ -396,6 +446,39 @@ qualify_pkg_default :: proc(def_src, alias: string) -> string {
 }
 
 @(private = "file")
+emit_state_ptr_arg :: proc(
+	wrappers: ^strings.Builder,
+	param_idx: int,
+	key_var: string,
+	p: Param_Info,
+	source_alias: string,
+	hooks: ^State_Hooks,
+	needs_mem: ^bool,
+) -> string {
+	base, _ := state_type_base(p.type_src)
+	qptr := qualify_pkg_type(p.type_src, source_alias)
+	qval := strings.trim_prefix(qptr, "^")
+	tag := fnv64_str(base)
+	vname := fmt.tprintf("_st%d", param_idx)
+	init_name := hooks != nil ? hooks.init_procs[base] : ""
+	dest_name := hooks != nil ? hooks.destroy_procs[base] : ""
+	dest_arg := ""
+	if len(dest_name) > 0 {
+		needs_mem^ = true
+		qdest := len(source_alias) > 0 ? fmt.tprintf("%s.%s", source_alias, dest_name) : dest_name
+		dest_arg = fmt.tprintf(", proc(ptr: rawptr, al: mem.Allocator) {{ %s(cast(%s)ptr); free(ptr, al) }}", qdest, qptr)
+	}
+	if len(init_name) > 0 {
+		qinit := len(source_alias) > 0 ? fmt.tprintf("%s.%s", source_alias, init_name) : init_name
+		fmt.sbprintf(wrappers, "\t%s, _ex%d := bind.user_state_ex(call.state, u64(0x%X), %s, %s%s)\n", vname, param_idx, tag, key_var, qval, dest_arg)
+		fmt.sbprintf(wrappers, "\tif !_ex%d {{ %s(%s) }}\n", param_idx, qinit, vname)
+	} else {
+		fmt.sbprintf(wrappers, "\t%s := bind.user_state(call.state, u64(0x%X), %s, %s%s)\n", vname, tag, key_var, qval, dest_arg)
+	}
+	return vname
+}
+
+@(private = "file")
 emit_proc_wrapper :: proc(
 	wrappers: ^strings.Builder,
 	reg_sb: ^strings.Builder,
@@ -406,6 +489,8 @@ emit_proc_wrapper :: proc(
 	doc: string,
 	params: []Param_Info,
 	results: []Ret_Info,
+	hooks: ^State_Hooks,
+	needs_mem: ^bool,
 ) {
 	wname := fmt.tprintf("_bind_%s", proc_name)
 	fmt.sbprintf(wrappers, "@(private = \"file\")\n%s :: proc(call: ^bind.Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, bind.Error) {{\n", wname)
@@ -413,11 +498,20 @@ emit_proc_wrapper :: proc(
 	strings.write_string(wrappers, "\tio := call.io\n")
 
 	needs_ctx := false
-	for p in params {
+	needs_state := false
+	key_var := "u64(0)"
+	for p, i in params {
 		if p.inject_kind == .Ui_Context { needs_ctx = true }
+		if p.inject_kind == .State_Ptr { needs_state = true }
+		if p.inject_kind == .None && p.name == "key" && p.type_src == "u64" {
+			key_var = fmt.tprintf("_a%d", i)
+		}
 	}
 	if needs_ctx {
 		strings.write_string(wrappers, "\tif call.ctx == nil { return nil, bind.Error{message = \"UI call requires an active frame context\"} }\n")
+	}
+	if needs_state {
+		strings.write_string(wrappers, "\tif call.state == nil { return nil, bind.Error{message = \"UI call requires a State_Store\"} }\n")
 	}
 
 	script_idx := 0
@@ -432,6 +526,8 @@ emit_proc_wrapper :: proc(
 			append(&call_args, "call.loc")
 		case .Raw_User:
 			append(&call_args, "call.user")
+		case .State_Ptr:
+			append(&call_args, emit_state_ptr_arg(wrappers, i, key_var, p, source_alias, hooks, needs_mem))
 		case .None:
 			vname := fmt.tprintf("_a%d", i)
 			qtype := qualify_pkg_type(p.type_src, source_alias)
@@ -556,6 +652,8 @@ emit_scope_wrapper :: proc(
 	doc: string,
 	params: []Param_Info,
 	results: []Ret_Info,
+	hooks: ^State_Hooks,
+	needs_mem: ^bool,
 ) {
 	wname := fmt.tprintf("_bind_%s", open_name)
 	fmt.sbprintf(wrappers, "@(private = \"file\")\n%s :: proc(call: ^bind.Call, _: []plug.Value, _: rawptr) -> ([]plug.Value, bind.Error) {{\n", wname)
@@ -563,11 +661,20 @@ emit_scope_wrapper :: proc(
 	strings.write_string(wrappers, "\tio := call.io\n")
 
 	needs_ctx := false
-	for p in params {
+	needs_state := false
+	key_var := "u64(0)"
+	for p, i in params {
 		if p.inject_kind == .Ui_Context { needs_ctx = true }
+		if p.inject_kind == .State_Ptr { needs_state = true }
+		if p.inject_kind == .None && p.name == "key" && p.type_src == "u64" {
+			key_var = fmt.tprintf("_a%d", i)
+		}
 	}
 	if needs_ctx {
 		strings.write_string(wrappers, "\tif call.ctx == nil { return nil, bind.Error{message = \"UI scope requires an active frame context\"} }\n")
+	}
+	if needs_state {
+		strings.write_string(wrappers, "\tif call.state == nil { return nil, bind.Error{message = \"UI scope requires a State_Store\"} }\n")
 	}
 
 	strings.write_string(wrappers, "\tbody_idx := -1\n")
@@ -585,6 +692,8 @@ emit_scope_wrapper :: proc(
 			append(&call_args, "call.loc")
 		case .Raw_User:
 			append(&call_args, "call.user")
+		case .State_Ptr:
+			append(&call_args, emit_state_ptr_arg(wrappers, i, key_var, p, source_alias, hooks, needs_mem))
 		case .None:
 			vname := fmt.tprintf("_a%d", i)
 			qtype := qualify_pkg_type(p.type_src, source_alias)
@@ -700,6 +809,10 @@ generate_source :: proc(package_dir: string, opts: Generate_Options) -> (source:
 	strings.builder_init(&wrappers_sb, context.temp_allocator)
 	close_names: map[string]bool
 	defer delete(close_names)
+	hooks: State_Hooks
+	defer delete(hooks.state_structs)
+	defer delete(hooks.init_procs)
+	defer delete(hooks.destroy_procs)
 
 	for path in paths {
 		file := pkg.files[path]
@@ -708,6 +821,31 @@ generate_source :: proc(package_dir: string, opts: Generate_Options) -> (source:
 			vd, is_vd := stmt.derived_stmt.(^ast.Value_Decl)
 			if !is_vd || vd == nil { continue }
 			if cn, _, found := find_deferred_attribute(vd); found { close_names[cn] = true }
+			if decl_skipped_by_attr(vd) || len(vd.values) != 1 { continue }
+			pname, pok := decl_single_name(vd)
+			if !pok { continue }
+			if st, is_st := vd.values[0].derived_expr.(^ast.Struct_Type); is_st && st != nil {
+				if strings.has_suffix(pname, "_State") {
+					hooks.state_structs[pname] = true
+				}
+				continue
+			}
+			pl, is_pl := vd.values[0].derived_expr.(^ast.Proc_Lit)
+			if !is_pl || pl == nil || pl.type == nil || pl.type.generic || pl.body == nil { continue }
+			ps := extract_params(file, pl.type)
+			if len(ps) == 0 { continue }
+			if sbase, sok := state_type_base(ps[0].type_src); sok {
+				// Single-required-arg init/destroy procs on ^Foo_State.
+				req_count := 0
+				for p in ps { if !p.has_default { req_count += 1 } }
+				if req_count == 1 {
+					if strings.has_suffix(pname, "_destroy") {
+						hooks.destroy_procs[sbase] = pname
+					} else if strings.has_suffix(pname, "_init") {
+						hooks.init_procs[sbase] = pname
+					}
+				}
+			}
 		}
 	}
 
@@ -716,6 +854,7 @@ generate_source :: proc(package_dir: string, opts: Generate_Options) -> (source:
 	for n in opts.include_names { include_set[n] = true }
 
 	has_wrappers := false
+	needs_mem := false
 	for path in paths {
 		file := pkg.files[path]
 		if file == nil || strings.contains(file.src, "Code generated by `chiib bindings generate`") { continue }
@@ -738,6 +877,7 @@ generate_source :: proc(package_dir: string, opts: Generate_Options) -> (source:
 				if v == nil || v.type == nil || v.type.generic || v.body == nil { continue }
 				if len(v.where_clauses) > 0 { continue }
 				params := extract_params(file, v.type)
+				mark_state_ptr_params(params, &hooks.state_structs)
 				results := extract_results(file, v.type)
 				if close_name, mode, is_scope := find_deferred_attribute(vd); is_scope {
 					if !opts.preserve_scope_suffix && len(info.name) == 0 && strings.has_suffix(script_name, "_scope") {
@@ -745,7 +885,7 @@ generate_source :: proc(package_dir: string, opts: Generate_Options) -> (source:
 					}
 					reg_sb: strings.Builder
 					strings.builder_init(&reg_sb, context.temp_allocator)
-					emit_scope_wrapper(&wrappers_sb, &reg_sb, name, call_target, opts.source_alias, close_name, mode, script_name, info.doc, params, results)
+					emit_scope_wrapper(&wrappers_sb, &reg_sb, name, call_target, opts.source_alias, close_name, mode, script_name, info.doc, params, results, &hooks, &needs_mem)
 					append(&entries, strings.clone(strings.to_string(reg_sb), context.temp_allocator))
 					has_wrappers = true
 					continue
@@ -753,7 +893,7 @@ generate_source :: proc(package_dir: string, opts: Generate_Options) -> (source:
 				if close_names[name] { continue }
 				reg_sb: strings.Builder
 				strings.builder_init(&reg_sb, context.temp_allocator)
-				emit_proc_wrapper(&wrappers_sb, &reg_sb, name, call_target, opts.source_alias, script_name, info.doc, params, results)
+				emit_proc_wrapper(&wrappers_sb, &reg_sb, name, call_target, opts.source_alias, script_name, info.doc, params, results, &hooks, &needs_mem)
 				append(&entries, strings.clone(strings.to_string(reg_sb), context.temp_allocator))
 				has_wrappers = true
 			case ^ast.Struct_Type:
@@ -803,7 +943,11 @@ generate_source :: proc(package_dir: string, opts: Generate_Options) -> (source:
 	strings.write_string(&sb, "// Code generated by `chiib bindings generate`; DO NOT EDIT.\n")
 	strings.write_string(&sb, "package ")
 	strings.write_string(&sb, out_pkg)
-	strings.write_string(&sb, "\n\nimport bind \"chiib:bindings\"\n")
+	strings.write_string(&sb, "\n\n")
+	if needs_mem {
+		strings.write_string(&sb, "import \"core:mem\"\n")
+	}
+	strings.write_string(&sb, "import bind \"chiib:bindings\"\n")
 	if has_wrappers {
 		strings.write_string(&sb, "import plug \"chiib:plugin\"\n")
 	}

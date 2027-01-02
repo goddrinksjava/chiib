@@ -2076,6 +2076,362 @@
               "type": "{ { x: number, y: number } }"
             }
           ]
+        },
+        {
+          "name": "diff_viewer",
+          "doc": "Virtualized unified or side-by-side line diff viewer.",
+          "params": [
+            {
+              "name": "key",
+              "type": "Key"
+            },
+            {
+              "name": "old_text",
+              "type": "string"
+            },
+            {
+              "name": "new_text",
+              "type": "string"
+            },
+            {
+              "name": "opts",
+              "type": "{ [string]: any }?"
+            },
+            {
+              "name": "style",
+              "type": "{ [string]: any }?"
+            }
+          ],
+          "returns": [
+            {
+              "name": "r0",
+              "type": "number"
+            }
+          ]
+        },
+        {
+          "name": "editor",
+          "doc": "Multi-line code/text editor with selection, caret, and undo.",
+          "params": [
+            {
+              "name": "key",
+              "type": "Key"
+            },
+            {
+              "name": "text",
+              "type": "string"
+            },
+            {
+              "name": "style",
+              "type": "{ [string]: any }?"
+            }
+          ],
+          "returns": [
+            {
+              "name": "r0",
+              "type": "string"
+            },
+            {
+              "name": "r1",
+              "type": "boolean"
+            }
+          ]
+        },
+        {
+          "name": "flame_graph",
+          "doc": "Interactive frame-profile flame graph over the previous frame tree.",
+          "params": [
+            {
+              "name": "key",
+              "type": "Key"
+            },
+            {
+              "name": "selected",
+              "type": "number?"
+            },
+            {
+              "name": "opts",
+              "type": "{ [string]: any }?"
+            },
+            {
+              "name": "style",
+              "type": "{ [string]: any }?"
+            }
+          ],
+          "returns": [
+            {
+              "name": "r0",
+              "type": "number"
+            },
+            {
+              "name": "r1",
+              "type": "number"
+            },
+            {
+              "name": "r2",
+              "type": "number"
+            }
+          ]
+        },
+        {
+          "name": "log_view",
+          "doc": "Virtualized read-only streaming log/code viewer.",
+          "params": [
+            {
+              "name": "key",
+              "type": "Key"
+            },
+            {
+              "name": "lines",
+              "type": "{ any }"
+            },
+            {
+              "name": "show_line_numbers",
+              "type": "boolean?"
+            },
+            {
+              "name": "style",
+              "type": "{ [string]: any }?"
+            }
+          ],
+          "returns": [
+            {
+              "name": "r0",
+              "type": "number"
+            }
+          ]
+        },
+        {
+          "name": "log_filter_bar",
+          "doc": "Severity chips, tag pills, and search filter bar bound to a log_view key.",
+          "params": [
+            {
+              "name": "key",
+              "type": "Key"
+            },
+            {
+              "name": "view_key",
+              "type": "Key"
+            },
+            {
+              "name": "opts",
+              "type": "{ [string]: any }?"
+            },
+            {
+              "name": "style",
+              "type": "{ [string]: any }?"
+            }
+          ],
+          "returns": [
+            {
+              "name": "r0",
+              "type": "boolean"
+            }
+          ]
+        },
+        {
+          "name": "log_detail_pane",
+          "doc": "Scrollable detail pane for the currently selected line of a log_view.",
+          "params": [
+            {
+              "name": "key",
+              "type": "Key"
+            },
+            {
+              "name": "view_key",
+              "type": "Key"
+            },
+            {
+              "name": "lines",
+              "type": "{ any }"
+            },
+            {
+              "name": "opts",
+              "type": "{ [string]: any }?"
+            },
+            {
+              "name": "style",
+              "type": "{ [string]: any }?"
+            }
+          ],
+          "returns": [
+            {
+              "name": "r0",
+              "type": "boolean"
+            },
+            {
+              "name": "r1",
+              "type": "boolean"
+            }
+          ]
+        },
+        {
+          "name": "a2ui_surface",
+          "doc": "Declarative Agent-to-UI (A2UI) surface renderer; returns frame actions.",
+          "params": [
+            {
+              "name": "key",
+              "type": "Key"
+            },
+            {
+              "name": "root_id",
+              "type": "string"
+            },
+            {
+              "name": "components",
+              "type": "{ any }"
+            }
+          ],
+          "returns": [
+            {
+              "name": "r0",
+              "type": "{ any }"
+            }
+          ]
+        },
+        {
+          "name": "chart_legend",
+          "doc": "chart_legend renders a frosted-glass legend pill box using Theme.overlay\nbackdrop blur. Zero steady-state allocations.",
+          "params": [
+            {
+              "name": "key",
+              "type": "number"
+            },
+            {
+              "name": "entries",
+              "type": "[]Legend_Entry"
+            },
+            {
+              "name": "style",
+              "type": "Chart_Style?"
+            },
+            {
+              "name": "anchor_key",
+              "type": "number?"
+            }
+          ]
+        },
+        {
+          "name": "checkbox_tri",
+          "doc": "checkbox_tri declares a tri-state checkbox bound to `state`. Activating\nan unchecked or indeterminate box transitions it to .Checked; activating\na checked box transitions it to .Unchecked.",
+          "params": [
+            {
+              "name": "key",
+              "type": "number"
+            },
+            {
+              "name": "label",
+              "type": "string"
+            },
+            {
+              "name": "state",
+              "type": "Check_State",
+              "role": "in_out"
+            },
+            {
+              "name": "style",
+              "type": "Checkbox_Style?"
+            }
+          ],
+          "returns": [
+            {
+              "name": "state",
+              "type": "Check_State",
+              "role": "in_out"
+            },
+            {
+              "name": "r0",
+              "type": "boolean"
+            }
+          ]
+        },
+        {
+          "name": "diagnostics_panel",
+          "doc": "diagnostics_panel renders a self-contained diagnostics overlay with no extra\ncustom children.",
+          "params": [
+            {
+              "name": "key",
+              "type": "number"
+            },
+            {
+              "name": "opts",
+              "type": "Diagnostics_Opts?"
+            },
+            {
+              "name": "style",
+              "type": "Diagnostics_Style?"
+            }
+          ]
+        },
+        {
+          "name": "kbd_chord",
+          "doc": "kbd_chord formats `chord` into the frame arena and renders it with `kbd`.",
+          "params": [
+            {
+              "name": "chord",
+              "type": "Chord_Spec"
+            },
+            {
+              "name": "style",
+              "type": "Kbd_Style?"
+            }
+          ]
+        },
+        {
+          "name": "palette",
+          "doc": "palette declares the open palette inside a keyed host container and\nreturns this frame's outcome. `key` names the palette body; `entries`\nare the app's actions in Choose mode (ignored in Text mode). Focus is\npinned to the query field on open and restored to the invoker when\nthe closing fade finishes. Schedules wake_next_frame when emitting a\nterminal outcome at k == 0.",
+          "params": [
+            {
+              "name": "key",
+              "type": "number"
+            },
+            {
+              "name": "entries",
+              "type": "[]Palette_Entry"
+            },
+            {
+              "name": "style",
+              "type": "Palette_Style?"
+            }
+          ],
+          "returns": [
+            {
+              "name": "r0",
+              "type": "Palette_Outcome"
+            }
+          ]
+        },
+        {
+          "name": "titlebar",
+          "doc": "titlebar declares a complete CSD titlebar with `title` and themed window\ncontrols. Convenience wrapper over `titlebar_begin` / `titlebar_end`.",
+          "params": [
+            {
+              "name": "key",
+              "type": "number"
+            },
+            {
+              "name": "title",
+              "type": "string"
+            },
+            {
+              "name": "active",
+              "type": "boolean?"
+            },
+            {
+              "name": "maximized",
+              "type": "boolean?"
+            },
+            {
+              "name": "style",
+              "type": "Titlebar_Style?"
+            }
+          ],
+          "returns": [
+            {
+              "name": "r0",
+              "type": "Titlebar_Result"
+            }
+          ]
         }
       ]
     },

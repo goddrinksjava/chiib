@@ -23,3 +23,17 @@ test_luau_defs_sync :: proc(t: ^testing.T) {
 	defer delete(msg)
 	testing.expectf(t, ok, "luau/chiib.d.luau out of sync:\n%s", msg)
 }
+
+@(test)
+test_wdg_gen_sync :: proc(t: ^testing.T) {
+	ok, msg := verify_wdg_gen_sync("bindings/widgets/gen.odin")
+	defer delete(msg)
+	testing.expectf(t, ok, "bindings/widgets/gen.odin out of sync:\n%s", msg)
+}
+
+@(test)
+test_widgets_binding_coverage :: proc(t: ^testing.T) {
+	ok, msg := verify_widgets_binding_coverage()
+	defer delete(msg)
+	testing.expectf(t, ok, "widgets missing Luau bindings:\n%s", msg)
+}
